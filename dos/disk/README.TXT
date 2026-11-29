@@ -44,4 +44,8 @@ LX-GPU:
                       CH1); expects 'wrong bytes 00'
   GPUIRQ              the GPU interrupt (PIC line 5) and IRQ_CODE
   (all of them end with OK)
+  GPUDEMO             the GPU demo and benchmark (GPUDEMO --bench; the
+                      table goes to BENCH.TXT)
+  GPUDEMO2            the same, with scenes 5-9 rewritten for channels v2
+                      (hardware key, 2D, clipping, affine step; BENCH2.TXT)
 

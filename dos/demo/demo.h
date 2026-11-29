@@ -67,7 +67,7 @@ void     pal_restore(void);
 
 /* Huecos de los paquetes en la memoria de GPUDEMO, en palabras (2 + 2 por
    instruccion). PK_FITS falla al compilar si un microprograma no cabe. */
-#define PK_SCENE_W 700
+#define PK_SCENE_W 800
 #define PK_OV_W    200
 #define PK_MISC_W  140
 #define PK_FITS(pk, w) typedef char pk##_fits[(sizeof(pk) / 2 <= (w)) ? 1 : -1]

@@ -14,11 +14,31 @@
 #include "pk_s2_lines.h"
 #include "pk_s3_rects.h"
 #include "pk_s4_text.h"
+#ifdef GPUDEMO2
+#include "pk2_s5_sprites.h"
+#else
 #include "pk_s5_sprites.h"
+#endif
+#ifdef GPUDEMO2
+#include "pk2_s6_tiles.h"
+#else
 #include "pk_s6_tiles.h"
+#endif
+#ifdef GPUDEMO2
+#include "pk2_s7_parallax.h"
+#else
 #include "pk_s7_parallax.h"
+#endif
+#ifdef GPUDEMO2
+#include "pk2_s8_rotate.h"
+#else
 #include "pk_s8_rotate.h"
+#endif
+#ifdef GPUDEMO2
+#include "pk2_s9_scale.h"
+#else
 #include "pk_s9_scale.h"
+#endif
 #include "pk_s10_shift.h"
 #include "pk_conv.h"
 PK_FITS(pk_s1_fill, PK_SCENE_W);
