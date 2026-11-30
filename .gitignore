@@ -55,3 +55,13 @@ build-vs/
 emulator/lx/gpu/sim
 emulator/lx/gpu/*.o
 .vscode/
+
+# z88dk symbol files (contain local absolute paths)
+*.sym
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Build artifacts (раскомментируйте, если GPUDEMO.COM не должен храниться в git)
+# dos/demo/GPUDEMO.COM

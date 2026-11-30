@@ -62,9 +62,14 @@ dos: $(OUTPUT_DIR)/LXDOS.SYS
 disk: $(OUTPUT_DIR)/LXDOS.DSK
 
 # GPUDEMO: the GPU microprograms become C headers (pk_*.h), then a CP/M program
+GPU_ASM  = deps/lx-gpu-rtl/build/asm
 DEMO_SRC = $(wildcard dos/demo/*.c dos/demo/*.h dos/demo/gpu/*.asm dos/demo/gpu/*.inc)
+
+$(GPU_ASM): $(wildcard deps/lx-gpu-rtl/tools/*)
+	$(MAKE) -C deps/lx-gpu-rtl asm
+
 demo: dos/demo/GPUDEMO.COM
-dos/demo/GPUDEMO.COM: $(DEMO_SRC)
+dos/demo/GPUDEMO.COM: $(GPU_ASM) $(DEMO_SRC)
 	sh dos/demo/build.sh
 	cd dos/demo && $(CC) +cpm -compiler=sdcc -SO3 gpudemo.c scenes.c hw.c -o GPUDEMO.COM -create-app
 	rm -f dos/demo/*.def
@@ -158,7 +163,25 @@ debug_vbuf:
 	$(CC) +z80 -vn -Iinclude -I. -clib=sdcc_iy -E src/drivers/vbuf.c -o $(BUILD_DIR)/vbuf.i
 	@echo "Preprocessed file: $(BUILD_DIR)/vbuf.i"
 
-clean:
-	rm -rf $(BUILD_DIR) $(OUTPUT_DIR)
 
-.PHONY: all rom dos disk songs demo clean preprocess debug_vbuf
+
+# Emulator (native C++/SDL2)
+EMU_DIR = emulator
+EMU_BIN = $(EMU_DIR)/build/alestelx
+EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists.txt \
+                     deps/lx-gpu-rtl/emul/*.cpp deps/lx-gpu-rtl/emul/*.h)
+
+emu: $(EMU_BIN)
+$(EMU_BIN): $(EMU_SRC)
+	cmake -S $(EMU_DIR) -B $(EMU_DIR)/build
+	cmake --build $(EMU_DIR)/build -j
+
+run: rom disk emu
+	./$(EMU_BIN) -a $(OUTPUT_DIR)/LXDOS.DSK --keyboard us $(OUTPUT_DIR)/LX.ROM
+
+
+
+clean:
+	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) $(EMU_DIR)/build
+
+.PHONY: all rom dos disk songs demo emu clean preprocess debug_vbuf
