@@ -5,8 +5,10 @@
 ; por los bordes), pero con lo que dan los canales v2:
 ; - el destino en 2D (PITCH): cada fila del sprite es XI0 = x, YI0 = y, sin
 ;   multiplicar ni partir el indice;
-; - recorte por hardware (CLIP_ON): sin calcular la parte visible; lo que
-;   cae fuera no se escribe;
+; - recorte por hardware (CLIP_ON) de seguro, pero las filas y columnas
+;   que caen fuera se quitan antes (una vez por sprite): un pixel recortado
+;   por el canal cuesta lo mismo que uno dibujado, y con 128x128 casi una
+;   cuarta parte de la bola esta fuera;
 ; - color clave por hardware (ALU_CTL: escribe si A != KEY, KEY = 0): dos
 ;   instrucciones por pixel (leer el sprite, escribirlo) y una escritura con
 ;   mascara, sin leer el destino en los pixeles transparentes.
@@ -196,16 +198,44 @@ mvd:    MOV     DATA2, R5
         MOV     BANK, #1
         MOV     DXI3, #1
         MOV     BANK, #0
-        MOV     R13, ZERO       ; pixel de la bola al empezar la fila
-        MOV     R2, R6          ; y en pantalla
-        MOV     R11, R23        ; filas
+        ; recorte de filas y columnas enteras (barato, una vez por sprite): las
+        ; que caen fuera ni se recorren; el recorte del canal queda de seguro
+        MOV     R3, ZERO        ; sx: primera columna del sprite
+        MOV     R1, R5          ; x0 en pantalla
+        CMP     R1, #0
+        JMP.GE  k1
+        SUB     R3, R1
+        MOV     R1, ZERO
+k1:     MOV     R10, R5         ; x1
+        ADD     R10, R23
+        CMP     R10, R18
+        JMP.LE  k2
+        MOV     R10, R18
+k2:     SUB     R10, R1         ; ancho visible
+        JMP.LE  nexts
+        MOV     R4, ZERO        ; sy
+        MOV     R2, R6          ; y0
+        CMP     R2, #0
+        JMP.GE  k3
+        SUB     R4, R2
+        MOV     R2, ZERO
+k3:     MOV     R11, R6         ; y1
+        ADD     R11, R23
+        CMP     R11, R19
+        JMP.LE  k4
+        MOV     R11, R19
+k4:     SUB     R11, R2         ; filas visibles
+        JMP.LE  nexts
+        MOV     R13, R4         ; primer pixel de la bola: sy * lado + sx
+        MUL     R13, R23
+        ADD     R13, R3
 srow:   MOV     YI3, #0
         MOV     XI3, R13
         MOV     YI0, R2
-        MOV     XI0, R5
-        MOV     LOOP_CNT, R23
+        MOV     XI0, R1
+        MOV     LOOP_CNT, R10
 sp:     MOV     R0, DATA3
-      L MOV     DATA0, R0       ; la ALU no escribe el 0; fuera de pantalla, el recorte
+      L MOV     DATA0, R0       ; la ALU no escribe el 0
         ADD     R13, R23
         ADD     R2, #1
         SUB     R11, #1
