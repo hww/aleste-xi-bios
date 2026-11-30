@@ -27,6 +27,11 @@
 #include <stdint.h>
 #include "hw.h"
 #include "demo.h"
+#ifdef GPUDEMO2
+#define BENCH_FILE "BENCH2.TXT"
+#else
+#define BENCH_FILE "BENCH.TXT"
+#endif
 #include "pk_clear.h"
 #include "pk_overlay.h"
 #include "pk_copy.h"
@@ -52,7 +57,7 @@ static uint32_t  pk_scene_phys, pk_ov_phys, pk_misc_phys;
 
 /* ---- opciones */
 uint8_t opt_b = 1, opt_bench, opt_t;
-static uint8_t opt_m, opt_s, opt_only, opt_frames;
+static uint8_t opt_m, opt_s, opt_only, opt_frames, opt_hold;
 static uint16_t opt_n;
 
 /* ---- video */
@@ -400,6 +405,7 @@ static void parse(int argc, char** argv) {
         else if (!strcmp(o, "--BENCH")) opt_bench = 1;
         else if (!strcmp(o, "--FRAMES")) { opt_frames = (uint8_t)atoi(v); i++; }
         else if (!strcmp(o, "--N")) { opt_n = (uint16_t)atoi(v); i++; }
+        else if (!strcmp(o, "--HOLD")) opt_hold = 1;    /* deja el ultimo cuadro hasta una tecla */
     }
     if (!opt_b) opt_b = 1;
     if (opt_m != 4 && opt_m != 8) opt_m = 0;
@@ -438,7 +444,11 @@ int main(int argc, char** argv) {
     PO[2] = (uint16_t)phys(ov_text);
     load_pk(pk_ov, pk_overlay, sizeof(pk_overlay) / 2, PO);
 
+#ifdef GPUDEMO2
+    printf("GPUDEMO2: LX-GPU demo and benchmark, channels v2 (scenario by hww, H2W Lab)\n");
+#else
     printf("GPUDEMO: LX-GPU demo and benchmark (scenario by hww, H2W Lab)\n");
+#endif
     for (i = 0; i < 22; i++) crtc_saved[i] = crtc_get(i);
     t_frame = measure_frame();
     u32dec(a, 10000000UL / t_frame, 1);
@@ -461,15 +471,16 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if (opt_hold) getchar();
     video_restore();
     printf("\n");
     print_rows(stdout);
-    f = fopen("BENCH.TXT", "w");
+    f = fopen(BENCH_FILE, "w");
     if (f) {
         fprintf(f, "GPUDEMO results (video %s Hz, %lu us per frame, budget %u)\n", a, t_frame, opt_b);
         print_rows(f);
         fclose(f);
-        printf("Saved to BENCH.TXT\n");
+        printf("Saved to " BENCH_FILE "\n");
     }
     return 0;
 }

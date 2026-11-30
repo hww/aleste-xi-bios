@@ -7,7 +7,7 @@ and both use the same microprograms.
 
 ```
 GPUDEMO [--m 8|4] [--s 64|32] [--b N] [--t N] [--bench] [--only N]
-        [--frames F] [--n N]
+        [--frames F] [--n N] [--hold]
 ```
 
 | Option | Meaning |
@@ -19,6 +19,7 @@ GPUDEMO [--m 8|4] [--s 64|32] [--b N] [--t N] [--bench] [--only N]
 | `--bench` | 60 frames per step, no pauses for the results. |
 | `--only N` | only scene N. |
 | `--frames F`, `--n N` | for the core's simulation: F frames per step, and a fixed N with no search for the maximum. |
+| `--hold` | keeps the last frame on screen until a key is pressed (to compare GPUDEMO and GPUDEMO2 images). |
 
 At the end it prints the summary table, and it also writes it to `BENCH.TXT`.
 The table has these columns: scene, bpp, KB, budget, result, FPS, ms per frame, CPU % and GPU %.
@@ -85,6 +86,30 @@ the table shows both: the refined maximum, and the last power of two that fit.
 **Colour key.** A transparent pixel is not written. Instead, the destination is
 read (`MOV.EQ ZERO, DATA0`), which only advances its index.
 
+## GPUDEMO2: the same scenes with channels v2
+
+`GPUDEMO2.COM` is the same program (same options, same scenes, same
+measurements; the table goes to `BENCH2.TXT`), built with `-DGPUDEMO2`. Scenes
+5 to 9 use the microprograms in `gpu2/`, rewritten to use what channels v2
+add. The others are the GPUDEMO ones. The images are pixel-identical to
+GPUDEMO in 8 and 4 bpp (checked in alestelx with `--n 8 --frames 5 --hold`).
+
+| Scene | GPUDEMO (v1-style code) | GPUDEMO2 |
+|---|---|---|
+| S5 sprites | key in software: read, `MOV.NE` write, `MOV.EQ` destination read (3 instructions per pixel); clipping and the pixel address computed per row | hardware key (`ALU_CTL`: write if A != KEY): 2 instructions per pixel, one masked write and no destination read; destination in 2D (`XI0 = x`, `YI0 = y`); hardware clipping (`CLIP_ON`) |
+| S6 tiles | the gems as in S5 | the gems as in S5 v2; the opaque background is unchanged (a 16-bit word copy, limited by memory) |
+| S7 parallax | the layers as in S5, with the edge tiles clipped in software | hardware key, 2D and clipping: edge tiles are drawn whole and the channel drops what falls outside |
+| S8 rotate | affine sampling in software: about 17 instructions per pixel | the source channel samples: 2D (`PITCH 32`) with 16.16 position and step (`X += cos`, `Y -= sin` on every read), clipped to the sprite (outside reads return KEY = 0); 2 instructions per pixel |
+| S9 scale | the source address computed per pixel | fractional step in X (`DXI.DXF = 32 / side`); 2 instructions per pixel |
+
+`gpu2/scr2d.inc` sets CH0 up (2D, clipping, key) and `gpu2/rst2.inc` puts the
+four channels back as the v1-style microprograms expect them (linear, ALU
+PASS, no Y step) before `HALT`.
+
+S4 (text) is not rewritten: its glyphs are opaque (ink and background), and a
+1-bit source pixel can't select between two colours in one ALU operation, so
+v2 doesn't remove instructions there without changing what the scene draws.
+
 ## Files
 
 | Path | What it is |
@@ -94,15 +119,17 @@ read (`MOV.EQ ZERO, DATA0`), which only advances its index.
 | `hw.c` | ports, timer, VBlank, CRTC, palette, GPU |
 | `gpu/*.asm` | microprograms. They start with `common.inc` (the parameter block into R16–R31). `bgfill.inc` is the background, `subs.inc` holds `rnd` and `xy0` (pixel address in YI and XI), and `gen32.inc` and `objmove.inc` are shared by scenes 8 and 9. |
 | `mkpkth.py` | assembles a microprogram (expanding `.include`) into a loader packet as a C array, `pk_*.h` |
-| `build.sh` | runs mkpkth.py for every microprogram |
+| `gpu2/*.asm`, `gpu2/*.inc` | GPUDEMO2's microprograms for scenes 5 to 9 (into `pk2_*.h`) |
+| `build.sh` | runs mkpkth.py for every microprogram (`pk_*.h` and `pk2_*.h`) |
 
-`make demo` builds `GPUDEMO.COM`: it needs python3, the LX-GPU assembler
-(`deps/lx-gpu-rtl/build/asm`) and z88dk, and uses
-`zcc +cpm -compiler=sdcc -SO3 gpudemo.c scenes.c hw.c -o GPUDEMO.COM -create-app`.
+`make demo` builds `GPUDEMO.COM` and `GPUDEMO2.COM`: it needs python3, the
+LX-GPU assembler (`deps/lx-gpu-rtl/build/asm`) and z88dk, and uses
+`zcc +cpm -compiler=sdcc -SO3 gpudemo.c scenes.c hw.c -o GPUDEMO.COM -create-app`
+(with `-DGPUDEMO2` and `-o GPUDEMO2.COM` for the second one).
 
 **Microcode notes:**
 
-- **Channels v2.** The microprograms use the channels in linear mode (PITCH = 0): the pixel index is `{YI[2:0], XI}`, the step is DXI, and MODE_PAGE holds the format and the page. BANK stays at 0 (POS) all the time: a write to DXI (bank 1) or MODE_PAGE (bank 4) selects its bank and goes back to 0 right after, so the position writes in the loops need no bank change.
+- **Channels v2.** The GPUDEMO microprograms use the channels in linear mode (PITCH = 0): the pixel index is `{YI[2:0], XI}`, the step is DXI, and MODE_PAGE holds the format and the page. BANK stays at 0 (POS) all the time: a write to DXI (bank 1) or MODE_PAGE (bank 4) selects its bank and goes back to 0 right after, so the position writes in the loops need no bank change.
 - **YI and XI.** Write both: unlike the old IDX, writing XI does not clear YI.
 - **Packet sizes.** The packets are copied into fixed slots (`PK_SCENE_W`, `PK_OV_W`, `PK_MISC_W` words in `demo.h`); `PK_FITS` stops the build if a microprogram grows past its slot.
 - **Page changes.** Before lx-gpu-rtl c5d4911, writing to PAGE the page the channel already had did not cancel a pending page change (A → B → A with no access in between left B). It is fixed there; the demo avoids the pattern anyway.
