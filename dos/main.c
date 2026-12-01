@@ -193,6 +193,7 @@ static void cmd_help(void) {
     con_puts("A: B:              select the current drive\n");
     con_puts("DIR                list the files on the current drive\n");
     con_puts("TYPE file          show a text file (ESC stops)\n");
+    con_puts("CAT file           show a text file (ESC stops)\n");
     con_puts("COPY src dst       copy a file (dst can be a drive: COPY X.TXT B:)\n");
     con_puts("DEL file           delete files (wildcards * and ? allowed)\n");
     con_puts("REN old new        rename a file\n");
@@ -250,7 +251,7 @@ static void run_line(char* line) {
         return;
     }
     if (streq(cmd, "dir")) cmd_dir();
-    else if (streq(cmd, "type")) cmd_type(arg);
+    else if (streq(cmd, "type") || streq(cmd, "cat")) cmd_type(arg);
     else if (streq(cmd, "copy")) cmd_copy(arg);
     else if (streq(cmd, "del") || streq(cmd, "erase")) cmd_del(arg);
     else if (streq(cmd, "ren") || streq(cmd, "rename")) cmd_ren(arg);
