@@ -154,36 +154,40 @@ spr:    MOV     R5, DATA1       ; x
         MOV     R6, DATA1       ; y
         MOV     R7, DATA1       ; direccion
         MOV     R8, DATA1       ; bola
-        ; x: +-1 y rebote en [-lado/2, ancho - lado/2]
+        ; x: +-R28 y rebote en [-lado/2, ancho - lado/2]
         TST     R7, #1
         JMP.NE  xl
-        ADD     R5, #1
+        ADD     R5, R28
         MOV     R0, R18
         SUB     R0, R15
         CMP     R5, R0
         JMP.LT  ydir
+        MOV     R5, R0
         XOR     R7, #1
         JMP     ydir
-xl:     SUB     R5, #1
+xl:     SUB     R5, R28
         MOV     R0, ZERO
         SUB     R0, R15
         CMP     R5, R0
         JMP.GT  ydir
+        MOV     R5, R0
         XOR     R7, #1
 ydir:   TST     R7, #2
         JMP.NE  yu
-        ADD     R6, #1
+        ADD     R6, R28
         MOV     R0, R19
         SUB     R0, R15
         CMP     R6, R0
         JMP.LT  mvd
+        MOV     R6, R0
         XOR     R7, #2
         JMP     mvd
-yu:     SUB     R6, #1
+yu:     SUB     R6, R28
         MOV     R0, ZERO
         SUB     R0, R15
         CMP     R6, R0
         JMP.GT  mvd
+        MOV     R6, R0
         XOR     R7, #2
 mvd:    MOV     DATA2, R5
         MOV     DATA2, R6

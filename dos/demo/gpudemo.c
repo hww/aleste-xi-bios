@@ -224,8 +224,11 @@ static void ov_draw(uint16_t y, uint8_t fg, uint8_t bg) {
 
 void set_status(const char* s) {
     strncpy(status_name, s, sizeof(status_name) - 1);
-    if (!strchr(ov_text, '|')) strcpy(ov_text, status_name);   /* aun sin medidas */
+    status_name[sizeof(status_name) - 1] = 0;
+    sprintf(ov_text, "--.-FPS|C--%%|G--%%|%s|B%u", status_name, opt_b);
 }
+
+
 
 static void meas_text(const meas_t* m) {
     char a[10];
@@ -237,13 +240,30 @@ static void meas_text(const meas_t* m) {
    el primero. Medias en m, sin el primer cuadro. */
 void run_frames(uint16_t frames, meas_t* m) {
     uint16_t f, n = 0;
-    uint16_t init = P[6];
+    uint16_t init = *(P + 6);
     uint32_t t0, t1, t2, tf, render = 0, gpu = 0, shown = 0, maxr = 0;
+    uint32_t prev_step = 0;
+    static uint32_t acc_us = 0;
+
     for (f = 0; f < frames; f++) {
+#ifdef GPUDEMO2
+        uint32_t now = timer_us();
+        uint16_t dt = 1;
+        if (f > 1 && prev_step) {
+            acc_us += (now - prev_step);
+            dt = (uint16_t)(acc_us / t_frame);
+            acc_us %= t_frame; // остаток времени переносим на следующий кадр!
+            if (dt > 16) dt = 16;
+        }
+        prev_step = now;
+#else
+        uint16_t dt = 1;
+#endif
         t0 = timer_us();
-        P[0] = (uint16_t)(vm.gmode << 8) | back;
-        P[5]++;
-        P[6] = f ? (init & ~1) : init;
+        *(P + 0) = (uint16_t)(vm.gmode << 8) | back;
+        *(P + 5) = *(P + 5) + dt;
+        *(P + 6) = f ? (init & ~1) : init;
+        *(P + 12) = dt;
         scene_frame(f);
         gpu_start(pk_scene_phys);
         gpu_wait();
@@ -252,17 +272,30 @@ void run_frames(uint16_t frames, meas_t* m) {
         t2 = timer_us();
         flip();
         tf = timer_us();
-        if (f) {
-            render += t2 - t0;
-            if (t2 - t0 > maxr) maxr = t2 - t0;
-            gpu += t1 - t0;
-            shown += tf - last_flip;
-            n++;
+
+        if (!f) {
+            last_flip = tf;
+            prev_step = tf;
+            continue;
         }
+
+        render += t2 - t0;
+        if (t2 - t0 > maxr) maxr = t2 - t0;
+        gpu += t1 - t0;
+        shown += tf - last_flip;
         last_flip = tf;
+        n++;
+
+        if ((n & 7) == 0 && shown) {
+            meas_t cur_m;
+            cur_m.fps10 = (uint16_t)((uint32_t)n * 10000000UL / shown);
+            cur_m.cpu   = (uint8_t)((render - gpu) * 100 / shown);
+            cur_m.gpu   = (uint8_t)(gpu * 100 / shown);
+            meas_text(&cur_m);
+        }
     }
-    P[6] = init & ~1;
-    if (!n) {                       /* un solo cuadro (preparar): sin medida */
+    *(P + 6) = init & ~1;
+    if (!n) {
         memset(m, 0, sizeof(*m));
         return;
     }
@@ -368,15 +401,16 @@ void show_message(const char* s) {
 
 /* el resultado de una escena, en el centro (solo en la demo) */
 void show_result(const char* s) {
-    uint16_t f, frames;
+    uint32_t t0;
     if (opt_bench) return;
     strncpy(ov_text, s, 60);
-    frames = (uint16_t)(1500000UL / t_frame);
-    for (f = 0; f < frames; f++) {
-        ov_draw(vm.height / 2 - 4, 15, 4);
-        flip();
+    ov_draw(vm.height / 2 - 4, 15, 4);
+    flip();
+    t0 = timer_us();
+    while (timer_us() - t0 < 1500000UL) {
     }
 }
+
 
 /* ------------------------------------------------------------------ resumen */
 static void print_rows(FILE* f) {
@@ -409,7 +443,7 @@ static void parse(int argc, char** argv) {
     }
     if (!opt_b) opt_b = 1;
     if (opt_m != 4 && opt_m != 8) opt_m = 0;
-    if (opt_s != 32 && opt_s != 64) opt_s = 0;
+    if (opt_s != 32 && opt_s != 64) opt_s = 64; // disabled height less than 200
 }
 
 int main(int argc, char** argv) {
@@ -474,13 +508,28 @@ int main(int argc, char** argv) {
     if (opt_hold) getchar();
     video_restore();
     printf("\n");
+    printf("Building report...\n");
     print_rows(stdout);
-    f = fopen(BENCH_FILE, "w");
+    f = fopen(BENCH_FILE, "a");
     if (f) {
-        fprintf(f, "GPUDEMO results (video %s Hz, %lu us per frame, budget %u)\n", a, t_frame, opt_b);
-        print_rows(f);
+        static char buf[2048];
+        uint16_t pos = 0;
+        uint8_t i;
+        char b1[10], b2[10];
+
+        pos += sprintf(buf + pos, "\nGPUDEMO results (video %s Hz, %lu us per frame, budget %u)\n", a, t_frame, opt_b);
+        pos += sprintf(buf + pos, "Scene      |bpp|KB|B|Result               |  FPS| ms/fr|CPU%%|GPU%%\n");
+        for (i = 0; i < nrows && pos < sizeof(buf) - 100; i++) {
+            row_t* r = rows + i;
+            u32dec(b1, r->fps10, 1);
+            u32dec(b2, r->ms10, 1);
+            pos += sprintf(buf + pos, "%-11s|%3u|%2u|%u|%-21s|%5s|%6s|%4u|%4u\n",
+                           r->scene, r->bpp, r->kb, opt_b, r->result, b1, b2, r->cpu, r->gpu);
+        }
+        printf("Saving report...\n");
+        fwrite(buf, 1, pos, f);
         fclose(f);
-        printf("Saved to " BENCH_FILE "\n");
+        printf("Appended to " BENCH_FILE "\n");
     }
     return 0;
 }

@@ -69,7 +69,7 @@ spr:    MOV     R5, DATA1
         MOV     R6, DATA1
         MOV     R7, DATA1
         MOV     R8, DATA1
-        .include "../gpu/objmove.inc"
+        .include "../gpu2/objmove.inc"
         MOV     DATA2, R5
         MOV     DATA2, R6
         MOV     DATA2, R7
