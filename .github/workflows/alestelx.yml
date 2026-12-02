@@ -34,7 +34,7 @@ jobs:
           key: z88dk-nightly-v1
 
       - name: Install z88dk
-        run: sudo snap install z88dk
+        run: sudo snap install --edge z88dk
 
       - name: Build ROM, LX-DOS, Demo and Disk
         run: |
