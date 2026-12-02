@@ -38,11 +38,11 @@ jobs:
 
       - name: Build ROM, LX-DOS, Demo and Disk
         run: |
-          export ZCCCFG=$(find /snap/z88dk/current -type d -path "*/lib/config" | head -n 1)
-          echo "Found ZCCCFG=$ZCCCFG"
-          make Z88DK_PATH=/snap/z88dk/current
-          make demo Z88DK_PATH=/snap/z88dk/current
-          make disk Z88DK_PATH=/snap/z88dk/current
+          docker run --rm -v "$PWD":/src -w /src z88dk/z88dk sh -c "
+            make Z88DK_PATH=/opt/z88dk &&
+            make demo Z88DK_PATH=/opt/z88dk &&
+            make disk Z88DK_PATH=/opt/z88dk
+          "
 
       - name: Upload ROM and DSK for Windows job
         uses: actions/upload-artifact@v4
