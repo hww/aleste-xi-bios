@@ -73,25 +73,25 @@ jobs:
 
       - name: Smoke test (boot LX-DOS, headless)
         run: |
-          ./build/alestelx --headless --ms 2500 -a pkg/LXDOS.DSK \
+          ./build-emu/alestelx --headless --ms 2500 -a pkg/LXDOS.DSK \
             --type "1200:ver|" --shot smoke.ppm pkg/boot.rom
           test -s smoke.ppm
 
       - name: Smoke test (Aleste 520EX mode, CPC BASIC)
         run: |
-          ./build/alestelx --headless --ms 9000 --boot amstrad \
+          ./build-emu/alestelx --headless --ms 9000 --boot amstrad \
             --type "1200:520ex|" --shot smoke520.ppm pkg/boot.rom
           test -s smoke520.ppm
 
       - name: GDB server test
         run: |
-          ./build/alestelx --headless --gdb 2159 -a pkg/LXDOS.DSK pkg/boot.rom &
+          ./build-emu/alestelx --headless --gdb 2159 -a pkg/LXDOS.DSK pkg/boot.rom &
           sleep 1
           timeout 60 python3 emulator/tests/gdb_rsp_test.py 2159 0100
 
       - name: Package
         run: |
-          cp build/alestelx pkg/alestelx-linux
+          cp build-emu/alestelx pkg/alestelx-linux
           cp emulator/launchers/*.sh pkg/
           chmod +x pkg/*.sh pkg/alestelx-linux
           cp emulator/lx/README.md emulator/lx/USAGE.md emulator/lx/USAGE.es.md \
