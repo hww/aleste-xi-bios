@@ -55,13 +55,13 @@ jobs:
             output/LXDOS.DSK
 
       - name: Configure emulator
-        run: cmake -S emulator -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S emulator -B build-emu -DCMAKE_BUILD_TYPE=Release
 
       - name: Build emulator
-        run: cmake --build build -j"$(nproc)"
+        run: cmake --build build-emu -j"$(nproc)"
 
       - name: Unit tests (keyboard matrix)
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build-emu --output-on-failure
 
       - name: Prepare package (boot.rom + LXDOS.DSK)
         run: |
