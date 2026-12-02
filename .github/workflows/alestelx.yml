@@ -38,6 +38,8 @@ jobs:
 
       - name: Build ROM, LX-DOS, Demo and Disk
         run: |
+          export ZCCCFG=$(find /snap/z88dk/current -type d -path "*/lib/config" | head -n 1)
+          echo "Found ZCCCFG=$ZCCCFG"
           make Z88DK_PATH=/snap/z88dk/current
           make demo Z88DK_PATH=/snap/z88dk/current
           make disk Z88DK_PATH=/snap/z88dk/current
