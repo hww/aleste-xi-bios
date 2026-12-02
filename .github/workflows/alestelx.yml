@@ -10,18 +10,10 @@ name: alestelx emulator
 
 on:
   push:
-    # with a tags filter, branches must be listed too, or branch pushes are
-    # ignored (the paths filter doesn't apply to tags)
     branches: [ '**' ]
     tags: [ 'alestelx-v*' ]
-    paths: [ 'emulator/**', 'deps/z80ex/**', 'deps/lx-gpu-rtl', '.github/workflows/alestelx.yml' ]
   pull_request:
-    paths: [ 'emulator/**', 'deps/z80ex/**', 'deps/lx-gpu-rtl', '.github/workflows/alestelx.yml' ]
   workflow_dispatch:
-
-env:
-  CORE_REPO: shaeon/AlesteLX_MiSTer
-  CORE_BRANCH: main
 
 jobs:
   linux:
@@ -31,25 +23,53 @@ jobs:
         with:
           submodules: true            # deps/lx-gpu-rtl (LX-GPU)
 
-      - name: Install SDL2
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Install SDL2 and build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev build-essential ccache
 
-      - name: Configure
+      - name: Cache z88dk
+        id: cache-z88dk
+        uses: actions/cache@v4
+        with:
+          path: /opt/z88dk
+          key: z88dk-nightly-v1
+
+      - name: Install z88dk
+        if: steps.cache-z88dk.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /opt/z88dk
+          sudo chown $USER:$USER /opt/z88dk
+          curl -fsSL "https://github.com" -o z88dk.tgz
+          tar -xzf z88dk.tgz -C /opt/z88dk --strip-components=1
+          rm z88dk.tgz
+
+      - name: Build ROM, LX-DOS, Demo and Disk
+        run: |
+          make Z88DK_PATH=/opt/z88dk
+          make demo Z88DK_PATH=/opt/z88dk
+          make disk Z88DK_PATH=/opt/z88dk
+
+      - name: Upload ROM and DSK for Windows job
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-and-disk
+          path: |
+            output/LX.ROM
+            output/LXDOS.DSK
+
+      - name: Configure emulator
         run: cmake -S emulator -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
+      - name: Build emulator
         run: cmake --build build -j"$(nproc)"
 
       - name: Unit tests (keyboard matrix)
         run: ctest --test-dir build --output-on-failure
 
-      - name: boot.rom (LX.ROM + AL512.BIN), LXDOS.DSK and the 520EX disks
+      - name: Prepare package (boot.rom + LXDOS.DSK)
         run: |
           mkdir -p pkg
-          base="https://raw.githubusercontent.com/$CORE_REPO/$CORE_BRANCH/sd"
-          curl -fsSL "$base/LX.ROM" -o LX.ROM
-          curl -fsSL "$base/LXDOS.DSK" -o pkg/LXDOS.DSK
-          cat LX.ROM emulator/roms/AL512.BIN > pkg/boot.rom
+          cp output/LXDOS.DSK pkg/LXDOS.DSK
+          cat output/LX.ROM emulator/roms/AL512.BIN > pkg/boot.rom
           test "$(stat -c %s pkg/boot.rom)" -eq 131072
           cp emulator/disks/*.dsk emulator/disks/*.CDT pkg/
 
@@ -69,7 +89,6 @@ jobs:
         run: |
           ./build/alestelx --headless --gdb 2159 -a pkg/LXDOS.DSK pkg/boot.rom &
           sleep 1
-          # 0100h: the ROM's first jump target, the same in every build
           timeout 60 python3 emulator/tests/gdb_rsp_test.py 2159 0100
 
       - name: Package
@@ -82,7 +101,6 @@ jobs:
           cp emulator/tests/gdb_rsp_test.py emulator/tools/make_cdt.py pkg/
           cp emulator/roms/README.md pkg/ROMS.md
           cp emulator/disks/README.md pkg/DISKS.md
-          # keep the execute bits: upload a tarball
           tar -C pkg -czf alestelx-linux.tar.gz .
 
       - uses: actions/upload-artifact@v4
@@ -91,6 +109,7 @@ jobs:
           path: alestelx-linux.tar.gz
 
   windows:
+    needs: [ linux ]
     runs-on: windows-2022
     env:
       VCPKG_ROOT: C:\vcpkg
@@ -98,6 +117,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true            # deps/lx-gpu-rtl (LX-GPU)
+
+      - name: Download built LX.ROM and LXDOS.DSK
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-and-disk
+          path: built-fw
 
       - name: Cache vcpkg packages
         uses: actions/cache@v4
@@ -133,11 +158,9 @@ jobs:
           Copy-Item emulator\roms\README.md pkg\ROMS.md
           Copy-Item emulator\disks\README.md pkg\DISKS.md
           Copy-Item emulator\disks\*.dsk, emulator\disks\*.CDT pkg\
-          $base = "https://raw.githubusercontent.com/$env:CORE_REPO/$env:CORE_BRANCH/sd"
-          Invoke-WebRequest "$base/LX.ROM" -OutFile LX.ROM
-          Invoke-WebRequest "$base/LXDOS.DSK" -OutFile pkg\LXDOS.DSK
+          Copy-Item built-fw\LXDOS.DSK pkg\LXDOS.DSK
           # boot.rom = LX.ROM + AL512.BIN, as on the MiSTer
-          $rom = [IO.File]::ReadAllBytes("$PWD\LX.ROM") + [IO.File]::ReadAllBytes("$PWD\emulator\roms\AL512.BIN")
+          $rom = [IO.File]::ReadAllBytes("$PWD\built-fw\LX.ROM") + [IO.File]::ReadAllBytes("$PWD\emulator\roms\AL512.BIN")
           if ($rom.Length -ne 131072) { throw "boot.rom: $($rom.Length) bytes" }
           [IO.File]::WriteAllBytes("$PWD\pkg\boot.rom", $rom)
 
@@ -168,3 +191,4 @@ jobs:
           files: |
             alestelx-windows.zip
             alestelx-linux/alestelx-linux.tar.gz
+
