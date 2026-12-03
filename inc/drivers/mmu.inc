@@ -1,23 +1,56 @@
 ; Команды MMU
-extern MMU_CMD_RESET     
-extern MMU_CMD_GET_TOTAL 
-extern MMU_CMD_GET_FREE  
-extern MMU_CMD_RESERVE   
-extern MMU_CMD_RELEASE   
+extern MMU_CMD_RESET
+extern MMU_CMD_GET_TOTAL
+extern MMU_CMD_GET_FREE
 
-; Методы драйвера
-extern __mmu_vtable        
-extern __mmu_detect        
-extern __mmu_install       
-extern __mmu_get_info      
-extern __mmu_command       
-extern __mmu_uninstall     
-extern __mmu_set_context   
-extern __mmu_get_context   
-extern __mmu_map_page      
+; Слоты MMU VTable
+extern __mmu_vtable
+extern __mmu_detect
+extern __mmu_init
+extern __mmu_install
+extern __mmu_deinit
+extern __mmu_uninstall
+extern __mmu_get_info
+extern __mmu_command
+extern __mmu_set_context
+extern __mmu_get_context
+extern __mmu_map_page
+extern __mmu_lock
+extern __mmu_unlock
+extern __mmu_set_page
+extern __mmu_get_page
+extern __mmu_sbank_of
+extern __mmu_seg_to_phys
 
-; Методы менеджера памяти
-extern __mmu_mem_init      
-extern __mmu_alloc_pages   
-extern __mmu_free_pages    
-extern __mmu_get_stats     
+; Слоты MMU_MGR VTable
+extern __mmu_mgr_vtable
+extern __mmu_mgr_detect
+extern __mmu_mgr_init
+extern __mmu_mgr_install
+extern __mmu_mgr_deinit
+extern __mmu_mgr_uninstall
+extern __mmu_mgr_get_info
+extern __mmu_mgr_command
+extern __mmu_mgr_alloc
+extern __mmu_mgr_free
+extern __mmu_mgr_stats
+extern __mmu_mgr_alloc_seg
+extern __mmu_mgr_alloc_block
+extern __mmu_mgr_retain_seg
+extern __mmu_mgr_release_seg
+
+; Слоты ENV VTable
+extern __env_vtable
+extern __env_detect
+extern __env_init
+extern __env_install
+extern __env_deinit
+extern __env_uninstall
+extern __env_get_info
+extern __env_command
+extern __env_syscall
+extern __env_enter_user
+extern __env_create_sys
+extern __env_handle_to_phys
+extern __env_cur_id
+extern __env_dma_isr

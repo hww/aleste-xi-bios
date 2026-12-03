@@ -26,13 +26,14 @@ SECTION bss_user
 SECTION BSS_END
 
 SECTION DRV_CODE
-org 0xC000
+org 0xC000          ; 10.0 КБ (0xC000..0xE7FF)
 
 SECTION FONT_DATA
-org 0xE000
+org 0xE800          ; 2.0 КБ (0xE800..0xEFFF)
 
 SECTION DRV_DATA
-org 0xF000
+org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)
 
 SECTION DRV_VTABLE
-org 0xFD00
+org 0xFD00          ; 768 Б (0xFD00..0xFFFF)
+

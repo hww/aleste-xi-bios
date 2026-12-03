@@ -1,23 +1,12 @@
-; maptest2.asm - MAPTEST2.COM: en la salida del supervisor (el M1 que lee el
-; C9 de un RET), de que mapa salen la pila del RET y el codigo al que vuelve
-; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer y el emulador alestelx.
-;
-; La pila esta en 7F40h, en la pagina 1, que es distinta en los dos mapas:
-; en el del supervisor 7F40h vale 7F20h, y en el del usuario, 7F28h.
-;   7F10h  supervisor: OUT (F0h),A / RET
-;   7F20h  supervisor: LD B,1 / ... / JP fin  usuario: LD B,4 / OUT (F2h),A
-;   7F28h  supervisor: LD B,3 / ... / JP fin  usuario: LD B,2 / OUT (F2h),A
-; B: 2 = pila y codigo del usuario (lo esperado), 4 = pila del supervisor y
-; codigo del usuario, 3 = pila del usuario y codigo del supervisor, 1 = todo
-; del supervisor. Tras el OUT (F2h),A el supervisor sigue en el JP fin.
-; Sin interrupciones.
-; pasmo maptest2.asm MAPTEST2.COM
+; maptest2.asm - MAPTEST2.COM: verification of stack and target code map on RET exit
 BDOS    equ 5
 T       equ 7F10h
+
         org 100h
         ld de, m_hello
         ld c, 9
         call BDOS
+
         di
         in a, (0E9h)
         ld (sv_e9), a
@@ -25,28 +14,32 @@ T       equ 7F10h
         ld (sv_fb), a
         in a, (0F0h)
         ld (sv_f0), a
-        ld a, 41h              ; pagina 1 del usuario: slot 2, banco 41h
+
+        ld a, 41h              ; user page 1: slot 2, bank 41h
         out (0E9h), a
-        ld a, 0FBh             ; verla por la pagina 1 del supervisor
+        ld a, 0FBh             ; view via supervisor page 1
         out (0FAh), a
         ld hl, ucode
         ld de, T
         ld bc, img_len
         ldir
+
         ld a, 0FFh
         out (0FAh), a
-        ld hl, scode           ; la del supervisor (TPA)
+        ld hl, scode           ; supervisor copy (TPA)
         ld de, T
         ld bc, img_len
         ldir
-        ld a, 0FBh             ; usuario: pagina 1 en el slot 2, el resto slot 3
+
+        ld a, 0FBh             ; user: page 1 in slot 2, rest slot 3
         out (0FBh), a
         ld (ksp), sp
         ld sp, T + 30h         ; 7F40h
         ld b, 0
-        ld a, 06h              ; nativo + trampas; bit 0 = 0: salir en el RET
+        ld a, 06h              ; native + traps; bit 0 = 0: exit on RET
         jp T
-back:   ld sp, (ksp)           ; ya en supervisor
+
+back:   ld sp, (ksp)           ; back in supervisor
         ld a, b
         ld (rb), a
         ld a, (sv_f0)
@@ -56,21 +49,41 @@ back:   ld sp, (ksp)           ; ya en supervisor
         ld a, (sv_e9)
         out (0E9h), a
         ei
-        ld de, m_b
-        ld c, 9
-        call BDOS
+
         ld a, (rb)
-        add a, '0'
-        ld e, a
-        ld c, 2
+        cp 2
+        jr z, r_ok
+        cp 4
+        jr z, r_sup_stk
+        cp 3
+        jr z, r_sup_cod
+        cp 1
+        jr z, r_all_sup
+        ld de, m_unk
+        jr r_print
+
+r_ok:
+        ld de, m_ok
+        jr r_print
+r_sup_stk:
+        ld de, m_sup_stk
+        jr r_print
+r_sup_cod:
+        ld de, m_sup_cod
+        jr r_print
+r_all_sup:
+        ld de, m_all_sup
+
+r_print:
+        ld c, 9
         call BDOS
         ld de, m_end
         ld c, 9
         jp BDOS
 
-; las dos imagenes de 7F10h-7F41h
+; Memory images for 7F10h..7F41h (offsets strictly preserved)
 scode:  out (0F0h), a          ; 7F10h
-        ret                    ; 7F12h: aqui sale
+        ret                    ; 7F12h: exit happens here
         ds 0Dh, 0
         ld b, 1                ; 7F20h
         nop
@@ -82,21 +95,26 @@ scode:  out (0F0h), a          ; 7F10h
         nop
         jp back                ; 7F2Ch
         ds 17, 0
-        dw T + 10h             ; 7F40h: la vuelta segun el supervisor
+        dw T + 10h             ; 7F40h: supervisor return address
 img_len equ $ - scode
+
 ucode:  ds 10h, 0              ; 7F10h
         ld b, 4                ; 7F20h
-        out (0F2h), a          ; 7F22h: al supervisor (sigue en 7F24h)
+        out (0F2h), a          ; 7F22h: trap to supervisor (continues at 7F24h)
         ds 4, 0
         ld b, 2                ; 7F28h
-        out (0F2h), a          ; 7F2Ah: al supervisor (sigue en 7F2Ch)
+        out (0F2h), a          ; 7F2Ah: trap to supervisor (continues at 7F2Ch)
         ds 20, 0
-        dw T + 18h             ; 7F40h: la vuelta segun el usuario
+        dw T + 18h             ; 7F40h: user return address
 
-m_hello: db "MAPTEST2: exit on RET: 2 = user stack and code (expected),", 13, 10
-         db "4 = supervisor stack, user code, 3 = user stack, supervisor code", 13, 10, "$"
-m_b:     db "B = $"
-m_end:   db 13, 10, "$"
+m_hello:   db "=== MAPTEST2: STACK & CODE MAP ON RET ===", 13, 10, "$"
+m_ok:      db "  [OK]   User stack + User code active", 13, 10, "$"
+m_sup_stk: db "  [FAIL] Supervisor stack + User code (B=4)", 13, 10, "$"
+m_sup_cod: db "  [FAIL] User stack + Supervisor code (B=3)", 13, 10, "$"
+m_all_sup: db "  [FAIL] Supervisor stack + Supervisor code (B=1)", 13, 10, "$"
+m_unk:     db "  [FAIL] Unexpected state!", 13, 10, "$"
+m_end:     db "=== DONE ===", 13, 10, "$"
+
 ksp:     dw 0
 rb:      db 0
 sv_e9:   db 0

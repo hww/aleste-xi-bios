@@ -28,6 +28,8 @@ EXTERN __int_set_handler, __int_enable, __int_disable
 
 SECTION DRV_CODE
 
+PUBLIC __ctrl_c_pressed
+
 PUBLIC __kbd_lx_vtable
 __kbd_lx_vtable:
     jp kbd_lx_detect
@@ -62,6 +64,7 @@ kbd_lx_detect:
 kbd_lx_install:
     di
     xor a
+    ld (__ctrl_c_pressed), a
     ld (head), a
     ld (tail), a
     ld (shift), a
@@ -333,6 +336,12 @@ ia_no:
 
 ; A = caracter: al bufer (si esta lleno, se pierde)
 put_char:
+    cp 0x03                     ; Ctrl+C?
+    jr nz, @put_normal
+    ld a, 1
+    ld (__ctrl_c_pressed), a
+    ret
+@put_normal:
     ld c, a
     ld a, (head)
     ld e, a
@@ -440,3 +449,4 @@ layout: db 0                    ; 0 EE. UU., 1 espanol
 lshift: db 0
 rshift: db 0
 buffer: ds 32
+__ctrl_c_pressed: db 0

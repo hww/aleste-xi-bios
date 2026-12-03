@@ -1,0 +1,1364 @@
+
+; ==============================================================================
+; ENVIRONMENT & SYSCALL DRIVER (Aleste LX) - Spec Compliant
+; ==============================================================================
+
+module env_mgr
+
+include "../../inc/hardware/ports_aleste.inc"
+include "../../inc/bios/drivers.inc"
+include "../../inc/bios/errors.inc"
+
+defc PORT_SYS_MODE          = 0xF0
+defc PORT_SYSCALL           = 0xF2
+defc PORT_SUP_PAGE_0        = 0xE0
+defc PORT_USR_PAGE_0        = 0xE8
+
+defc SYS_MODE_USER_RET      = 0x06
+defc USER_SLOT_ALL_S3       = 0xFF
+
+defc MAX_ENVS               = 8
+defc ENV_ID_BASE            = 2
+defc MAX_HANDLES            = 32
+defc HTAB_ENTRY_SIZE        = 2
+defc HTAB_BYTES             = MAX_HANDLES * HTAB_ENTRY_SIZE
+
+defc HFLAG_OWNED            = 0x80
+defc HFLAG_POOL_HEAD        = 0x40
+defc HFLAG_POOL_PART        = 0x20
+defc HFLAG_SYS              = 0x10
+defc HFLAG_SHARED           = 0x08
+defc HFLAG_PINNED           = 0x04
+defc HFLAG_VALID            = 0xFC
+
+defc ENV_STATE_FREE         = 0
+defc ENV_STATE_READY        = 1
+defc ENV_STATE_RUNNING      = 2
+defc ENV_STATE_ZOMBIE       = 4
+
+defc ENV_OFF_STATE          = 0
+defc ENV_OFF_PARENT         = 1
+defc ENV_OFF_EXIT           = 2
+defc ENV_OFF_IFF            = 3
+defc ENV_OFF_SP             = 4
+defc ENV_OFF_USLOT          = 6
+defc ENV_OFF_UMAP           = 7
+defc ENV_OFF_HMAP           = 11
+defc ENV_OFF_PINMASK        = 15
+defc ENV_OFF_SYSBLK         = 16
+defc ENV_DESC_SIZE          = 24
+
+defc MMU_MGR_CMD_INFO       = CMD_MMU_BASE + 2
+
+ifndef ERR_NO_MEMORY
+    defc ERR_NO_MEMORY      = 0x10
+endif
+ifndef ERR_NO_SBANK
+    defc ERR_NO_SBANK       = 0x11
+endif
+ifndef ERR_NO_HANDLE
+    defc ERR_NO_HANDLE      = 0x12
+endif
+ifndef ERR_PINNED
+    defc ERR_PINNED         = 0x13
+endif
+ifndef ERR_SELF_UNMAP
+    defc ERR_SELF_UNMAP     = 0x14
+endif
+ifndef ERR_NOT_OWNER
+    defc ERR_NOT_OWNER      = 0x15
+endif
+
+; Все внешние вызовы — строго через VTable!
+EXTERN __mmu_sbank_of, __mmu_seg_to_phys
+EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
+EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg
+EXTERN __dmaq_submit, __dmaq_wait
+
+DEPENDS_ON:
+    db "MMU", 0
+    db "DMAQ", 0
+    db 0
+
+PUBLIC __env_vtable
+PUBLIC __env_detect, __env_install, __env_get_info, __env_command, __env_uninstall
+PUBLIC __env_syscall, __env_enter_user, __env_create_sys
+PUBLIC __env_handle_to_phys, __env_cur_id
+
+SECTION DRV_VTABLE
+align 32
+
+__env_vtable:
+__env_detect:         jp env_detect_impl      ; +0  detect
+__env_install:        jp env_install_impl     ; +3  install
+__env_get_info:       jp env_get_info_impl    ; +6  get_info
+__env_command:        jp env_command_impl     ; +9  command
+__env_uninstall:      jp env_uninstall_impl   ; +12 uninstall
+__env_syscall:        jp env_syscall_impl     ; +15 syscall F2h
+__env_enter_user:     jp env_enter_user_impl  ; +18 enter_user
+__env_create_sys:     jp env_create_sys_impl  ; +21 create_sys
+__env_handle_to_phys: jp env_h2p_impl         ; +24 handle_to_phys
+__env_cur_id:         jp env_cur_id_impl      ; +27 cur_id
+__env_vtable_end:
+
+SECTION bss_compiler
+
+env_table:          ds MAX_ENVS * ENV_DESC_SIZE
+env_htabs:          ds MAX_ENVS * HTAB_BYTES
+env_req_tmp:        ds 16
+
+SECTION DRV_DATA
+
+env_current_id:     db 0
+env_kernel_sp:      dw 0
+env_user_ret_pc:    dw 0
+env_user_sp_tmp:    dw 0
+
+env_info_block:
+    dw @name
+    db 1, 2
+    dw API_STATIC_BIT
+    db 0, 0
+@name:
+    db "ALESTE LX ENV MANAGER v1.2", 0
+
+SECTION DRV_CODE
+
+env_detect_impl:
+    ld a, 1
+    and a
+    ret
+
+env_install_impl:
+    push hl
+    push de
+    push bc
+
+    ld hl, env_table
+    ld de, env_table + 1
+    ld (hl), 0
+    ld bc, (MAX_ENVS * ENV_DESC_SIZE) - 1
+    ldir
+
+    ld hl, env_htabs
+    ld de, env_htabs + 1
+    ld (hl), 0
+    ld bc, (MAX_ENVS * HTAB_BYTES) - 1
+    ldir
+
+    xor a
+    ld (env_current_id), a
+
+    pop bc
+    pop de
+    pop hl
+    xor a
+    ret
+
+env_uninstall_impl:
+    xor a
+    ld (env_current_id), a
+    ret
+
+env_get_info_impl:
+    ld hl, env_info_block
+    xor a
+    ret
+
+env_command_impl:
+    cp CMD_RESET
+    jp z, env_install_impl
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+
+env_cur_id_impl:
+    ld a, (env_current_id)
+    and a
+    ret
+
+; -------------------------------------------------------------------
+; Syscall Gateway (OUT (0F2h), A)
+; -------------------------------------------------------------------
+env_syscall_impl:
+    di
+    ld (env_user_sp_tmp), sp
+    ld sp, (env_kernel_sp)
+
+    push af
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    exx
+    push bc
+    push de
+    push hl
+    exx
+    ex af, af'
+    push af
+    ex af, af'
+
+    ld hl, (env_user_sp_tmp)
+    push hl
+    call get_cur_env_ptr
+    jr c, @no_env
+    pop de
+    ld (ix + ENV_OFF_SP), e
+    ld (ix + ENV_OFF_SP + 1), d
+
+    call peek_user_ret_pc
+    ld (env_user_ret_pc), hl
+
+    ld hl, 12
+    add hl, sp
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    inc hl
+    ld c, (hl)
+    inc hl
+    ld b, (hl)
+    inc hl
+    push bc
+    ld c, (hl)
+    inc hl
+    ld b, (hl)
+    inc hl
+    push bc
+    ld c, (hl)
+    inc hl
+    ld b, (hl)
+    inc hl
+    ld a, (hl)
+    inc hl
+    ld h, (hl)
+    ld l, a
+    ld a, h
+    pop de
+    pop hl
+
+    call syscall_dispatch
+
+    push hl
+    push bc
+    push af
+
+    ld hl, 24
+    add hl, sp
+    pop bc
+    ld (hl), c
+    inc hl
+    ld (hl), b
+
+    dec hl
+    dec hl
+    dec hl
+    pop bc
+    ld (hl), c
+    inc hl
+    ld (hl), b
+
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    pop bc
+    ld (hl), c
+    inc hl
+    ld (hl), b
+
+    call apply_cur_env_hw_map
+
+    ex af, af'
+    pop af
+    ex af, af'
+    exx
+    pop hl
+    pop de
+    pop bc
+    exx
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    pop af
+
+    ld (env_kernel_sp), sp
+    ld sp, (env_user_sp_tmp)
+
+    push af
+    ld a, SYS_MODE_USER_RET
+    out (PORT_SYS_MODE), a
+    pop af
+    ret
+
+@no_env:
+    pop hl
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+env_enter_user_impl:
+    di
+    call apply_cur_env_hw_map
+    ret c
+
+    call get_cur_env_ptr
+    ld (ix + ENV_OFF_STATE), ENV_STATE_RUNNING
+
+    ld l, (ix + ENV_OFF_SP)
+    ld h, (ix + ENV_OFF_SP + 1)
+    ld (env_user_sp_tmp), hl
+
+    ld (env_kernel_sp), sp
+    ld sp, (env_user_sp_tmp)
+
+    xor a
+    ld b, a
+    ld c, a
+    ld d, a
+    ld e, a
+    ld h, a
+    ld l, a
+
+    ld a, SYS_MODE_USER_RET
+    out (PORT_SYS_MODE), a
+    xor a
+    ret
+
+apply_cur_env_hw_map:
+    call get_cur_env_ptr
+    ret c
+    ld a, (ix + ENV_OFF_USLOT)
+    out (MMU_PORT_USER_SLOT), a
+    ld a, (ix + ENV_OFF_UMAP + 0)
+    out (PORT_USR_PAGE_0 + 0), a
+    ld a, (ix + ENV_OFF_UMAP + 1)
+    out (PORT_USR_PAGE_0 + 1), a
+    ld a, (ix + ENV_OFF_UMAP + 2)
+    out (PORT_USR_PAGE_0 + 2), a
+    ld a, (ix + ENV_OFF_UMAP + 3)
+    out (PORT_USR_PAGE_0 + 3), a
+    and a
+    ret
+
+syscall_dispatch:
+    ld a, c
+    cp 0x01
+    jp z, api_seg_alloc
+    cp 0x03
+    jp z, api_seg_free
+    cp 0x04
+    jp z, api_seg_query
+    cp 0x05
+    jp z, api_put_page
+    cp 0x06
+    jp z, api_unput_page
+    cp 0x07
+    jp z, api_get_page
+    cp 0x08
+    jp z, api_mem_info
+    cp 0x10
+    jp z, api_block_alloc
+    cp 0x13
+    jp z, api_block_fill
+    cp 0x14
+    jp z, api_block_copy
+    cp 0x16
+    jp z, api_blit
+    cp 0x17
+    jp z, api_blit_wait
+    cp 0x31
+    jp z, api_env_exit
+    cp 0x32
+    jp z, env_cur_id_impl
+    cp 0x33
+    jp z, api_env_share
+
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+
+; -------------------------------------------------------------------
+; API сегментов, страниц и блоков
+; -------------------------------------------------------------------
+api_seg_alloc:
+    call get_cur_env_ptr
+    ret c
+    call htab_find_free_1
+    ret c
+    ld d, a
+
+    ld a, (env_current_id)
+    ld c, a
+    call __mmu_mgr_alloc_seg
+    ret c
+
+    ld e, a
+    ld a, d
+    ld c, HFLAG_OWNED | 0x03
+    call htab_write_entry
+    ld a, d
+    and a
+    ret
+
+api_seg_free:
+    call htab_read_entry
+    ret c
+    ld a, c
+    and HFLAG_OWNED
+    jr z, @not_own
+    ld a, c
+    and HFLAG_POOL_PART
+    jr nz, @not_own
+
+    ld a, c
+    and HFLAG_POOL_HEAD
+    jr nz, @free_blk
+
+    ld a, b
+    call unmap_handle_if_mapped
+    ld a, b
+    call htab_clear_entry
+    ld a, (env_current_id)
+    ld c, a
+    ld a, e
+    jp __mmu_mgr_release_seg
+
+@free_blk:
+    ld d, 4
+@blk_lp:
+    ld a, b
+    call htab_read_entry
+    ld a, b
+    call unmap_handle_if_mapped
+    ld a, b
+    call htab_clear_entry
+    push bc
+    push de
+    ld a, (env_current_id)
+    ld c, a
+    ld a, e
+    call __mmu_mgr_release_seg
+    pop de
+    pop bc
+    inc b
+    dec d
+    jr nz, @blk_lp
+    xor a
+    ret
+
+@not_own:
+    ld a, ERR_NOT_OWNER
+    scf
+    ret
+
+api_seg_query:
+    call htab_read_entry
+    ret c
+    ld a, e
+    call __mmu_sbank_of
+    inc a
+    ld b, a
+    ld a, c
+    and HFLAG_VALID
+    ld c, a
+    ld d, 0
+    bit 6, c
+    jr nz, @pool
+    bit 5, c
+    jr z, @ok
+@pool:
+    ld d, 1
+    bit 4, c
+    jr z, @ok
+    ld d, 2
+@ok:
+    xor a
+    ret
+
+api_put_page:
+    cp 4
+    jr nc, @bad
+    ld d, a
+    ld e, b
+    call get_cur_env_ptr
+    ret c
+    ld a, d
+    call bit_mask_from_idx
+    and (ix + ENV_OFF_PINMASK)
+    jr nz, @pin
+    ld a, (env_user_ret_pc + 1)
+    rlca
+    rlca
+    and 0x03
+    cp d
+    jr z, @self
+    ld a, e
+    call htab_read_entry
+    ret c
+    push bc
+    ld c, d
+    ld b, 0
+    push ix
+    pop hl
+    add hl, bc
+    push hl
+    ld bc, ENV_OFF_UMAP
+    add hl, bc
+    ld (hl), e
+    pop hl
+    ld bc, ENV_OFF_HMAP
+    add hl, bc
+    pop bc
+    ld (hl), b
+    xor a
+    ret
+@bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+@pin:
+    ld a, ERR_PINNED
+    scf
+    ret
+@self:
+    ld a, ERR_SELF_UNMAP
+    scf
+    ret
+
+api_unput_page:
+    cp 4
+    jr nc, @bad
+    ld d, a
+    call get_cur_env_ptr
+    ret c
+    ld a, d
+    call bit_mask_from_idx
+    and (ix + ENV_OFF_PINMASK)
+    jr nz, @pin
+    ld a, (env_user_ret_pc + 1)
+    rlca
+    rlca
+    and 0x03
+    cp d
+    jr z, @self
+
+    ld a, (ix + ENV_OFF_SYSBLK)
+    or a
+    jr z, @clr
+    add a, d
+    ld b, a
+    ld a, d
+    jp api_put_page
+    @clr:
+    ld c, d
+    ld b, 0
+    push ix
+    pop hl
+    add hl, bc
+    ld bc, ENV_OFF_HMAP
+    add hl, bc
+    ld (hl), 0
+    xor a
+    ret
+    @bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    @pin:
+    ld a, ERR_PINNED
+    scf
+    ret
+    @self:
+    ld a, ERR_SELF_UNMAP
+    scf
+    ret
+    api_get_page:
+    cp 4
+    jr nc, @bad
+    ld c, a
+    ld b, 0
+    call get_cur_env_ptr
+    ret c
+    push ix
+    pop hl
+    add hl, bc
+    ld bc, ENV_OFF_HMAP
+    add hl, bc
+    ld b, (hl)
+    xor a
+    ret
+    @bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    api_mem_info:
+    push hl
+    ld hl, env_req_tmp
+    ld a, MMU_MGR_CMD_INFO
+    call __mmu_mgr_command
+    pop de
+    ld hl, env_req_tmp
+    ld bc, 10
+    jp copy_buf_to_user
+    api_block_alloc:
+    cp 2
+    jr nc, @bad
+    ld d, a
+    call get_cur_env_ptr
+    ret c
+    call htab_find_free_block4
+    ret c
+    ld e, a
+    ld a, (env_current_id)
+    ld c, a
+    call __mmu_mgr_alloc_block
+    ret c
+    push bc
+    ld h, a
+    ld l, e
+    ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | 0x03
+    ld a, d
+    or a
+    jr z, @wh
+    set 4, c
+    @wh:
+    ld a, l
+    ld e, h
+    call htab_write_entry
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | 0x03
+    ld a, d
+    or a
+    jr z, @wt
+    set 4, c
+    @wt:
+    ld b, 3
+    @tl:
+    inc l
+    inc h
+    ld a, l
+    ld e, h
+    call htab_write_entry
+    djnz @tl
+    pop bc
+    ld a, l
+    sub 3
+    and a
+    ret
+    @bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    ; -------------------------------------------------------------------
+    ; Делегирование BLIT / BLOCK_FILL / BLOCK_COPY в драйвер DMAQ
+    ; -------------------------------------------------------------------
+    api_block_fill:
+    ex de, hl
+    ld hl, env_req_tmp + 10
+    ld bc, 6
+    call copy_user_to_buf
+    ret c
+    ld a, (env_req_tmp + 10)
+    ld hl, (env_req_tmp + 11)
+    call env_h2p_impl
+    ret c
+    ld a, l
+    ld (env_req_tmp + 3), a
+    ld a, h
+    ld (env_req_tmp + 4), a
+    ld a, e
+    ld (env_req_tmp + 5), a
+    ld hl, (env_req_tmp + 13)
+    ld (env_req_tmp + 6), hl
+    ld a, (env_req_tmp + 15)
+    ld (env_req_tmp + 14), a
+    ld hl, 1
+    ld (env_req_tmp + 8), hl
+    dec hl
+    ld (env_req_tmp + 10), hl
+    ld (env_req_tmp + 12), hl
+    ld a, 1
+    ld (env_req_tmp + 15), a
+    ld hl, env_req_tmp
+    call __dmaq_submit
+    ret c
+    jp __dmaq_wait
+    api_block_copy:
+    ex de, hl
+    ld hl, env_req_tmp + 8
+    ld bc, 8
+    call copy_user_to_buf
+    ret c
+    ld a, (env_req_tmp + 8)
+    ld hl, (env_req_tmp + 9)
+    call env_h2p_impl
+    ret c
+    ld a, l
+    ld (env_req_tmp + 0), a
+    ld a, h
+    ld (env_req_tmp + 1), a
+    ld a, e
+    ld (env_req_tmp + 2), a
+    ld a, (env_req_tmp + 11)
+    ld hl, (env_req_tmp + 12)
+    call env_h2p_impl
+    ret c
+    ld a, l
+    ld (env_req_tmp + 3), a
+    ld a, h
+    ld (env_req_tmp + 4), a
+    ld a, e
+    ld (env_req_tmp + 5), a
+    ld hl, (env_req_tmp + 14)
+    ld (env_req_tmp + 6), hl
+    ld hl, 1
+    ld (env_req_tmp + 8), hl
+    dec hl
+    ld (env_req_tmp + 10), hl
+    ld (env_req_tmp + 12), hl
+    xor a
+    ld (env_req_tmp + 14), a
+    ld (env_req_tmp + 15), a
+    ld hl, env_req_tmp
+    call __dmaq_submit
+    ret c
+    jp __dmaq_wait
+    api_blit:
+    ex de, hl
+    ld hl, -16
+    add hl, sp
+    ld sp, hl
+    ex de, hl
+    ex de, hl
+    ld bc, 16
+    call copy_user_to_buf
+    jr c, @err_sp
+    ld hl, 0
+    add hl, sp
+    ld a, (hl)
+    inc hl
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    ex de, hl
+    call env_h2p_impl
+    jr c, @err_sp
+    ld a, l
+    ld (env_req_tmp + 0), a
+    ld a, h
+    ld (env_req_tmp + 1), a
+    ld a, e
+    ld (env_req_tmp + 2), a
+    ld hl, 3
+    add hl, sp
+    ld a, (hl)
+    inc hl
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    ex de, hl
+    call env_h2p_impl
+    jr c, @err_sp
+    ld a, l
+    ld (env_req_tmp + 3), a
+    ld a, h
+    ld (env_req_tmp + 4), a
+    ld a, e
+    ld (env_req_tmp + 5), a
+    ld hl, 6
+    add hl, sp
+    ld de, env_req_tmp + 6
+    ld bc, 10
+    ldir
+    ld hl, 16
+    add hl, sp
+    ld sp, hl
+    ld hl, env_req_tmp
+    jp __dmaq_submit
+    @err_sp:
+    ld hl, 16
+    add hl, sp
+    ld sp, hl
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    api_blit_wait:
+    jp __dmaq_wait
+    ; -------------------------------------------------------------------
+    ; Окружения: ENV_SHARE / ENV_EXIT / create_sys / handle_to_phys
+    ; -------------------------------------------------------------------
+    api_env_share:
+    ld d, b
+    call htab_read_entry
+    ret c
+    ld a, d
+    call get_env_ptr_by_id
+    ret c
+    ld a, (ix + ENV_OFF_STATE)
+    cp ENV_STATE_FREE
+    jr z, @inv
+    cp ENV_STATE_ZOMBIE
+    jr z, @inv
+    ld a, (env_current_id)
+    push af
+    ld a, d
+    ld (env_current_id), a
+    call htab_find_free_1
+    jr c, @fail
+    ld b, a
+    ld a, c
+    and (~HFLAG_OWNED) & 0xFF
+    or HFLAG_SHARED
+    ld c, a
+    ld a, b
+    call htab_write_entry
+    ld a, e
+    call __mmu_mgr_retain_seg
+    pop af
+    ld (env_current_id), a
+    ld a, b
+    and a
+    ret
+    @fail:
+    pop af
+    ld (env_current_id), a
+    ld a, ERR_NO_HANDLE
+    scf
+    ret
+    @inv:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    api_env_exit:
+    ld d, a
+    call get_cur_env_ptr
+    ret c
+    ld (ix + ENV_OFF_EXIT), d
+    ld (ix + ENV_OFF_STATE), ENV_STATE_ZOMBIE
+    ld b, 1
+    @clp:
+    ld a, b
+    call htab_read_entry
+    jr c, @nxt
+    ld a, b
+    call htab_clear_entry
+    ld a, (env_current_id)
+    ld c, a
+    ld a, e
+    call __mmu_mgr_release_seg
+    @nxt:
+    inc b
+    ld a, b
+    cp MAX_HANDLES
+    jr c, @clp
+    ld (ix + ENV_OFF_STATE), ENV_STATE_FREE
+    xor a
+    ld (env_current_id), a
+    ret
+    env_create_sys_impl:
+    push bc
+    push de
+    push hl
+    push ix
+    ld ix, env_table
+    ld b, 0
+    @fe:
+    ld a, (ix + ENV_OFF_STATE)
+    cp ENV_STATE_FREE
+    jr z, @fnd
+    ld de, ENV_DESC_SIZE
+    add ix, de
+    inc b
+    ld a, b
+    cp MAX_ENVS
+    jr c, @fe
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    ld a, ERR_NO_MEMORY
+    scf
+    ret
+    @fnd:
+    ld a, b
+    add a, ENV_ID_BASE
+    ld c, a
+    push bc
+    push ix
+    ld b, 0
+    call __mmu_mgr_alloc_block
+    pop ix
+    pop bc
+    jp c, @afail
+    ld d, a
+    ld (ix + ENV_OFF_STATE), ENV_STATE_READY
+    ld a, (env_current_id)
+    ld (ix + ENV_OFF_PARENT), a
+    ld (ix + ENV_OFF_EXIT), 0
+    ld (ix + ENV_OFF_IFF), 0
+    ld (ix + ENV_OFF_USLOT), USER_SLOT_ALL_S3
+    ld (ix + ENV_OFF_UMAP + 0), d
+    inc d
+    ld (ix + ENV_OFF_UMAP + 1), d
+    inc d
+    ld (ix + ENV_OFF_UMAP + 2), d
+    inc d
+    ld (ix + ENV_OFF_UMAP + 3), d
+    dec d
+    dec d
+    dec d
+    ld (ix + ENV_OFF_PINMASK), 0x01
+    ld (ix + ENV_OFF_SYSBLK), 4
+    ld (ix + ENV_OFF_SP), 0xFE
+    ld (ix + ENV_OFF_SP + 1), 0xFE
+    ld a, (env_current_id)
+    push af
+    push bc
+    ld a, c
+    ld (env_current_id), a
+    ld a, 4
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | HFLAG_SYS | HFLAG_PINNED | 0x03
+    call htab_write_entry
+    ld a, 5
+    inc d
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
+    call htab_write_entry
+    ld a, 6
+    inc d
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
+    call htab_write_entry
+    ld a, 7
+    inc d
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
+    call htab_write_entry
+    ld (ix + ENV_OFF_HMAP + 0), 4
+    ld (ix + ENV_OFF_HMAP + 1), 5
+    ld (ix + ENV_OFF_HMAP + 2), 6
+    ld (ix + ENV_OFF_HMAP + 3), 7
+    pop bc
+    pop af
+    ld (env_current_id), a
+    ld a, c
+    and a
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    ret
+    @afail:
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    ld a, ERR_NO_MEMORY
+    scf
+    ret
+    env_h2p_impl:
+    push bc
+    push hl
+    ld b, a
+    ld a, h
+    rlca
+    rlca
+    and 0x03
+    ld d, a
+    ld a, b
+    call htab_read_entry
+    jr c, @bad
+    ld a, d
+    or a
+    jr z, @ok
+    bit 6, c
+    jr z, @bad
+    ld a, b
+    add a, d
+    call htab_read_entry
+    jr c, @bad
+    @ok:
+    pop hl
+    ld a, h
+    and 0x3F
+    ld h, a
+    ld a, e
+    call __mmu_seg_to_phys
+    pop bc
+    and a
+    ret
+    @bad:
+    pop hl
+    pop bc
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    ; -------------------------------------------------------------------
+    ; Внутренние хелперы
+    ; -------------------------------------------------------------------
+    peek_user_ret_pc:
+    push bc
+    push de
+    ld a, d
+    rlca
+    rlca
+    and 0x03
+    ld c, a
+    push ix
+    pop hl
+    ld b, 0
+    add hl, bc
+    ld bc, ENV_OFF_UMAP
+    add hl, bc
+    ld b, (hl)
+    in a, (PORT_SUP_PAGE_0 + 2)
+    push af
+    in a, (MMU_PORT_SUPER_SLOT)
+    push af
+    or 0x30
+    out (MMU_PORT_SUPER_SLOT), a
+    ld a, b
+    out (PORT_SUP_PAGE_0 + 2), a
+    ld a, d
+    and 0x3F
+    or 0x80
+    ld h, a
+    ld l, e
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    pop af
+    out (MMU_PORT_SUPER_SLOT), a
+    pop af
+    out (PORT_SUP_PAGE_0 + 2), a
+    ex de, hl
+    pop de
+    pop bc
+    ret
+    peek_user_byte:
+    push ix
+    push bc
+    push hl
+    call get_cur_env_ptr
+    ld a, d
+    rlca
+    rlca
+    and 0x03
+    ld c, a
+    ld b, 0
+    push ix
+    pop hl
+    add hl, bc
+    ld bc, ENV_OFF_UMAP
+    add hl, bc
+    ld b, (hl)
+    in a, (PORT_SUP_PAGE_0 + 2)
+    push af
+    in a, (MMU_PORT_SUPER_SLOT)
+    push af
+    or 0x30
+    out (MMU_PORT_SUPER_SLOT), a
+    ld a, b
+    out (PORT_SUP_PAGE_0 + 2), a
+    ld a, d
+    and 0x3F
+    or 0x80
+    ld h, a
+    ld l, e
+    ld b, (hl)
+    pop af
+    out (MMU_PORT_SUPER_SLOT), a
+    pop af
+    out (PORT_SUP_PAGE_0 + 2), a
+    ld a, b
+    pop hl
+    pop bc
+    pop ix
+    ret
+    copy_user_to_buf:
+    ld a, b
+    or c
+    ret z
+    @lp:
+    push bc
+    push de
+    push hl
+    call peek_user_byte
+    pop hl
+    ld (hl), a
+    inc hl
+    pop de
+    inc de
+    pop bc
+    dec bc
+    jr nz, @lp
+    xor a
+    ret
+    copy_buf_to_user:
+    push ix
+    call get_cur_env_ptr
+    jr c, @err
+    in a, (PORT_SUP_PAGE_0 + 2)
+    push af
+    in a, (MMU_PORT_SUPER_SLOT)
+    push af
+    @lp:
+    ld a, b
+    or c
+    jr z, @dn
+    push hl
+    push bc
+    ld a, d
+    rlca
+    rlca
+    and 0x03
+    ld c, a
+    ld b, 0
+    push ix
+    pop hl
+    add hl, bc
+    ld bc, ENV_OFF_UMAP
+    add hl, bc
+    ld b, (hl)
+    in a, (MMU_PORT_SUPER_SLOT)
+    or 0x30
+    out (MMU_PORT_SUPER_SLOT), a
+    ld a, b
+    out (PORT_SUP_PAGE_0 + 2), a
+    pop bc
+    pop hl
+    push de
+    ld a, d
+    and 0x3F
+    or 0x80
+    ld d, a
+    ld a, (hl)
+    ld (de), a
+    pop de
+    inc hl
+    inc de
+    dec bc
+    jr @lp
+    @dn:
+    pop af
+    out (MMU_PORT_SUPER_SLOT), a
+    pop af
+    out (PORT_SUP_PAGE_0 + 2), a
+    pop ix
+    xor a
+    ret
+    @err:
+    pop ix
+    ret
+    get_cur_env_ptr:
+    ld a, (env_current_id)
+    get_env_ptr_by_id:
+    sub ENV_ID_BASE
+    jr c, @inv
+    cp MAX_ENVS
+    jr nc, @inv
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld d, h
+    ld e, l
+    add hl, hl
+    add hl, de
+    ld de, env_table
+    add hl, de
+    push hl
+    pop ix
+    and a
+    ret
+    @inv:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    htab_get_entry_ptr:
+    or a
+    jr z, @inv
+    cp MAX_HANDLES
+    jr nc, @inv
+    push af
+    ld a, (env_current_id)
+    sub ENV_ID_BASE
+    jr c, @invp
+    cp MAX_ENVS
+    jr nc, @invp
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld de, env_htabs
+    add hl, de
+    pop af
+    ld e, a
+    ld d, 0
+    add hl, de
+    add hl, de
+    and a
+    ret
+    @invp:
+    pop af
+    @inv:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+    htab_read_entry:
+    ld b, a
+    call htab_get_entry_ptr
+    ret c
+    ld e, (hl)
+    inc hl
+    ld c, (hl)
+    ld a, c
+    and HFLAG_VALID
+    jr z, @emp
+    and a
+    ret
+    @emp:
+    ld a, ERR_NOT_OWNER
+    scf
+    ret
+    htab_write_entry:
+    push hl
+    call htab_get_entry_ptr
+    jr c, @err
+    ld (hl), e
+    inc hl
+    ld (hl), c
+    pop hl
+    and a
+    ret
+    @err:
+    pop hl
+    ret
+    htab_clear_entry:
+    push hl
+    call htab_get_entry_ptr
+    jr c, @err
+    ld (hl), 0
+    inc hl
+    ld (hl), 0
+    pop hl
+    and a
+    ret
+    @err:
+    pop hl
+    ret
+    htab_find_free_1:
+    ld b, 1
+    @lp:
+    ld a, b
+    call htab_get_entry_ptr
+    ret c
+    inc hl
+    ld a, (hl)
+    and HFLAG_VALID
+    jr z, @fnd
+    inc b
+    ld a, b
+    cp MAX_HANDLES
+    jr c, @lp
+    ld a, ERR_NO_HANDLE
+    scf
+    ret
+    @fnd:
+    ld a, b
+    and a
+    ret
+    htab_find_free_block4:
+    ld b, 4
+    @bl:
+    ld a, b
+    call htab_get_entry_ptr
+    ret c
+    inc hl
+    ld a, (hl)
+    and HFLAG_VALID
+    jr nz, @nx
+    inc hl
+    inc hl
+    ld a, (hl)
+    and HFLAG_VALID
+    jr nz, @nx
+    inc hl
+    inc hl
+    ld a, (hl)
+    and HFLAG_VALID
+    jr nz, @nx
+    inc hl
+    inc hl
+    ld a, (hl)
+    and HFLAG_VALID
+    jr z, @fnd
+    @nx:
+    ld a, b
+    add a, 4
+    ld b, a
+    cp MAX_HANDLES
+    jr c, @bl
+    ld a, ERR_NO_HANDLE
+    scf
+    ret
+    @fnd:
+    ld a, b
+    and a
+    ret
+    unmap_handle_if_mapped:
+    push bc
+    push de
+    push hl
+    ld d, a
+    call get_cur_env_ptr
+    jr c, @dn
+    ld b, 0
+    @lp:
+    push ix
+    pop hl
+    ld a, ENV_OFF_HMAP
+    add a, b
+    ld e, a
+    ld a, d
+    ld d, 0
+    add hl, de
+    ld d, a
+    ld a, (hl)
+    cp d
+    jr nz, @nx
+    ld a, b
+    push bc
+    push de
+    call api_unput_page
+    pop de
+    pop bc
+    @nx:
+    inc b
+    ld a, b
+    cp 4
+    jr c, @lp
+    @dn:
+    pop hl
+    pop de
+    pop bc
+    ret
+    bit_mask_from_idx:
+    ld b, a
+    ld a, 1
+    ret z
+    @sh:
+    add a, a
+    djnz @sh
+    ret

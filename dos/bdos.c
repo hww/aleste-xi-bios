@@ -54,6 +54,7 @@ extern uint8_t  _dos_xret, _dos_ret_a;
 extern uint16_t _dos_ret_bc, _dos_ret_de, _dos_ret_hl;
 extern uint16_t _dos_bdos_vec, _dos_bios_vec;
 extern uint8_t  _dos_bdos_gate[], _dos_bios_gate[], _dos_isr_gate[];
+extern uint8_t  _ctrl_c_pressed;
 
 uint8_t dos_drive;                  /* 0 = A:, 1 = B: */
 static uint16_t dma_addr = 0x80;
@@ -784,6 +785,7 @@ uint8_t dos_run(const char* name, const char* args) {
 
     _dos_bdos_vec = (uint16_t)bdos_c;
     _dos_bios_vec = (uint16_t)bios_c;
+    _ctrl_c_pressed  = 0;
     dma_addr = 0x80;
     exec_asm();
     gfx8_mode(0);                               /* si dejo el modo grafico, al texto */

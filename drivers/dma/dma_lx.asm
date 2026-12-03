@@ -1,36 +1,58 @@
 ; =============================================================================
-; DMA_LX.ASM - DMA / blitter del modo LX (pagina MMIO 6, FF0300)
-; Shaeon (Carlos Palmero). Registros: doc/10-modo-lx.md del core.
+; DMA_LX.ASM - DMA / blitter del modo LX (pagina MMIO 6, FF0300) - Spec v1.2
 ; =============================================================================
 
 module dma_lx
 
-defc PORT_MMIO_PAGE = 0xF1
-defc PORT_SUPER_SLOT = 0xFA
-defc PORT_BANK_BASE  = 0xE0     ; E0-EF: banco de {slot, ventana}
-defc DMA_PAGE       = 6
-defc DMA_CTRL       = 0x00
-defc DMA_STATUS     = 0x01
-defc DMA_SRC        = 0x02
-defc DMA_KEY        = 0x10
+include "../../inc/bios/drivers.inc"
+include "../../inc/bios/errors.inc"
+
+defc PORT_MMIO_PAGE     = 0xF1
+defc PORT_SUPER_SLOT    = 0xFA
+defc PORT_BANK_BASE     = 0xE0
+defc DMA_PAGE           = 6
+defc DMA_CTRL           = 0x00
+defc DMA_STATUS         = 0x01
+defc DMA_SRC            = 0x02
+defc DMA_KEY            = 0x10
+
+; Команды устройства для __dma_command (диапазон 0x20..0xFF по Spec §7.2)
+defc DMA_CMD_SET_IRQ    = CMD_SYSTEM_BASE + 0 ; 0x70
+defc DMA_CMD_ACK_IRQ    = CMD_SYSTEM_BASE + 1 ; 0x71
+defc MMU_MGR_CMD_INFO   = CMD_MMU_BASE + 2    ; 0x62
 
 EXTERN __irq_off, __irq_on
 
+PUBLIC __dma_lx_vtable
+
+SECTION DRV_VTABLE
+align 32
+
+__dma_lx_vtable:
+    jp dma_lx_detect        ; +0  detect
+    jp dma_lx_install       ; +3  init / install
+    jp dma_lx_get_info      ; +6  get_info (совместимость со старым dma.asm)
+    jp dma_lx_command       ; +9  command
+    jp dma_lx_uninstall     ; +12 deinit / uninstall
+    jp dma_lx_start         ; +15 start
+    jp dma_lx_wait          ; +18 wait
+    jp dma_lx_busy          ; +21 busy
+    jp dma_lx_phys          ; +24 phys
+
+SECTION DRV_DATA
+
+dma_irq_mask:   db 0                 ; 0x00 или 0x08 (bit 3 DMA_CTRL)
+
+info:
+    dw info_name
+    db 1, 2
+    dw API_STATIC_BIT | API_USES_DMA_BIT | API_HAS_IRQ_BIT
+    db 0, 0
+info_name:
+    db "DMA LX blitter v1.2", 0
+
 SECTION DRV_CODE
 
-PUBLIC __dma_lx_vtable
-__dma_lx_vtable:
-    jp dma_lx_detect
-    jp dma_lx_install
-    jp dma_lx_get_info
-    jp dma_lx_command
-    jp dma_lx_uninstall
-    jp dma_lx_start
-    jp dma_lx_wait
-    jp dma_lx_busy
-    jp dma_lx_phys
-
-; ---- detect: KEY se lee como se escribe
 dma_lx_detect:
     ld a, DMA_PAGE
     out (PORT_MMIO_PAGE), a
@@ -45,55 +67,90 @@ dma_lx_detect:
     ld a, b
     cp 0xC3
     ld a, 1
-    ret z
+    jr z, @ok
     xor a
+    ld a, ERR_NO_DEVICE
+    scf
+    ret
+@ok:
+    and a
     ret
 
 dma_lx_install:
     call dma_lx_wait
+    xor a
+    ld (dma_irq_mask), a
     ld a, DMA_PAGE
     out (PORT_MMIO_PAGE), a
     ld a, 1
-    out (DMA_STATUS), a         ; borra un fin pendiente
+    out (DMA_STATUS), a
     xor a
     ret
 
 dma_lx_uninstall:
+    xor a
+    ld (dma_irq_mask), a
     jp dma_lx_wait
 
 dma_lx_get_info:
     ld hl, info
+    xor a
     ret
 
+; ---- command: A = cmd, HL = param
 dma_lx_command:
-    ld hl, 0
+    cp DMA_CMD_SET_IRQ
+    jr z, @set_irq
+    cp DMA_CMD_ACK_IRQ
+    jr z, @ack_irq
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+
+@set_irq:
+    ld a, l
+    or a
+    jr z, @irq_off
+    ld a, 0x08                  ; bit 3 DMA_CTRL
+@irq_off:
+    ld (dma_irq_mask), a
+    xor a
+    ret
+
+@ack_irq:
+    ld a, DMA_PAGE
+    out (PORT_MMIO_PAGE), a
+    ld a, 1
+    out (DMA_STATUS), a
+    xor a
     ret
 
 ; ---- HL = peticion de 16 bytes
-; Con las interrupciones cerradas mientras programa, para que una rutina de
-; interrupcion que tambien use la DMA no se mezcle (esa rutina espera a que
-; acabe la transferencia en curso antes de lanzar la suya).
 dma_lx_start:
     call __irq_off
     push hl
-    call dma_lx_wait            ; deja la pagina 6 elegida
+    call dma_lx_wait
     pop hl
     ld c, DMA_SRC
     ld b, 15
 st_loop:
     ld a, (hl)
-    out (c), a                  ; puertos 02h-10h (OTIR no avanza el puerto)
+    out (c), a
     inc hl
     inc c
     djnz st_loop
     ld a, (hl)                  ; modo
     and 0x03
     add a, a
-    or 0x01                     ; arranca, sin interrupcion
+    ld b, a
+    ld a, (dma_irq_mask)        ; 0x00 или 0x08
+    or b
+    or 0x01                     ; start
     out (DMA_CTRL), a
-    jp __irq_on
+    call __irq_on
+    xor a
+    ret
 
-; ---- espera a que acabe (deja elegida la pagina 6)
 dma_lx_wait:
     ld a, DMA_PAGE
     out (PORT_MMIO_PAGE), a
@@ -101,6 +158,7 @@ wt_loop:
     in a, (DMA_CTRL)
     rrca
     jr c, wt_loop
+    xor a
     ret
 
 dma_lx_busy:
@@ -110,15 +168,14 @@ dma_lx_busy:
     and 0x01
     ret
 
-; ---- HL = direccion de la CPU -> DEHL = fisica
-;   fisica = slot << 22 | banco << 14 | (HL & 3FFFh)
+; ---- HL = CPU addr -> DEHL = 24-bit phys
 dma_lx_phys:
     ld a, h
     rlca
     rlca
     and 0x03
-    ld b, a                     ; B = ventana
-    in a, (PORT_SUPER_SLOT)     ; 2 bits por ventana
+    ld b, a
+    in a, (PORT_SUPER_SLOT)
     inc b
 ph_sh:
     dec b
@@ -128,11 +185,11 @@ ph_sh:
     jr ph_sh
 ph_got:
     and 0x03
-    ld d, a                     ; D = slot
+    ld d, a
     ld a, h
     rlca
     rlca
-    and 0x03                    ; ventana
+    and 0x03
     ld c, a
     ld a, d
     add a, a
@@ -140,9 +197,8 @@ ph_got:
     or c
     or PORT_BANK_BASE
     ld c, a
-    in a, (c)                   ; A = banco
+    in a, (c)
     ld c, a
-    ; H = (banco & 3) << 6 | (H & 3Fh)
     rrca
     rrca
     and 0xC0
@@ -151,7 +207,6 @@ ph_got:
     and 0x3F
     or b
     ld h, a
-    ; E = slot << 6 | banco >> 2
     ld a, c
     srl a
     srl a
@@ -163,14 +218,5 @@ ph_got:
     or e
     ld e, a
     ld d, 0
+    xor a
     ret
-
-SECTION DRV_DATA
-
-info:
-    dw info_name
-    db 1, 0
-    dw 0x0006                   ; estatico, usa DMA
-    db 0, 0
-info_name:
-    db "DMA LX blitter", 0

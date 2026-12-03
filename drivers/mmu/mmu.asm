@@ -1,288 +1,420 @@
 ; ==============================================================================
-; MMU DRIVER (HAL LAYER) - Aleste LX
+; MMU HAL DRIVER (Aleste LX) - Spec v1.2 Compliant
 ; ==============================================================================
+
+module mmu_driver
 
 include "../../inc/hardware/ports_aleste.inc"
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
-defc MMU_CMD_RESET      = 0x00
-defc MMU_CMD_GET_TOTAL  = 0x10
-defc MMU_CMD_GET_FREE   = 0x11
-defc MMU_CMD_RESERVE    = 0x12
-defc MMU_CMD_RELEASE    = 0x13
+defc MMU_PORT_SUP_PAGE_0    = 0xE0
+defc MMU_PORT_USR_PAGE_0    = 0xE8
 
-; ===================================================================
-; ЗАВИСИМОСТИ: нет, это базовый драйвер железа
-; ===================================================================
+defc MMU_INIT_MAGIC         = 0x5A
+defc NATIVE_SLOT            = 3
+
+; Команды MMU (command A = cmd, HL = param)
+defc MMU_CMD_RESET          = CMD_RESET       ; 0x00
+defc MMU_CMD_GET_TOTAL      = CMD_MMU_BASE+0  ; 0x60
+defc MMU_CMD_GET_FREE       = CMD_MMU_BASE+1  ; 0x61
+
+PUBLIC MMU_CMD_RESET, MMU_CMD_GET_TOTAL, MMU_CMD_GET_FREE
+
+; Только VTable и её слоты с двойным подчёркиванием (Spec §3.1, §4.2)
+PUBLIC __mmu_vtable
+PUBLIC __mmu_detect, __mmu_install, __mmu_get_info, __mmu_command, __mmu_uninstall
+PUBLIC __mmu_set_context, __mmu_get_context, __mmu_map_page
+PUBLIC __mmu_lock, __mmu_unlock
+PUBLIC __mmu_set_page, __mmu_get_page, __mmu_sbank_of, __mmu_seg_to_phys
+
+
 DEPENDS_ON:
     db 0
-
-; ===================================================================
-; ТАБЛИЦА ПЕРЕХОДОВ (15 байт + специфичные методы)
-; ===================================================================
-PUBLIC __mmu_vtable              ;
-PUBLIC __mmu_detect, __mmu_install, __mmu_get_info, __mmu_command, __mmu_uninstall
-PUBLIC __mmu_set_context, __mmu_get_context, __mmu_map_page, __mmu_lock, __mmu_unlock
 
 SECTION DRV_VTABLE
 align 32
 
 __mmu_vtable:
-__mmu_detect:      jp mmu_detect       ; +0  - проверка наличия
-__mmu_install:     jp mmu_install      ; +3  - инициализация
-__mmu_get_info:    jp mmu_get_info     ; +6  - информация
-__mmu_command:     jp mmu_command      ; +9  - универсальные команды
-__mmu_uninstall:   jp mmu_uninstall    ; +12 - выгрузка
-; Специфичные методы MMU
-__mmu_set_context: jp mmu_set_context  ; +15 - установка контекста
-__mmu_get_context: jp mmu_get_context  ; +18 - чтение контекста
-__mmu_map_page:    jp mmu_map_page     ; +21 - отображение страницы
-__mmu_lock:        jp mmu_lock
-__mmu_unlock:      jp mmu_unlock
+__mmu_detect:       jp mmu_detect_impl      ; +0
+__mmu_install:      jp mmu_init_impl        ; +3
+__mmu_get_info:     jp mmu_get_info_impl    ; +6
+__mmu_command:      jp mmu_command_impl     ; +9
+__mmu_uninstall:    jp mmu_deinit_impl      ; +12
+__mmu_set_context:  jp mmu_set_ctx_impl     ; +15
+__mmu_get_context:  jp mmu_get_ctx_impl     ; +18
+__mmu_map_page:     jp mmu_map_page_impl    ; +21
+__mmu_lock:         jp mmu_lock_impl        ; +24
+__mmu_unlock:       jp mmu_unlock_impl      ; +27
+__mmu_set_page:     jp mmu_set_page_impl    ; +30
+__mmu_get_page:     jp mmu_get_page_impl    ; +33
+__mmu_sbank_of:     jp mmu_sbank_of_impl    ; +36
+__mmu_seg_to_phys:  jp mmu_seg_to_phys_impl ; +39
 __mmu_vtable_end:
 
-; ===================================================================
-; ДАННЫЕ ДРАЙВЕРА
-; ===================================================================
 SECTION DRV_DATA
 
-; Текущее состояние
-mmu_current_hash:   db 0xFF        ; 0xFF = неинициализировано
-mmu_lock_count:     db 0           ; Счётчик блокировок
+mmu_init_magic:     db 0
+mmu_lock_count:     db 0
+mmu_saved_iff:      db 0
+mmu_shadow_slot:    db 0xFF
+mmu_shadow_pages:   db 0, 1, 2, 3
 
-; Дефолтный контекст (банки 0,1,2,3)
-mmu_default_ctx:
-    db 0x00          ; hash_id = 0 для линейной карты
-    db 0, 1, 2, 3    ; страницы в окна FC,FD,FE,FF
-
-; Статистика использования
-mmu_stats:
-    dw 0             ; вызовов set_context
-    dw 0             ; реальных переключений
-    dw 0             ; кэшированных вызовов
-
-; Информация о драйвере
-mmu_info:
+mmu_info_block:
     dw @name
-    db 2, 0          ; Версия 2@0
-    dw API_STATIC_BIT | API_BANKED_BIT
-    db 0             ; IRQ не используем
-    db 0             ; резерв
+    db 1, 2
+    dw API_STATIC_BIT
+    db 0, 0
 @name:
-    db "ALESTE LX MMU v2.0", 0
+    db "ALESTE LX MMU HAL v1.2", 0
 
-; ===================================================================
-; КОД ДРАЙВЕРА
-; ===================================================================
 SECTION DRV_CODE
 
 ; -------------------------------------------------------------------
-; mmu_detect - проверка наличия MMU
-; Out: A=1 если найден, A=0 если нет, Carry=1 при ошибке
+; +0 detect: проверяет регистры MMU на странице без PC и SP
 ; -------------------------------------------------------------------
-mmu_detect:
-    ; Сохраняем текущую страницу в окне C000-FFFF
-    in a, (MMU_PORT_BANK_3)
+mmu_detect_impl:
+    ld a, i
     push af
-    
-    ; Пробуем записать уникальный паттерн
-    ld a, 0xA5
-    out (MMU_PORT_BANK_3), a
-    
-    ; Проверяем, что записалось
-    in a, (MMU_PORT_BANK_3)
-    cp 0xA5
-    jr nz, @not_found
-    
-    ; Восстанавливаем оригинальную страницу
-    pop af
-    out (MMU_PORT_BANK_3), a
-    
-    ; Успех
-    ld a, 1
-    and a        ; сброс carry
-    ret
+    di
 
-@not_found:
-    pop af       ; балансируем стек
-    xor a        ; A=0, установлен ZF
-    scf          ; carry=1 (ошибка)
-    ret
+    ; Выбираем свободную страницу из 1, 2, 3 (не содержащую PC и SP)
+    call @get_pc
+@get_pc:
+    pop hl
+    ld a, h
+    rlca
+    rlca
+    and 0x03
+    ld d, a                     ; D = страница PC
 
-; -------------------------------------------------------------------
-; mmu_install - инициализация MMU
-; -------------------------------------------------------------------
-mmu_install:
-    ; Устанавливаем дефолтную конфигурацию
-    ld hl, mmu_default_ctx
-    call mmu_set_context
-    
-    ; Сбрасываем статистику
     ld hl, 0
-    ld (mmu_stats), hl
-    ld (mmu_stats+2), hl
-    ld (mmu_stats+4), hl
-    
-    xor a        ; успех
+    add hl, sp
+    ld a, h
+    rlca
+    rlca
+    and 0x03
+    ld e, a                     ; E = страница SP
+
+    ld c, 1
+@pick_win:
+    ld a, c
+    cp d
+    jr z, @next_win
+    cp e
+    jr z, @next_win
+    jr @win_ok
+@next_win:
+    inc c
+    ld a, c
+    cp 4
+    jr c, @pick_win
+    ld c, 1                     ; fallback
+
+@win_ok:
+    ld a, MMU_PORT_SUP_PAGE_0
+    add a, c
+    ld c, a                     ; C = порт E1..E3
+
+    in b, (c)                   ; сохраняем исходный банк
+    ld a, 0xA5
+    out (c), a
+    in a, (c)
+    out (c), b                  ; восстанавливаем исходный банк
+    cp 0xA5
+    jr nz, @no_hw
+
+    pop af
+    jp po, @ret_ok
+    ei
+@ret_ok:
+    ld a, 1
+    and a
     ret
 
-; -------------------------------------------------------------------
-; mmu_get_info - возвращает информацию о драйвере
-; Out: HL -> mmu_info
-; -------------------------------------------------------------------
-mmu_get_info:
-    ld hl, mmu_info
-    xor a        ; успех
-    ret
-
-; -------------------------------------------------------------------
-; mmu_command - обработчик универсальных команд
-; In: A = код команды (см. DRIVER_CMD_* и MMU_CMD_*)
-; -------------------------------------------------------------------
-mmu_command:
-    cp MMU_CMD_RESET
-    jp z, mmu_install
-    
-    cp MMU_CMD_GET_TOTAL
-    jr z, @get_total
-    
-    cp MMU_CMD_GET_FREE
-    jr z, @get_free
-    
-    ; Неизвестная команда
-    ld a, ERR_NOT_SUPPORTED
+@no_hw:
+    pop af
+    jp po, @ret_fail
+    ei
+@ret_fail:
+    xor a
+    ld a, ERR_NO_DEVICE
     scf
     ret
 
+; -------------------------------------------------------------------
+; +3 init / install
+; -------------------------------------------------------------------
+mmu_init_impl:
+    xor a
+    ld (mmu_lock_count), a
+    ld (mmu_saved_iff), a
+
+    in a, (MMU_PORT_SUPER_SLOT)
+    ld (mmu_shadow_slot), a
+
+    in a, (MMU_PORT_SUP_PAGE_0 + 0)
+    ld (mmu_shadow_pages + 0), a
+    in a, (MMU_PORT_SUP_PAGE_0 + 1)
+    ld (mmu_shadow_pages + 1), a
+    in a, (MMU_PORT_SUP_PAGE_0 + 2)
+    ld (mmu_shadow_pages + 2), a
+    in a, (MMU_PORT_SUP_PAGE_0 + 3)
+    ld (mmu_shadow_pages + 3), a
+
+    ld a, MMU_INIT_MAGIC
+    ld (mmu_init_magic), a
+    xor a
+    ret
+
+; -------------------------------------------------------------------
+; +6 deinit / uninstall
+; -------------------------------------------------------------------
+mmu_deinit_impl:
+    xor a
+    ld (mmu_init_magic), a
+    ret
+
+; -------------------------------------------------------------------
+; +9 get_info -> HL = DriverInfo
+; -------------------------------------------------------------------
+mmu_get_info_impl:
+    ld hl, mmu_info_block
+    xor a
+    ret
+
+; -------------------------------------------------------------------
+; +12 command: A = cmd, HL = param
+; -------------------------------------------------------------------
+mmu_command_impl:
+    cp MMU_CMD_RESET
+    jp z, mmu_init_impl
+    cp MMU_CMD_GET_TOTAL
+    jr z, @get_total
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
 @get_total:
-    ; Возвращаем общее количество страниц (256)
-    ld hl, 256
-    xor a        ; A=0, сброс carry
-    ret
-
-@get_free:
-    ; TODO: реализовать, когда будет менеджер памяти
-    ld hl, 0
+    ld hl, 256                  ; Слот 3 = 256 сегментов по 16 КБ
     xor a
     ret
 
 ; -------------------------------------------------------------------
-; mmu_uninstall - выгрузка драйвера
+; +15 set_context: HL -> mmu_ctx_t {hash, bank[4]}
 ; -------------------------------------------------------------------
-mmu_uninstall:
-    ; Для MMU это просто сброс в дефолт
-    call mmu_install
-    xor a
-    ret
+mmu_set_ctx_impl:
+    push bc
+    push de
+    push hl
+    call mmu_lock_impl
 
-; -------------------------------------------------------------------
-; mmu_set_context - установка контекста памяти (ОСНОВНОЙ МЕТОД)
-; In: HL -> [hash, page_FC, page_FD, page_FE, page_FF]
-; -------------------------------------------------------------------
-mmu_set_context:
-    ; Обновляем статистику
-    ld de, (mmu_stats)
-    inc de
-    ld (mmu_stats), de
-    
-    ; Проверяем кэш
+    inc hl                      ; пропускаем hash
     ld a, (hl)
-    cp 0xFF
-    jr z, @force_update  ; 0xFF = всегда обновлять
-    
-    ld b, a
-    ld a, (mmu_current_hash)
-    cp b
-    jr nz, @do_update
-    
-    ; Контекст уже активен - увеличиваем счётчик кэшированных вызовов
-    ld de, (mmu_stats+4)
-    inc de
-    ld (mmu_stats+4), de
-    ret
-
-@do_update:
-    ; Сохраняем новый хэш
-    ld a, b
-    ld (mmu_current_hash), a
-    
-    ; Обновляем статистику реальных переключений
-    ld de, (mmu_stats+2)
-    inc de
-    ld (mmu_stats+2), de
-
-@force_update:
-    ; Переключаем страницы (самая быстрая последовательность)
+    ld (mmu_shadow_pages + 0), a
+    out (MMU_PORT_SUP_PAGE_0 + 0), a
     inc hl
-    ld a, (hl) \ out (MMU_PORT_BANK_0), a \ inc hl
-    ld a, (hl) \ out (MMU_PORT_BANK_1), a \ inc hl
-    ld a, (hl) \ out (MMU_PORT_BANK_2), a \ inc hl
-    ld a, (hl) \ out (MMU_PORT_BANK_3), a
+    ld a, (hl)
+    ld (mmu_shadow_pages + 1), a
+    out (MMU_PORT_SUP_PAGE_0 + 1), a
+    inc hl
+    ld a, (hl)
+    ld (mmu_shadow_pages + 2), a
+    out (MMU_PORT_SUP_PAGE_0 + 2), a
+    inc hl
+    ld a, (hl)
+    ld (mmu_shadow_pages + 3), a
+    out (MMU_PORT_SUP_PAGE_0 + 3), a
+
+    call mmu_unlock_impl
+    pop hl
+    pop de
+    pop bc
+    xor a
     ret
 
 ; -------------------------------------------------------------------
-; mmu_get_context - чтение текущего контекста
-; In: DE -> буфер для 5 байт
+; +18 get_context: DE -> mmu_ctx_t {hash, bank[4]}
 ; -------------------------------------------------------------------
-mmu_get_context:
-    ; Хэш не читается из портов - используем кэшированный
-    ld a, (mmu_current_hash)
-    ld (de), a
+mmu_get_ctx_impl:
+    push bc
+    push de
+    push hl
+
+    ld hl, mmu_shadow_pages
+    ld a, (hl)
+    inc hl
+    xor (hl)
+    inc hl
+    xor (hl)
+    inc hl
+    xor (hl)
+    ld (de), a                  ; hash
     inc de
-    
-    ; Читаем текущие страницы из портов
-    in a, (MMU_PORT_BANK_0) \ ld (de), a \ inc de
-    in a, (MMU_PORT_BANK_1) \ ld (de), a \ inc de
-    in a, (MMU_PORT_BANK_2) \ ld (de), a \ inc de
-    in a, (MMU_PORT_BANK_3) \ ld (de), a
-    
-    xor a  ; успех
+
+    ld hl, mmu_shadow_pages
+    ld bc, 4
+    ldir
+
+    pop hl
+    pop de
+    pop bc
+    xor a
     ret
 
 ; -------------------------------------------------------------------
-; mmu_map_page - отображение логической страницы в окно
-; In: A = окно (0-3), B = физическая страница (0-255)
+; +21 map_page: A = window (0..3), B = segment (0..255)
 ; -------------------------------------------------------------------
-mmu_map_page:
-    ; Проверяем номер окна
+mmu_map_page_impl:
     cp 4
-    jr nc, @invalid_window
-    
-    ; Вычисляем адрес порта: MMU_PORT_BANK_0 + окно
-    add a, MMU_PORT_BANK_0
+    jr nc, @bad
+    push bc
+    push hl
     ld c, a
-    
-    ; Обновляем кэш контекста
-    ld hl, mmu_current_hash
-    ld (hl), 0xFF  ; инвалидируем кэш
-    
-    ; Отображаем страницу
+    ld b, 0
+    ld hl, mmu_shadow_pages
+    add hl, bc
+    pop bc
+    ld (hl), b
+    ld a, MMU_PORT_SUP_PAGE_0
+    add a, c
+    ld c, a
     out (c), b
-    
-    xor a  ; успех
+    pop bc
+    xor a
     ret
-
-@invalid_window:
+@bad:
     ld a, ERR_INVALID_PARAM
     scf
     ret
 
 ; -------------------------------------------------------------------
-; mmu_lock/unlock - для критических секций
+; +24 lock / +27 unlock (вложенные критические секции)
 ; -------------------------------------------------------------------
-mmu_lock:
+mmu_lock_impl:
+    ld a, (mmu_init_magic)
+    cp MMU_INIT_MAGIC
+    jr nz, @raw_di
+
+    ld a, i                     ; P/V = IFF2
     di
+    push af
     ld a, (mmu_lock_count)
-    inc a
-    ld (mmu_lock_count), a
+    or a
+    jr nz, @inc_only
+    pop af
+    ld a, 0
+    jp po, @save_iff
+    ld a, 1
+@save_iff:
+    ld (mmu_saved_iff), a
+    jr @do_inc
+@inc_only:
+    pop af
+@do_inc:
+    ld hl, mmu_lock_count
+    inc (hl)
+    ret
+@raw_di:
+    di
     ret
 
-mmu_unlock:
-    ld a, (mmu_lock_count)
-    dec a
-    ld (mmu_lock_count), a
-    jp nz, $+3  ; если не ноль, не включаем прерывания
+mmu_unlock_impl:
+    ld a, (mmu_init_magic)
+    cp MMU_INIT_MAGIC
+    ret nz
+
+    ld hl, mmu_lock_count
+    ld a, (hl)
+    or a
+    ret z
+    dec (hl)
+    ret nz
+
+    ld a, (mmu_saved_iff)
+    or a
+    ret z
     ei
     ret
-    
+
+; -------------------------------------------------------------------
+; +30 set_page: A = window (0..3), B = segment -> A = прежний сегмент
+; +33 get_page: A = window (0..3) -> A = текущий сегмент
+; -------------------------------------------------------------------
+mmu_set_page_impl:
+    cp 4
+    jr nc, @bad
+    push bc
+    push hl
+    ld c, a
+    ld b, 0
+    ld hl, mmu_shadow_pages
+    add hl, bc
+    ld d, (hl)                  ; D = прежний сегмент
+    pop hl
+    pop bc
+    push de
+    call mmu_map_page_impl
+    pop af                      ; A = прежний сегмент
+    and a
+    ret
+@bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+mmu_get_page_impl:
+    cp 4
+    jr nc, @bad
+    push bc
+    push hl
+    ld c, a
+    ld b, 0
+    ld hl, mmu_shadow_pages
+    add hl, bc
+    ld a, (hl)
+    pop hl
+    pop bc
+    and a
+    ret
+@bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+; -------------------------------------------------------------------
+; +36 sbank_of: A = segment (0..255) -> A = S-банк (0..3 = A..D)
+; -------------------------------------------------------------------
+mmu_sbank_of_impl:
+    rrca
+    rrca
+    and 0x03
+    ret
+
+; -------------------------------------------------------------------
+; +39 seg_to_phys: A = segment (0..255), HL = offset (0..3FFFh)
+; Out: DEHL = 24-битный физический адрес в слоте 3 (D=0, E=hi, HL=lo)
+; -------------------------------------------------------------------
+mmu_seg_to_phys_impl:
+    push bc
+    ld c, a                     ; C = segment
+
+    ; H = (segment & 3) << 6 | (H & 0x3F)
+    rrca
+    rrca
+    and 0xC0
+    ld b, a
+    ld a, h
+    and 0x3F
+    or b
+    ld h, a
+
+    ; E = (NATIVE_SLOT << 6) | (segment >> 2)
+    ld a, c
+    srl a
+    srl a
+    or NATIVE_SLOT << 6
+    ld e, a
+    ld d, 0
+    pop bc
+    xor a
+    ret

@@ -8,11 +8,14 @@
  */
 #include <stdint.h>
 #include "drivers/mmu.h"
+#include "drivers/mmu_mem.h"
+#include "drivers/env.h"
 #include "drivers/crtc.h"
 #include "drivers/palette.h"
 #include "drivers/int.h"
 #include "drivers/timer.h"
 #include "drivers/dma.h"
+#include "drivers/dma_queue.h"
 #include "drivers/kbd.h"
 #include "drivers/vbuf8.h"
 #include "drivers/snd.h"
@@ -492,6 +495,8 @@ void main(void) {
     uint8_t ok;
 
     mmu_install();
+    mmu_mem_init();
+    env_init();
     crtc_install();
     crtc_set_mode(3);                   /* 640x200, 1 bit, lineal, video en C40000 */
     palette_activate_12bit();
@@ -512,6 +517,7 @@ void main(void) {
     int_install();
     timer_install();
     dma_install();
+    dmaq_install();
     kbd_install();
     snd_install();
     fdc_install();

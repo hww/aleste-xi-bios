@@ -36,19 +36,19 @@ CRT      = asm/crt0_aleste.asm
 FONTS    = fonts/font_win1252.asm
 DRIVERS  = \
 	bios/errors.asm bios/undefined_method.asm \
-	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/crtc/crtc.asm \
+	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/env.asm drivers/crtc/crtc.asm \
 	drivers/palette/palette.asm drivers/palette/palette_12b.asm \
 	drivers/vbuf/vbuf_16k1b.asm drivers/vbuf/vbuf_64k8b.asm drivers/vbuf/vbuf.asm \
 	drivers/audio/aduio_ay8910.asm drivers/audio/audio.asm \
 	drivers/int/int.asm drivers/int/int_lx.asm \
 	drivers/timer/timer.asm drivers/timer/timer_lx.asm \
-	drivers/dma/dma.asm drivers/dma/dma_lx.asm \
+	drivers/dma/dma.asm drivers/dma/dma_lx.asm drivers/dma/dma_queue.asm \
 	drivers/kbd/kbd.asm drivers/kbd/kbd_lx.asm \
 	drivers/snd/snd.asm drivers/snd/snd_ms2.asm bios/irqsave.asm bios/boot.asm bios/dosgate.asm \
 	drivers/fdc/fdc.asm drivers/fdc/fdc_765.asm \
-	src/drivers/mmu.c src/drivers/mmu_mem.c src/drivers/crtc.c src/drivers/palette.c src/drivers/vbuf8.c \
+	src/drivers/mmu.c src/drivers/mmu_mem.c src/drivers/env.c src/drivers/crtc.c src/drivers/palette.c src/drivers/vbuf8.c \
 	src/drivers/vbuf.c src/drivers/audio.c \
-	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c
+	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c
 SOURCES  = src/console.c src/tune.c src/mod.c src/fat.c main.c
 
 # ---- LX-DOS: linked against the ROM's ABI, with its own copy of some C code
@@ -57,14 +57,32 @@ DOS_SOURCES = dos/sections.asm dos/crt0_dos.asm $(ABI) \
 	src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
 	src/drivers/vbuf.c src/console.c src/fat.c src/mod.c dos/gfx8.c dos/bdos.c dos/edit.c dos/main.c
 
+# ==============================================================================
+# Tests folder
+# ==============================================================================
+tests: $(ABI)
+	cd dos/test/sys && $(CC) +cpm -compiler=sdcc -SO3 envtest.c ../../../$(ABI) -o ENVTEST.COM -create-app
+	cd dos/test/sys && $(CC) +cpm -compiler=sdcc -SO3 dmaqtest.c ../../../$(ABI) -o DMAQTEST.COM -create-app
+	$(Z88DK_PATH)/bin/z80asm -b -odos/test/sys/MAPTEST.COM dos/test/sys/maptest.asm
+	$(Z88DK_PATH)/bin/z80asm -b -odos/test/sys/MAPTEST2.COM dos/test/sys/maptest2.asm
+	cd dos/test/mag && $(Z88DK_PATH)/bin/z80asm -b -oMAG.COM mag.asm
+
+
+# ==============================================================================
+# Globals
+# ==============================================================================
+
 all: rom dos
 
 rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(OUTPUT_DIR)/LXDOS.SYS
-disk: $(OUTPUT_DIR)/LXDOS.DSK
+disk: tests  $(OUTPUT_DIR)/LXDOS.DSK
 
+# ==============================================================================
 # GPUDEMO: the GPU microprograms become C headers (pk_*.h), then a CP/M program
 # GPUDEMO2: the same program with the scenes rewritten for channels v2 (dos/demo/gpu2)
+# ==============================================================================
+
 GPU_ASM  = deps/lx-gpu-rtl/build/asm
 DEMO_SRC = $(wildcard dos/demo/*.c dos/demo/*.h dos/demo/gpu/*.asm dos/demo/gpu/*.inc \
 	dos/demo/gpu2/*.asm dos/demo/gpu2/*.inc)
@@ -73,45 +91,102 @@ $(GPU_ASM): $(wildcard deps/lx-gpu-rtl/tools/*)
 	$(MAKE) -C deps/lx-gpu-rtl asm
 
 demo: dos/demo/GPUDEMO.COM dos/demo/GPUDEMO2.COM
-dos/demo/GPUDEMO.COM dos/demo/GPUDEMO2.COM: $(GPU_ASM) $(DEMO_SRC)
+dos/demo/GPUDEMO.COM dos/demo/GPUDEMO2.COM: $(GPU_ASM) $(DEMO_SRC) $(ABI)
 	sh dos/demo/build.sh
-	cd dos/demo && $(CC) +cpm -compiler=sdcc -SO3 gpudemo.c scenes.c hw.c -o GPUDEMO.COM -create-app
-	cd dos/demo && $(CC) +cpm -compiler=sdcc -SO3 -DGPUDEMO2 gpudemo.c scenes.c hw.c -o GPUDEMO2.COM -create-app
+	cd dos/demo && $(CC) +cpm -compiler=sdcc -SO3 gpudemo.c scenes.c hw.c ../../$(ABI) -o GPUDEMO.COM -create-app
+	cd dos/demo && $(CC) +cpm -compiler=sdcc -SO3 -DGPUDEMO2 gpudemo.c scenes.c hw.c ../../$(ABI) -o GPUDEMO2.COM -create-app
 	rm -f dos/demo/*.def
 
-# MAG songs (from MAG of the 520EX Magic Sound, hww/Aleste520EX Soft/Disks):
-# three fit on the boot disk; all five on MAGSONGS.DSK (for drive B:)
-MAG_SONGS_A = dos/test/mag/songs/AXELF.STM dos/test/mag/songs/SLL1.STM dos/test/mag/songs/HEADACHE.STM
-MAG_SONGS   = $(wildcard dos/test/mag/songs/*.STM)
-songs: $(OUTPUT_DIR)/MAGSONGS.DSK
-$(OUTPUT_DIR)/MAGSONGS.DSK: $(MAG_SONGS) dos/test/mag/MAG.COM tools/make_msxdisk.py
-	rm -rf $(BUILD_DIR)/songs
-	mkdir -p $(BUILD_DIR)/songs $(OUTPUT_DIR)
-	cp $(MAG_SONGS) dos/test/mag/MAG.COM $(BUILD_DIR)/songs/
-	python3 tools/make_msxdisk.py $(BUILD_DIR)/songs -o $@
+# ==============================================================================
+# Диск A: загрузочная дискета LX-DOS (output/LXDOS.DSK)
+# ==============================================================================
+DISK_A_EXEC = \
+	dos/test/FILETEST.COM \
+	dos/test/HELLO.COM \
+	dos/test/MODPLAY.COM \
+	dos/test/MSXTEST.COM \
+	dos/test/gfx/GFX8TEST.COM \
+	dos/test/gfx/TUNNEL.COM \
+	dos/test/gfx/VIEW.COM \
+	dos/test/gpu/GPUCHW.COM \
+	dos/test/gpu/GPUIRQ.COM \
+	dos/test/gpu/GPULOOP.COM \
+	dos/test/gpu/GPUSPR.COM \
+	dos/test/gpu/GPUTEST.COM \
+	dos/test/mag/MAG.COM \
+	dos/demo/GPUDEMO.COM \
+	dos/demo/GPUDEMO2.COM \
+	dos/test/sys/DMAQTEST.COM \
+	dos/test/sys/ENVTEST.COM \
+	dos/test/sys/FDCINT.COM \
+	dos/test/sys/MAPTEST.COM \
+	dos/test/sys/MAPTEST2.COM \
+	dos/test/sys/SYSTEST.COM \
+	dos/test/sys/TIMTEST.COM \
+	dos/test/sys/VBTEST.COM \
+	dos/test/zex/ZEXALL.COM \
+	dos/test/zex/ZEXDOC.COM
 
-# LX-DOS boot floppy: LXDOS.SYS, the test programs, the images and the test MOD
-DISK_FILES = dos/disk/README.TXT dos/test/*.COM dos/test/LXDEMO.MOD \
-	dos/test/gfx/*.COM dos/test/gfx/img/*.LXI dos/test/sys/*.COM dos/test/gpu/*.COM dos/test/mag/*.COM dos/demo/GPUDEMO.COM dos/demo/GPUDEMO2.COM dos/test/zex/*.COM \
-	$(MAG_SONGS_A)
-$(OUTPUT_DIR)/LXDOS.DSK: $(DOS) $(wildcard $(DISK_FILES)) tools/make_msxdisk.py
+DISK_A_MUSIC = \
+	dos/test/LXDEMO.MOD \
+	dos/test/mag/songs/AXELF.STM 
+
+DISK_A_IMAGES = \
+	dos/test/gfx/img/EARTH.LXI \
+	dos/test/gfx/img/MANDEL.LXI \
+	dos/test/gfx/img/NEBULA.LXI \
+	dos/test/gfx/img/RISE.LXI
+
+DISK_A_FILES = dos/disk/README.TXT $(DISK_A_EXEC) $(DISK_A_MUSIC) $(DISK_A_IMAGES)
+
+disk: tests $(OUTPUT_DIR)/LXDOS.DSK
+$(OUTPUT_DIR)/LXDOS.DSK: $(DOS) $(DISK_A_FILES) tools/make_msxdisk.py
 	rm -rf $(BUILD_DIR)/disk
 	mkdir -p $(BUILD_DIR)/disk $(OUTPUT_DIR)
-	cp $(DOS) $(wildcard $(DISK_FILES)) $(BUILD_DIR)/disk/
+	cp $(DOS) $(DISK_A_FILES) $(BUILD_DIR)/disk/
 	python3 tools/make_msxdisk.py $(BUILD_DIR)/disk -o $@
 
+# ==============================================================================
+# Диск B: музыкальный диск (output/MAGSONGS.DSK)
+# ==============================================================================
+DISK_B_EXEC = \
+	dos/test/mag/MAG.COM
+
+DISK_B_MUSIC = \
+	dos/test/mag/songs/AXELF.STM \
+	dos/test/mag/songs/CHRUSH.STM \
+	dos/test/mag/songs/HEADACHE.STM \
+	dos/test/mag/songs/SLL1.STM \
+	dos/test/mag/songs/TECHNO1.STM
+
+DISK_B_FILES = $(DISK_B_EXEC) $(DISK_B_MUSIC)
+
+songs: $(OUTPUT_DIR)/MAGSONGS.DSK
+$(OUTPUT_DIR)/MAGSONGS.DSK: $(DISK_B_FILES) tools/make_msxdisk.py
+	rm -rf $(BUILD_DIR)/songs
+	mkdir -p $(BUILD_DIR)/songs $(OUTPUT_DIR)
+	cp $(DISK_B_FILES) $(BUILD_DIR)/songs/
+	python3 tools/make_msxdisk.py $(BUILD_DIR)/songs -o $@
+
+
+# ==============================================================================
 # ROM image (64 KB): each section at its fixed address (see asm/sections.asm)
-$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
+# ==============================================================================
+
+$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) 
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	head -c 65536 /dev/zero > $@
 	dd if=$(BUILD)_code_crt_start.bin of=$@ bs=1 seek=$$((0x0000)) conv=notrunc 2>/dev/null
 	dd if=$(BUILD)_code_compiler.bin  of=$@ bs=1 seek=$$((0x0200)) conv=notrunc 2>/dev/null
 	dd if=$(BUILD)_DRV_CODE.bin       of=$@ bs=1 seek=$$((0xC000)) conv=notrunc 2>/dev/null
-	dd if=$(BUILD)_FONT_DATA.bin      of=$@ bs=1 seek=$$((0xE000)) conv=notrunc 2>/dev/null
+	dd if=$(BUILD)_FONT_DATA.bin      of=$@ bs=1 seek=$$((0xE800)) conv=notrunc 2>/dev/null
 	dd if=$(BUILD)_DRV_DATA.bin       of=$@ bs=1 seek=$$((0xF000)) conv=notrunc 2>/dev/null
 	dd if=$(BUILD)_DRV_VTABLE.bin     of=$@ bs=1 seek=$$((0xFD00)) conv=notrunc 2>/dev/null
-	@[ "$$(wc -c < $@)" -eq 65536 ] || { echo "LX.ROM is not 64 KB: a section overflows"; exit 1; }
+	@[ $$(wc -c < $(BUILD)_DRV_CODE.bin) -le $$((0x2800)) ] || { echo "DRV_CODE overflows 0xE800"; exit 1; }
+	@[ $$(wc -c < $(BUILD)_FONT_DATA.bin) -le $$((0x0800)) ] || { echo "FONT_DATA overflows 0xF000"; exit 1; }
+	@[ $$(wc -c < $(BUILD)_DRV_DATA.bin) -le $$((0x0D00)) ] || { echo "DRV_DATA overflows 0xFD00"; exit 1; }
+
 # ABI: the public symbols of the resident part (DRV_CODE, DRV_DATA,
 # DRV_VTABLE, FONT_DATA), for programs linked against the ROM (LX-DOS)
 	awk '$$1 !~ /_(head|tail|size)$$/ && $$6 == "public," && ($$9 == "DRV_CODE," || $$9 == "DRV_DATA," || $$9 == "DRV_VTABLE," || $$9 == "FONT_DATA,") { \
@@ -137,7 +212,7 @@ $(DOS): $(ROM) $(DOS_SOURCES) dos/bdos.h dos/gfx8.h dos/edit.h
 	cp dos/*.c dos/*.h dos/*.asm $(ABI_ID) $(DOS_DIR)/
 	cd $(DOS_DIR) && $(CC) +z80 -vn -O3 --no-crt -m -I../../include -I../.. -s -clib=sdcc_iy -DFAT_WRITE -o lxdos \
 	    sections.asm crt0_dos.asm ../bios_abi.asm \
-	    ../../src/drivers/int.c ../../src/drivers/timer.c ../../src/drivers/dma.c \
+	    ../../src/drivers/int.c ../../src/drivers/timer.c ../../src/drivers/dma.c ../../src/drivers/dma_queue.c \
 	    ../../src/drivers/kbd.c ../../src/drivers/snd.c ../../src/drivers/fdc.c \
 	    ../../src/drivers/vbuf.c ../../src/console.c ../../src/fat.c ../../src/mod.c gfx8.c bdos.c edit.c main.c
 	cat $(DOS_DIR)/lxdos_code_crt_start.bin > $@

@@ -33,6 +33,7 @@ defc TPA_BANK2  = 0x26
 defc TPA_TOP    = 0xBF00
 
 EXTERN __int_lx_dispatch
+EXTERN __ctrl_c_pressed
 
 PUBLIC __dos_exec, __dos_bdos_gate, __dos_bios_gate, __dos_isr_gate, __dos_wboot_gate
 PUBLIC __dos_bdos_vec, __dos_bios_vec, __dos_reg_c, __dos_reg_de, __dos_reg_a
@@ -70,6 +71,10 @@ __dos_exec:
     jp 0x0100
 
 ; ---- 0000h del programa
+dos_ctrl_c_abort:
+    xor a
+    ld (__ctrl_c_pressed), a
+
 __dos_wboot_gate:
     di
     ld a, SYS_BANK0
@@ -178,6 +183,11 @@ __dos_isr_gate:
     push af
     call map_sys
     call __int_lx_dispatch      ; las rutinas del LX-DOS y de la ROM se ven
+
+    ld a, (__ctrl_c_pressed)
+    or a
+    jp nz, dos_ctrl_c_abort
+
     pop af
     out (0xFE), a
     pop af
