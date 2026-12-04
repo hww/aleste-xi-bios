@@ -30,6 +30,12 @@
 #define ERR_INVALID_ADDRESS   0x11  // Неверный адрес
 #define ERR_MEMORY_PROTECT    0x12  // Нарушение защиты памяти
 #define ERR_MMU_FAULT         0x13  // Ошибка MMU
+#define ERR_NO_SBANK          0x14
+#define ERR_NO_HANDLE         0x15
+#define ERR_PINNED            0x16
+#define ERR_SELF_UNMAP        0x17
+#define ERR_NOT_OWNER         0x18
+#define ERR_NO_MEMORY         ERR_OUT_OF_MEMORY
 
 // Ошибки устройств
 #define ERR_NO_DEVICE         0x20  // Устройство не найдено

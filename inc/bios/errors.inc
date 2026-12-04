@@ -28,6 +28,15 @@ ERR_OUT_OF_MEMORY   equ 0x10  ; Недостаточно памяти
 ERR_INVALID_ADDRESS equ 0x11  ; Неверный адрес
 ERR_MEMORY_PROTECT  equ 0x12  ; Нарушение защиты памяти
 ERR_MMU_FAULT       equ 0x13  ; Ошибка MMU
+; --- Aleste LX MMU / env (Spec v1.4) ---
+ERR_NO_SBANK        equ 0x14  ; SBANK_STRICT невыполним
+ERR_NO_HANDLE       equ 0x15  ; htab заполнена
+ERR_PINNED          equ 0x16  ; Page закреплена (Page 0)
+ERR_SELF_UNMAP      equ 0x17  ; выгрузка Page с адресом возврата syscall
+ERR_NOT_OWNER       equ 0x18  ; handle не принадлежит env / хвост блока / невалиден
+; Алиас: код использует ERR_NO_MEMORY, канон — ERR_OUT_OF_MEMORY
+ERR_NO_MEMORY       equ ERR_OUT_OF_MEMORY
+
 
 ; Ошибки устройств
 ERR_NO_DEVICE       equ 0x20  ; Устройство не найдено

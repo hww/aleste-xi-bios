@@ -122,7 +122,7 @@ extern "C" {
 #define PORT_MMIO_PAGE     0xF1
 #define PORT_SYSCALL       0xF2
 #define PORT_CLOCK_CTRL    0xF3
-#define PORT_SUPER_SLOT    0xF9
+#define PORT_SUPER_SLOT    0xFA
 #define PORT_USER_SLOT     0xFB
 #define PORT_BANK_0        0xFC
 #define PORT_BANK_1        0xFD

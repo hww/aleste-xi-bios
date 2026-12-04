@@ -137,7 +137,7 @@ PORT_GLOBAL_CTRL   equ 0xF0        ; Главный регистр управл�
 PORT_MMIO_PAGE     equ 0xF1        ; Выбор страницы MMIO
 PORT_SYSCALL       equ 0xF2        ; Системный вызов
 PORT_CLOCK_CTRL    equ 0xF3        ; Управление частотой CPU
-PORT_SUPER_SLOT    equ 0xF9        ; Активный слот для Supervisor
+PORT_SUPER_SLOT    equ 0xFA        ; Активный слот для Supervisor
 PORT_USER_SLOT     equ 0xFB        ; Активный слот для User
 PORT_BANK_0        equ 0xFC        ; Банк для окна 0
 PORT_BANK_1        equ 0xFD        ; Банк для окна 1
