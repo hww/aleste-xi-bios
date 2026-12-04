@@ -13,9 +13,8 @@ defc INT_LINE_DMA       = 1
 defc DMA_CMD_SET_IRQ    = CMD_SYSTEM_BASE + 0
 defc DMA_CMD_ACK_IRQ    = CMD_SYSTEM_BASE + 1
 
-EXTERN __dma_detect, __dma_command, __dma_start
-EXTERN __int_set_handler, __int_enable, __int_disable
 EXTERN __dma_detect, __dma_command, __dma_start, __dma_busy
+EXTERN __int_set_handler, __int_enable, __int_disable
 
 DEPENDS_ON:
     db "DMA", 0
@@ -308,6 +307,9 @@ dmaq_isr_impl:
     ld (dma_q_cur_ticket), a
     ret
 
+; ВНИМАНИЕ: при переполнении next_ticket 255 -> 0 -> 1 тикет 1 может
+; быть ещё в полёте. Для 16-слотовой очереди риск маловероятен, но
+; при необходимости добавить проверку dma_ticket_done[1] перед выдачей.
 alloc_ticket:
     ld a, (dma_q_next_ticket)
     ld b, a

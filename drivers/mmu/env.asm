@@ -1,4 +1,3 @@
-
 ; ==============================================================================
 ; ENVIRONMENT & SYSCALL DRIVER (Aleste LX) - Spec Compliant
 ; ==============================================================================
@@ -8,6 +7,12 @@ module env_mgr
 include "../../inc/hardware/ports_aleste.inc"
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
+
+; Временный флаг: Planned-функции (SEG_ALLOC_N, BLOCK_WRITE, BLOCK_READ)
+; выключены, чтобы DRV_CODE влезал в 10 КБ (0xC000..0xE7FF).
+; Включить при интеграции загрузчика / когда DRV_CODE будет вынесен
+; в отдельный сегмент.
+defc ENV_ENABLE_PLANNED = 0
 
 defc PORT_SYS_MODE          = 0xF0
 defc PORT_SYSCALL           = 0xF2
@@ -48,29 +53,14 @@ defc ENV_OFF_PINMASK        = 15
 defc ENV_OFF_SYSBLK         = 16
 defc ENV_DESC_SIZE          = 24
 
-defc MMU_MGR_CMD_INFO       = CMD_MMU_BASE + 2
+defc SYSCALL_FRAME_SIZE     = 24
 
-ifndef ERR_NO_MEMORY
-    defc ERR_NO_MEMORY      = 0x10
-endif
-ifndef ERR_NO_SBANK
-    defc ERR_NO_SBANK       = 0x11
-endif
-ifndef ERR_NO_HANDLE
-    defc ERR_NO_HANDLE      = 0x12
-endif
-ifndef ERR_PINNED
-    defc ERR_PINNED         = 0x13
-endif
-ifndef ERR_SELF_UNMAP
-    defc ERR_SELF_UNMAP     = 0x14
-endif
-ifndef ERR_NOT_OWNER
-    defc ERR_NOT_OWNER      = 0x15
-endif
+defc MMU_MGR_CMD_INFO       = CMD_MMU_BASE + 2
 
 ; Все внешние вызовы — строго через VTable!
 EXTERN __mmu_sbank_of, __mmu_seg_to_phys
+EXTERN __mmu_lock, __mmu_unlock
+EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg
 EXTERN __dmaq_submit, __dmaq_wait
@@ -106,6 +96,7 @@ SECTION bss_compiler
 env_table:          ds MAX_ENVS * ENV_DESC_SIZE
 env_htabs:          ds MAX_ENVS * HTAB_BYTES
 env_req_tmp:        ds 16
+cu_win:             db 0
 
 SECTION DRV_DATA
 
@@ -211,7 +202,10 @@ env_syscall_impl:
     call peek_user_ret_pc
     ld (env_user_ret_pc), hl
 
-    ld hl, 12
+    ; Разрешаем прерывания на время выполнения сисколла (критично для __dmaq_wait)
+    ei
+
+    ld hl, SYSCALL_FRAME_SIZE
     add hl, sp
     ld e, (hl)
     inc hl
@@ -240,12 +234,22 @@ env_syscall_impl:
     pop hl
 
     call syscall_dispatch
+    jr @syscall_epilogue
+
+@no_env:
+    pop hl                      ; Снимаем env_user_sp_tmp, выравнивая стек до 12 слов (24 байта)
+    ld a, ERR_INVALID_PARAM
+    scf                         ; Выставляем флаг ошибки (CY=1)
+
+@syscall_epilogue:
+    di                          ; Запрещаем прерывания перед переключением стека и возвратом в User Mode
 
     push hl
     push bc
     push af
 
-    ld hl, 24
+    ; Запись возвращаемых AF, BC, HL в кадр стека
+    ld hl, SYSCALL_FRAME_SIZE
     add hl, sp
     pop bc
     ld (hl), c
@@ -270,6 +274,7 @@ env_syscall_impl:
     inc hl
     ld (hl), b
 
+    ; Применяем карту памяти только если окружение валидно (иначе оставляем текущую)
     call apply_cur_env_hw_map
 
     ex af, af'
@@ -294,12 +299,6 @@ env_syscall_impl:
     ld a, SYS_MODE_USER_RET
     out (PORT_SYS_MODE), a
     pop af
-    ret
-
-@no_env:
-    pop hl
-    ld a, ERR_INVALID_PARAM
-    scf
     ret
 
 env_enter_user_impl:
@@ -334,15 +333,39 @@ apply_cur_env_hw_map:
     call get_cur_env_ptr
     ret c
     ld a, (ix + ENV_OFF_USLOT)
-    out (MMU_PORT_USER_SLOT), a
-    ld a, (ix + ENV_OFF_UMAP + 0)
-    out (PORT_USR_PAGE_0 + 0), a
-    ld a, (ix + ENV_OFF_UMAP + 1)
-    out (PORT_USR_PAGE_0 + 1), a
-    ld a, (ix + ENV_OFF_UMAP + 2)
-    out (PORT_USR_PAGE_0 + 2), a
-    ld a, (ix + ENV_OFF_UMAP + 3)
-    out (PORT_USR_PAGE_0 + 3), a
+    out (MMU_PORT_USER_SLOT), a      ; карта слотов по страницам (0xFB)
+
+    ld b, 0                          ; B = page (0..3)
+@aw_loop:
+    ld a, (ix + ENV_OFF_USLOT)
+    ld c, b
+    inc c
+@aw_sh:                              ; A = USLOT >> (2*page)
+    dec c
+    jr z, @aw_slot
+    rrca
+    rrca
+    jr @aw_sh
+@aw_slot:
+    and 0x03                         ; slot = (USLOT >> (2*page)) & 3
+    add a, a
+    add a, a                         ; slot << 2
+    or b                             ; | page
+    or 0xE0                          ; 0xE0 | (slot<<2) | page
+    ld c, a                          ; C = порт банка
+    push ix
+    pop hl
+    ld a, ENV_OFF_UMAP
+    add a, b
+    ld e, a
+    ld d, 0
+    add hl, de
+    ld a, (hl)                       ; A = UMAP[page]
+    out (c), a
+    inc b
+    ld a, b
+    cp 4
+    jr c, @aw_loop
     and a
     ret
 
@@ -350,6 +373,10 @@ syscall_dispatch:
     ld a, c
     cp 0x01
     jp z, api_seg_alloc
+if ENV_ENABLE_PLANNED
+    cp 0x02
+    jp z, api_seg_alloc_n
+endif
     cp 0x03
     jp z, api_seg_free
     cp 0x04
@@ -364,6 +391,11 @@ syscall_dispatch:
     jp z, api_mem_info
     cp 0x10
     jp z, api_block_alloc
+if ENV_ENABLE_PLANNED
+    cp 0x11
+    jp z, api_block_write
+    cp 0x12
+    jp z, api_block_read
     cp 0x13
     jp z, api_block_fill
     cp 0x14
@@ -372,6 +404,7 @@ syscall_dispatch:
     jp z, api_blit
     cp 0x17
     jp z, api_blit_wait
+endif
     cp 0x31
     jp z, api_env_exit
     cp 0x32
@@ -405,6 +438,66 @@ api_seg_alloc:
     ld a, d
     and a
     ret
+
+
+if ENV_ENABLE_PLANNED ;; ------------------------------------------------------
+
+api_seg_alloc_n:
+    ; A = кол-во (1..8), B = hint, HL = буфер для handle'ов
+    ; Упрощённая версия: всё или ничего, через последовательные SEG_ALLOC
+    cp 1
+    jr c, @san_bad
+    cp 9
+    jr nc, @san_bad
+    ld (env_req_tmp + 0), a      ; count
+    ld a, b
+    ld (env_req_tmp + 1), a      ; hint
+    ld (env_req_tmp + 2), hl     ; buffer (LD (nn),HL)
+    ld a, (env_req_tmp + 0)
+    ld b, a                      ; B = счётчик оставшихся
+    ld hl, (env_req_tmp + 2)     ; HL = буфер
+@san_loop:
+    push bc
+    push hl
+    ld a, (env_req_tmp + 1)      ; hint
+    ld b, a
+    call api_seg_alloc
+    pop hl
+    pop bc
+    jr c, @san_fail
+    ld (hl), a                   ; сохранить handle
+    inc hl
+    djnz @san_loop
+    xor a
+    ret
+@san_fail:
+    ; Откат: освободить уже выделенные
+    push af
+    ld hl, (env_req_tmp + 2)
+    ld a, (env_req_tmp + 0)
+    sub b                        ; сколько выделено
+    ld b, a
+@san_roll:
+    ld a, b
+    or a
+    jr z, @san_roll_done
+    ld a, (hl)
+    push hl
+    push bc
+    call api_seg_free
+    pop bc
+    pop hl
+    inc hl
+    djnz @san_roll
+@san_roll_done:
+    pop af
+    scf
+    ret
+@san_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+endif ;; ------------------------------------------------------
 
 api_seg_free:
     call htab_read_entry
@@ -555,7 +648,7 @@ api_unput_page:
     ld b, a
     ld a, d
     jp api_put_page
-    @clr:
+@clr:
     ld c, d
     ld b, 0
     push ix
@@ -566,19 +659,20 @@ api_unput_page:
     ld (hl), 0
     xor a
     ret
-    @bad:
+@bad:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    @pin:
+@pin:
     ld a, ERR_PINNED
     scf
     ret
-    @self:
+@self:
     ld a, ERR_SELF_UNMAP
     scf
     ret
-    api_get_page:
+
+api_get_page:
     cp 4
     jr nc, @bad
     ld c, a
@@ -593,11 +687,12 @@ api_unput_page:
     ld b, (hl)
     xor a
     ret
-    @bad:
+@bad:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    api_mem_info:
+
+api_mem_info:
     push hl
     ld hl, env_req_tmp
     ld a, MMU_MGR_CMD_INFO
@@ -606,7 +701,8 @@ api_unput_page:
     ld hl, env_req_tmp
     ld bc, 10
     jp copy_buf_to_user
-    api_block_alloc:
+
+api_block_alloc:
     cp 2
     jr nc, @bad
     ld d, a
@@ -627,7 +723,7 @@ api_unput_page:
     or a
     jr z, @wh
     set 4, c
-    @wh:
+@wh:
     ld a, l
     ld e, h
     call htab_write_entry
@@ -636,9 +732,9 @@ api_unput_page:
     or a
     jr z, @wt
     set 4, c
-    @wt:
+@wt:
     ld b, 3
-    @tl:
+@tl:
     inc l
     inc h
     ld a, l
@@ -650,14 +746,63 @@ api_unput_page:
     sub 3
     and a
     ret
-    @bad:
+@bad:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    ; -------------------------------------------------------------------
-    ; Делегирование BLIT / BLOCK_FILL / BLOCK_COPY в драйвер DMAQ
-    ; -------------------------------------------------------------------
-    api_block_fill:
+
+if ENV_ENABLE_PLANNED ;; ------------------------------------------------------
+api_block_write:
+    ; HL -> {block, offset16, z80_addr, len16}
+    ex de, hl
+    ld hl, env_req_tmp + 0
+    ld bc, 8
+    call copy_user_to_buf
+    ret c
+    ; Проверка: len16 <= 0x4000, иначе ERR_INVALID_PARAM
+    ld hl, (env_req_tmp + 6)
+    ld a, h
+    or a
+    jr nz, @bw_bad
+    ld hl, (env_req_tmp + 4)     ; z80_addr
+    ld a, h
+    and 0xC0
+    cp 0xC0
+    jr nz, @bw_bad
+    ; Здесь должен быть цикл копирования через Page 2; в шаге 1 — заглушка
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+@bw_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+api_block_read:
+    ; HL -> {block, offset16, z80_addr, len16}
+    ex de, hl
+    ld hl, env_req_tmp + 0
+    ld bc, 8
+    call copy_user_to_buf
+    ret c
+    ld hl, (env_req_tmp + 6)
+    ld a, h
+    or a
+    jr nz, @br_bad
+    ld hl, (env_req_tmp + 4)
+    ld a, h
+    and 0xC0
+    cp 0xC0
+    jr nz, @br_bad
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+@br_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+api_block_fill:
     ex de, hl
     ld hl, env_req_tmp + 10
     ld bc, 6
@@ -688,7 +833,8 @@ api_unput_page:
     call __dmaq_submit
     ret c
     jp __dmaq_wait
-    api_block_copy:
+
+api_block_copy:
     ex de, hl
     ld hl, env_req_tmp + 8
     ld bc, 8
@@ -728,7 +874,8 @@ api_unput_page:
     call __dmaq_submit
     ret c
     jp __dmaq_wait
-    api_blit:
+
+api_blit:
     ex de, hl
     ld hl, -16
     add hl, sp
@@ -780,19 +927,22 @@ api_unput_page:
     ld sp, hl
     ld hl, env_req_tmp
     jp __dmaq_submit
-    @err_sp:
+@err_sp:
     ld hl, 16
     add hl, sp
     ld sp, hl
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    api_blit_wait:
+
+api_blit_wait:
     jp __dmaq_wait
-    ; -------------------------------------------------------------------
-    ; Окружения: ENV_SHARE / ENV_EXIT / create_sys / handle_to_phys
-    ; -------------------------------------------------------------------
-    api_env_share:
+endif ;; ------------------------------------------------------------
+
+; -------------------------------------------------------------------
+; Окружения: ENV_SHARE / ENV_EXIT / create_sys / handle_to_phys
+; -------------------------------------------------------------------
+api_env_share:
     ld d, b
     call htab_read_entry
     ret c
@@ -808,7 +958,41 @@ api_unput_page:
     push af
     ld a, d
     ld (env_current_id), a
+
+    ; C = флаги исходной записи, E = сегмент
+    bit 6, c                         ; HFLAG_POOL_HEAD?
+    jr z, @share_1
+
+    ; --- блок: 4 выровненные записи + retain на все 4 сегмента ---
+    push bc
+    push de
+    call htab_find_free_block4
+    pop de
+    pop bc
+    jr c, @fail
+    ld b, a                          ; B = h (кратно 4)
+    ld d, 4
+@share_blk:
+    ld a, c
+    and (~HFLAG_OWNED) & 0xFF
+    or HFLAG_SHARED
+    ld c, a
+    ld a, b
+    call htab_write_entry
+    ld a, e
+    call __mmu_mgr_retain_seg
+    inc b
+    inc e
+    dec d
+    jr nz, @share_blk
+    jr @share_ok
+
+@share_1:
+    push bc
+    push de
     call htab_find_free_1
+    pop de
+    pop bc
     jr c, @fail
     ld b, a
     ld a, c
@@ -819,29 +1003,33 @@ api_unput_page:
     call htab_write_entry
     ld a, e
     call __mmu_mgr_retain_seg
+
+@share_ok:
     pop af
     ld (env_current_id), a
     ld a, b
     and a
     ret
-    @fail:
+
+@fail:
     pop af
     ld (env_current_id), a
     ld a, ERR_NO_HANDLE
     scf
     ret
-    @inv:
+@inv:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    api_env_exit:
+
+api_env_exit:
     ld d, a
     call get_cur_env_ptr
     ret c
     ld (ix + ENV_OFF_EXIT), d
     ld (ix + ENV_OFF_STATE), ENV_STATE_ZOMBIE
     ld b, 1
-    @clp:
+@clp:
     ld a, b
     call htab_read_entry
     jr c, @nxt
@@ -851,7 +1039,7 @@ api_unput_page:
     ld c, a
     ld a, e
     call __mmu_mgr_release_seg
-    @nxt:
+@nxt:
     inc b
     ld a, b
     cp MAX_HANDLES
@@ -860,14 +1048,15 @@ api_unput_page:
     xor a
     ld (env_current_id), a
     ret
-    env_create_sys_impl:
+
+env_create_sys_impl:
     push bc
     push de
     push hl
     push ix
     ld ix, env_table
     ld b, 0
-    @fe:
+@fe:
     ld a, (ix + ENV_OFF_STATE)
     cp ENV_STATE_FREE
     jr z, @fnd
@@ -884,7 +1073,7 @@ api_unput_page:
     ld a, ERR_NO_MEMORY
     scf
     ret
-    @fnd:
+@fnd:
     ld a, b
     add a, ENV_ID_BASE
     ld c, a
@@ -915,7 +1104,7 @@ api_unput_page:
     ld (ix + ENV_OFF_PINMASK), 0x01
     ld (ix + ENV_OFF_SYSBLK), 4
     ld (ix + ENV_OFF_SP), 0xFE
-    ld (ix + ENV_OFF_SP + 1), 0xFE
+    ld (ix + ENV_OFF_SP + 1), 0xFE     ; было 0x3F
     ld a, (env_current_id)
     push af
     push bc
@@ -954,7 +1143,7 @@ api_unput_page:
     pop de
     pop bc
     ret
-    @afail:
+@afail:
     pop ix
     pop hl
     pop de
@@ -962,7 +1151,8 @@ api_unput_page:
     ld a, ERR_NO_MEMORY
     scf
     ret
-    env_h2p_impl:
+
+env_h2p_impl:
     push bc
     push hl
     ld b, a
@@ -983,7 +1173,7 @@ api_unput_page:
     add a, d
     call htab_read_entry
     jr c, @bad
-    @ok:
+@ok:
     pop hl
     ld a, h
     and 0x3F
@@ -993,18 +1183,22 @@ api_unput_page:
     pop bc
     and a
     ret
-    @bad:
+@bad:
     pop hl
     pop bc
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    ; -------------------------------------------------------------------
-    ; Внутренние хелперы
-    ; -------------------------------------------------------------------
-    peek_user_ret_pc:
+
+; -------------------------------------------------------------------
+; Внутренние хелперы
+; -------------------------------------------------------------------
+peek_user_ret_pc:
     push bc
     push de
+    push hl
+    call __mmu_lock
+
     ld a, d
     rlca
     rlca
@@ -1017,14 +1211,21 @@ api_unput_page:
     ld bc, ENV_OFF_UMAP
     add hl, bc
     ld b, (hl)
+
     in a, (PORT_SUP_PAGE_0 + 2)
     push af
     in a, (MMU_PORT_SUPER_SLOT)
     push af
+
+    xor a
+    ld (mmu_active_tag), a
+    ld a, (MMU_PORT_SUPER_SLOT)
+    and 0xCF
     or 0x30
     out (MMU_PORT_SUPER_SLOT), a
     ld a, b
     out (PORT_SUP_PAGE_0 + 2), a
+
     ld a, d
     and 0x3F
     or 0x80
@@ -1033,19 +1234,28 @@ api_unput_page:
     ld e, (hl)
     inc hl
     ld d, (hl)
+
     pop af
     out (MMU_PORT_SUPER_SLOT), a
     pop af
     out (PORT_SUP_PAGE_0 + 2), a
+    xor a
+    ld (mmu_active_tag), a
+    call __mmu_unlock
+
     ex de, hl
+    pop hl
     pop de
     pop bc
     ret
-    peek_user_byte:
+
+peek_user_byte:
     push ix
     push bc
     push hl
+    call __mmu_lock
     call get_cur_env_ptr
+
     ld a, d
     rlca
     rlca
@@ -1058,34 +1268,47 @@ api_unput_page:
     ld bc, ENV_OFF_UMAP
     add hl, bc
     ld b, (hl)
+
     in a, (PORT_SUP_PAGE_0 + 2)
     push af
     in a, (MMU_PORT_SUPER_SLOT)
     push af
+
+    xor a
+    ld (mmu_active_tag), a
+    ld a, (MMU_PORT_SUPER_SLOT)
+    and 0xCF
     or 0x30
     out (MMU_PORT_SUPER_SLOT), a
     ld a, b
     out (PORT_SUP_PAGE_0 + 2), a
+
     ld a, d
     and 0x3F
     or 0x80
     ld h, a
     ld l, e
     ld b, (hl)
+
     pop af
     out (MMU_PORT_SUPER_SLOT), a
     pop af
     out (PORT_SUP_PAGE_0 + 2), a
+    xor a
+    ld (mmu_active_tag), a
+    call __mmu_unlock
+
     ld a, b
     pop hl
     pop bc
     pop ix
     ret
-    copy_user_to_buf:
+
+copy_user_to_buf:
     ld a, b
     or c
     ret z
-    @lp:
+@lp:
     push bc
     push de
     push hl
@@ -1100,63 +1323,95 @@ api_unput_page:
     jr nz, @lp
     xor a
     ret
-    copy_buf_to_user:
+
+copy_buf_to_user:
     push ix
+    call __mmu_lock
     call get_cur_env_ptr
-    jr c, @err
+    jr c, @cu_err
+
     in a, (PORT_SUP_PAGE_0 + 2)
     push af
     in a, (MMU_PORT_SUPER_SLOT)
     push af
-    @lp:
-    ld a, b
-    or c
-    jr z, @dn
-    push hl
-    push bc
+    xor a
+    ld (mmu_active_tag), a
+    ld a, (MMU_PORT_SUPER_SLOT)
+    and 0xCF
+    or 0x30
+    out (MMU_PORT_SUPER_SLOT), a
+
     ld a, d
     rlca
     rlca
     and 0x03
-    ld c, a
-    ld b, 0
+    ld (cu_win), a
     push ix
     pop hl
-    add hl, bc
-    ld bc, ENV_OFF_UMAP
-    add hl, bc
-    ld b, (hl)
-    in a, (MMU_PORT_SUPER_SLOT)
-    or 0x30
-    out (MMU_PORT_SUPER_SLOT), a
-    ld a, b
+    ld e, a
+    ld d, 0
+    add hl, de
+    ld de, ENV_OFF_UMAP
+    add hl, de
+    ld a, (hl)
     out (PORT_SUP_PAGE_0 + 2), a
-    pop bc
+
+@cu_lp:
+    ld a, b
+    or c
+    jr z, @cu_dn
+
+    ld a, d
+    rlca
+    rlca
+    and 0x03
+    ld e, a
+    ld a, (cu_win)
+    cp e
+    jr z, @cu_map_ok
+
+    ld a, e
+    ld (cu_win), a
+    push ix
     pop hl
-    push de
+    ld e, a
+    ld d, 0
+    add hl, de
+    ld de, ENV_OFF_UMAP
+    add hl, de
+    ld a, (hl)
+    out (PORT_SUP_PAGE_0 + 2), a
+
+@cu_map_ok:
     ld a, d
     and 0x3F
     or 0x80
     ld d, a
     ld a, (hl)
     ld (de), a
-    pop de
     inc hl
     inc de
     dec bc
-    jr @lp
-    @dn:
+    jr @cu_lp
+
+@cu_dn:
     pop af
     out (MMU_PORT_SUPER_SLOT), a
     pop af
     out (PORT_SUP_PAGE_0 + 2), a
+    xor a
+    ld (mmu_active_tag), a
+    call __mmu_unlock
     pop ix
     xor a
     ret
-    @err:
+
+@cu_err:
+    call __mmu_unlock
     pop ix
     ret
-    get_cur_env_ptr:
+
+get_cur_env_ptr:
     ld a, (env_current_id)
     get_env_ptr_by_id:
     sub ENV_ID_BASE
@@ -1178,11 +1433,12 @@ api_unput_page:
     pop ix
     and a
     ret
-    @inv:
+@inv:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    htab_get_entry_ptr:
+
+htab_get_entry_ptr:
     or a
     jr z, @inv
     cp MAX_HANDLES
@@ -1210,13 +1466,14 @@ api_unput_page:
     add hl, de
     and a
     ret
-    @invp:
+@invp:
     pop af
-    @inv:
+@inv:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    htab_read_entry:
+
+htab_read_entry:
     ld b, a
     call htab_get_entry_ptr
     ret c
@@ -1228,11 +1485,12 @@ api_unput_page:
     jr z, @emp
     and a
     ret
-    @emp:
+@emp:
     ld a, ERR_NOT_OWNER
     scf
     ret
-    htab_write_entry:
+
+htab_write_entry:
     push hl
     call htab_get_entry_ptr
     jr c, @err
@@ -1242,10 +1500,11 @@ api_unput_page:
     pop hl
     and a
     ret
-    @err:
+@err:
     pop hl
     ret
-    htab_clear_entry:
+
+htab_clear_entry:
     push hl
     call htab_get_entry_ptr
     jr c, @err
@@ -1255,12 +1514,13 @@ api_unput_page:
     pop hl
     and a
     ret
-    @err:
+@err:
     pop hl
     ret
-    htab_find_free_1:
+
+htab_find_free_1:
     ld b, 1
-    @lp:
+@lp:
     ld a, b
     call htab_get_entry_ptr
     ret c
@@ -1275,13 +1535,14 @@ api_unput_page:
     ld a, ERR_NO_HANDLE
     scf
     ret
-    @fnd:
+@fnd:
     ld a, b
     and a
     ret
-    htab_find_free_block4:
+
+htab_find_free_block4:
     ld b, 4
-    @bl:
+@bl:
     ld a, b
     call htab_get_entry_ptr
     ret c
@@ -1304,7 +1565,7 @@ api_unput_page:
     ld a, (hl)
     and HFLAG_VALID
     jr z, @fnd
-    @nx:
+@nx:
     ld a, b
     add a, 4
     ld b, a
@@ -1313,11 +1574,12 @@ api_unput_page:
     ld a, ERR_NO_HANDLE
     scf
     ret
-    @fnd:
+@fnd:
     ld a, b
     and a
     ret
-    unmap_handle_if_mapped:
+
+unmap_handle_if_mapped:
     push bc
     push de
     push hl
@@ -1325,7 +1587,7 @@ api_unput_page:
     call get_cur_env_ptr
     jr c, @dn
     ld b, 0
-    @lp:
+@lp:
     push ix
     pop hl
     ld a, ENV_OFF_HMAP
@@ -1344,21 +1606,22 @@ api_unput_page:
     call api_unput_page
     pop de
     pop bc
-    @nx:
+@nx:
     inc b
     ld a, b
     cp 4
     jr c, @lp
-    @dn:
+@dn:
     pop hl
     pop de
     pop bc
     ret
-    bit_mask_from_idx:
+
+bit_mask_from_idx:
     ld b, a
     ld a, 1
     ret z
-    @sh:
+@sh:
     add a, a
     djnz @sh
     ret

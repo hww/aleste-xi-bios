@@ -1,5 +1,5 @@
 ; ==============================================================================
-; MMU HAL DRIVER (Aleste LX) - Spec v1.2 Compliant
+; MMU HAL DRIVER (Aleste LX) - VTable Spec Compliant (with Tag-based Lazy Context)
 ; ==============================================================================
 
 module mmu_driver
@@ -15,19 +15,20 @@ defc MMU_INIT_MAGIC         = 0x5A
 defc NATIVE_SLOT            = 3
 
 ; Команды MMU (command A = cmd, HL = param)
-defc MMU_CMD_RESET          = CMD_RESET       ; 0x00
-defc MMU_CMD_GET_TOTAL      = CMD_MMU_BASE+0  ; 0x60
-defc MMU_CMD_GET_FREE       = CMD_MMU_BASE+1  ; 0x61
+defc MMU_CMD_RESET          = CMD_RESET         ; 0x00
+defc MMU_CMD_GET_TOTAL      = CMD_MMU_BASE + 0  ; 0x60
+defc MMU_CMD_GET_FREE       = CMD_MMU_BASE + 1  ; 0x61
 
 PUBLIC MMU_CMD_RESET, MMU_CMD_GET_TOTAL, MMU_CMD_GET_FREE
 
-; Только VTable и её слоты с двойным подчёркиванием (Spec §3.1, §4.2)
+; Исключительно VTable и её слоты с двойным подчёркиванием
 PUBLIC __mmu_vtable
 PUBLIC __mmu_detect, __mmu_install, __mmu_get_info, __mmu_command, __mmu_uninstall
 PUBLIC __mmu_set_context, __mmu_get_context, __mmu_map_page
 PUBLIC __mmu_lock, __mmu_unlock
 PUBLIC __mmu_set_page, __mmu_get_page, __mmu_sbank_of, __mmu_seg_to_phys
-
+PUBLIC __mmu_is_ctx_active, __mmu_get_sys_ctx
+PUBLIC mmu_active_tag
 
 DEPENDS_ON:
     db 0
@@ -36,29 +37,39 @@ SECTION DRV_VTABLE
 align 32
 
 __mmu_vtable:
-__mmu_detect:       jp mmu_detect_impl      ; +0
-__mmu_install:      jp mmu_init_impl        ; +3
-__mmu_get_info:     jp mmu_get_info_impl    ; +6
-__mmu_command:      jp mmu_command_impl     ; +9
-__mmu_uninstall:    jp mmu_deinit_impl      ; +12
-__mmu_set_context:  jp mmu_set_ctx_impl     ; +15
-__mmu_get_context:  jp mmu_get_ctx_impl     ; +18
-__mmu_map_page:     jp mmu_map_page_impl    ; +21
-__mmu_lock:         jp mmu_lock_impl        ; +24
-__mmu_unlock:       jp mmu_unlock_impl      ; +27
-__mmu_set_page:     jp mmu_set_page_impl    ; +30
-__mmu_get_page:     jp mmu_get_page_impl    ; +33
-__mmu_sbank_of:     jp mmu_sbank_of_impl    ; +36
-__mmu_seg_to_phys:  jp mmu_seg_to_phys_impl ; +39
+__mmu_detect:        jp mmu_detect_impl        ; +0  mandatory
+__mmu_install:       jp mmu_init_impl          ; +3  mandatory
+__mmu_get_info:      jp mmu_get_info_impl      ; +6  mandatory
+__mmu_command:       jp mmu_command_impl       ; +9  mandatory
+__mmu_uninstall:     jp mmu_deinit_impl        ; +12 mandatory
+__mmu_set_context:   jp mmu_set_ctx_impl       ; +15 optional: HL -> mmu_ctx_t
+__mmu_get_context:   jp mmu_get_ctx_impl       ; +18 optional: DE -> mmu_ctx_t
+__mmu_map_page:      jp mmu_map_page_impl      ; +21 optional: A = win, B = bank
+__mmu_lock:          jp mmu_lock_impl          ; +24 optional
+__mmu_unlock:        jp mmu_unlock_impl        ; +27 optional
+__mmu_set_page:      jp mmu_set_page_impl      ; +30 optional: A = win, B = bank -> A = old
+__mmu_get_page:      jp mmu_get_page_impl      ; +33 optional: A = win -> A = bank
+__mmu_sbank_of:      jp mmu_sbank_of_impl      ; +36 optional: A = seg -> A = 0..3
+__mmu_seg_to_phys:   jp mmu_seg_to_phys_impl   ; +39 optional: A = seg, HL = off -> DEHL
+__mmu_is_ctx_active: jp mmu_is_ctx_active_impl ; +42 optional: HL -> mmu_ctx_t -> A = 1/0
+__mmu_get_sys_ctx:   jp mmu_get_sys_ctx_impl   ; +45 optional: -> HL = &mmu_sys_ctx
 __mmu_vtable_end:
 
 SECTION DRV_DATA
 
 mmu_init_magic:     db 0
+mmu_active_tag:     db 0        ; 0 = изменено вручную / неизвестно, 1..255 = активный tag
+mmu_next_tag:       db 2        ; 1 зарезервирован за mmu_sys_ctx
 mmu_lock_count:     db 0
 mmu_saved_iff:      db 0
 mmu_shadow_slot:    db 0xFF
 mmu_shadow_pages:   db 0, 1, 2, 3
+
+; Общий системный контекст BIOS (tag = 1): mmu_ctx_t { tag(1), slot(1), pages[4] }
+mmu_sys_ctx:
+    db 1
+    db 0xFF
+    db 0, 1, 2, 3
 
 mmu_info_block:
     dw @name
@@ -78,7 +89,6 @@ mmu_detect_impl:
     push af
     di
 
-    ; Выбираем свободную страницу из 1, 2, 3 (не содержащую PC и SP)
     call @get_pc
 @get_pc:
     pop hl
@@ -86,7 +96,7 @@ mmu_detect_impl:
     rlca
     rlca
     and 0x03
-    ld d, a                     ; D = страница PC
+    ld d, a
 
     ld hl, 0
     add hl, sp
@@ -94,7 +104,7 @@ mmu_detect_impl:
     rlca
     rlca
     and 0x03
-    ld e, a                     ; E = страница SP
+    ld e, a
 
     ld c, 1
 @pick_win:
@@ -109,18 +119,18 @@ mmu_detect_impl:
     ld a, c
     cp 4
     jr c, @pick_win
-    ld c, 1                     ; fallback
+    ld c, 1
 
 @win_ok:
     ld a, MMU_PORT_SUP_PAGE_0
     add a, c
-    ld c, a                     ; C = порт E1..E3
+    ld c, a
 
-    in b, (c)                   ; сохраняем исходный банк
+    in b, (c)
     ld a, 0xA5
     out (c), a
     in a, (c)
-    out (c), b                  ; восстанавливаем исходный банк
+    out (c), b
     cp 0xA5
     jr nz, @no_hw
 
@@ -143,24 +153,35 @@ mmu_detect_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +3 init / install
+; +3 install
 ; -------------------------------------------------------------------
 mmu_init_impl:
     xor a
     ld (mmu_lock_count), a
     ld (mmu_saved_iff), a
+    ld (mmu_active_tag), a
+    ld a, 2
+    ld (mmu_next_tag), a
 
     in a, (MMU_PORT_SUPER_SLOT)
     ld (mmu_shadow_slot), a
+    ld (mmu_sys_ctx + 1), a
 
     in a, (MMU_PORT_SUP_PAGE_0 + 0)
     ld (mmu_shadow_pages + 0), a
+    ld (mmu_sys_ctx + 2), a
     in a, (MMU_PORT_SUP_PAGE_0 + 1)
     ld (mmu_shadow_pages + 1), a
+    ld (mmu_sys_ctx + 3), a
     in a, (MMU_PORT_SUP_PAGE_0 + 2)
     ld (mmu_shadow_pages + 2), a
+    ld (mmu_sys_ctx + 4), a
     in a, (MMU_PORT_SUP_PAGE_0 + 3)
     ld (mmu_shadow_pages + 3), a
+    ld (mmu_sys_ctx + 5), a
+
+    ld a, 1
+    ld (mmu_sys_ctx + 0), a
 
     ld a, MMU_INIT_MAGIC
     ld (mmu_init_magic), a
@@ -168,15 +189,16 @@ mmu_init_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +6 deinit / uninstall
+; +12 uninstall
 ; -------------------------------------------------------------------
 mmu_deinit_impl:
     xor a
     ld (mmu_init_magic), a
+    ld (mmu_active_tag), a
     ret
 
 ; -------------------------------------------------------------------
-; +9 get_info -> HL = DriverInfo
+; +6 get_info -> HL = DriverInfo
 ; -------------------------------------------------------------------
 mmu_get_info_impl:
     ld hl, mmu_info_block
@@ -184,7 +206,7 @@ mmu_get_info_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +12 command: A = cmd, HL = param
+; +9 command: A = cmd, HL = param
 ; -------------------------------------------------------------------
 mmu_command_impl:
     cp MMU_CMD_RESET
@@ -195,35 +217,87 @@ mmu_command_impl:
     scf
     ret
 @get_total:
-    ld hl, 256                  ; Слот 3 = 256 сегментов по 16 КБ
+    ld hl, 256
     xor a
     ret
 
 ; -------------------------------------------------------------------
-; +15 set_context: HL -> mmu_ctx_t {hash, bank[4]}
+; +15 set_context: HL -> mmu_ctx_t {tag(1), slot(1), pages[4]}
 ; -------------------------------------------------------------------
 mmu_set_ctx_impl:
+    ld a, (hl)
+    or a
+    jr nz, @check_active
+
+    ; tag == 0 -> назначаем новый уникальный tag (2..255)
+    ld a, (mmu_next_tag)
+    ld b, a
+    inc a
+    jr nz, @save_next
+    ld a, 2
+@save_next:
+    ld (mmu_next_tag), a
+    ld (hl), b
+    jr @do_switch
+
+@check_active:
+    ld b, a
+    ld a, (mmu_active_tag)
+    cp b
+    jr nz, @do_switch
+    xor a                       ; Контекст уже активен -> мгновенный выход без OUT!
+    ret
+
+@do_switch:
     push bc
     push de
     push hl
     call mmu_lock_impl
 
-    inc hl                      ; пропускаем hash
     ld a, (hl)
-    ld (mmu_shadow_pages + 0), a
-    out (MMU_PORT_SUP_PAGE_0 + 0), a
+    ld (mmu_active_tag), a
     inc hl
+
     ld a, (hl)
-    ld (mmu_shadow_pages + 1), a
-    out (MMU_PORT_SUP_PAGE_0 + 1), a
+    ld (mmu_shadow_slot), a
+    out (MMU_PORT_SUPER_SLOT), a
     inc hl
+
+    ld b, 0
+@win_loop:
     ld a, (hl)
-    ld (mmu_shadow_pages + 2), a
-    out (MMU_PORT_SUP_PAGE_0 + 2), a
     inc hl
-    ld a, (hl)
-    ld (mmu_shadow_pages + 3), a
-    out (MMU_PORT_SUP_PAGE_0 + 3), a
+    push hl
+    ld c, b
+    ld hl, mmu_shadow_pages
+    add hl, bc
+    ld (hl), a
+    ld d, a
+
+    ; Вычисляем порт окна: 0xE0 | (slot_of_win << 2) | win
+    ld a, (mmu_shadow_slot)
+    ld e, b
+    inc e
+@sh_slot:
+    dec e
+    jr z, @got_slot
+    rrca
+    rrca
+    jr @sh_slot
+@got_slot:
+    and 0x03
+    add a, a
+    add a, a
+    or b
+    or 0xE0
+    ld c, a
+    out (c), d
+    pop hl
+
+    inc b
+    ld a, b
+    cp 4
+    jr c, @win_loop
 
     call mmu_unlock_impl
     pop hl
@@ -233,22 +307,18 @@ mmu_set_ctx_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +18 get_context: DE -> mmu_ctx_t {hash, bank[4]}
+; +18 get_context: DE -> mmu_ctx_t {tag(1), slot(1), pages[4]}
 ; -------------------------------------------------------------------
 mmu_get_ctx_impl:
     push bc
     push de
     push hl
 
-    ld hl, mmu_shadow_pages
-    ld a, (hl)
-    inc hl
-    xor (hl)
-    inc hl
-    xor (hl)
-    inc hl
-    xor (hl)
-    ld (de), a                  ; hash
+    ld a, (mmu_active_tag)
+    ld (de), a
+    inc de
+    ld a, (mmu_shadow_slot)
+    ld (de), a
     inc de
 
     ld hl, mmu_shadow_pages
@@ -262,23 +332,47 @@ mmu_get_ctx_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +21 map_page: A = window (0..3), B = segment (0..255)
+; +21 map_page: A = window (0..3), B = bank -> сбрасывает mmu_active_tag = 0
 ; -------------------------------------------------------------------
 mmu_map_page_impl:
     cp 4
     jr nc, @bad
     push bc
+    push de
     push hl
-    ld c, a
+    ld e, a                     ; E = window
+    ld d, b                     ; D = bank
+
+    xor a
+    ld (mmu_active_tag), a      ; Карта изменена вручную -> сбрасываем tag!
+
+    ld c, e
     ld b, 0
     ld hl, mmu_shadow_pages
     add hl, bc
-    pop bc
-    ld (hl), b
-    ld a, MMU_PORT_SUP_PAGE_0
-    add a, c
+    ld (hl), d
+
+    ; Порт окна с учётом текущего слота в mmu_shadow_slot
+    ld a, (mmu_shadow_slot)
+    ld b, e
+    inc b
+@sh:
+    dec b
+    jr z, @got
+    rrca
+    rrca
+    jr @sh
+@got:
+    and 0x03
+    add a, a
+    add a, a
+    or e
+    or 0xE0
     ld c, a
-    out (c), b
+    out (c), d
+
+    pop hl
+    pop de
     pop bc
     xor a
     ret
@@ -288,14 +382,14 @@ mmu_map_page_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +24 lock / +27 unlock (вложенные критические секции)
+; +24 lock / +27 unlock
 ; -------------------------------------------------------------------
 mmu_lock_impl:
     ld a, (mmu_init_magic)
     cp MMU_INIT_MAGIC
     jr nz, @raw_di
 
-    ld a, i                     ; P/V = IFF2
+    ld a, i
     di
     push af
     ld a, (mmu_lock_count)
@@ -337,8 +431,8 @@ mmu_unlock_impl:
     ret
 
 ; -------------------------------------------------------------------
-; +30 set_page: A = window (0..3), B = segment -> A = прежний сегмент
-; +33 get_page: A = window (0..3) -> A = текущий сегмент
+; +30 set_page: A = window (0..3), B = bank -> A = прежний банк
+; +33 get_page: A = window (0..3) -> A = текущий банк
 ; -------------------------------------------------------------------
 mmu_set_page_impl:
     cp 4
@@ -349,12 +443,12 @@ mmu_set_page_impl:
     ld b, 0
     ld hl, mmu_shadow_pages
     add hl, bc
-    ld d, (hl)                  ; D = прежний сегмент
+    ld d, (hl)
     pop hl
     pop bc
     push de
     call mmu_map_page_impl
-    pop af                      ; A = прежний сегмент
+    pop af
     and a
     ret
 @bad:
@@ -380,25 +474,20 @@ mmu_get_page_impl:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-
-; -------------------------------------------------------------------
-; +36 sbank_of: A = segment (0..255) -> A = S-банк (0..3 = A..D)
-; -------------------------------------------------------------------
+    ; -------------------------------------------------------------------
+    ; +36 sbank_of: A = segment (0..255) -> A = S-банк (0..3 = A..D)
+    ; -------------------------------------------------------------------
 mmu_sbank_of_impl:
     rrca
     rrca
     and 0x03
     ret
-
-; -------------------------------------------------------------------
-; +39 seg_to_phys: A = segment (0..255), HL = offset (0..3FFFh)
-; Out: DEHL = 24-битный физический адрес в слоте 3 (D=0, E=hi, HL=lo)
-; -------------------------------------------------------------------
+    ; -------------------------------------------------------------------
+    ; +39 seg_to_phys: A = segment (0..255), HL = offset (0..3FFFh) -> DEHL
+    ; -------------------------------------------------------------------
 mmu_seg_to_phys_impl:
     push bc
-    ld c, a                     ; C = segment
-
-    ; H = (segment & 3) << 6 | (H & 0x3F)
+    ld c, a
     rrca
     rrca
     and 0xC0
@@ -407,8 +496,6 @@ mmu_seg_to_phys_impl:
     and 0x3F
     or b
     ld h, a
-
-    ; E = (NATIVE_SLOT << 6) | (segment >> 2)
     ld a, c
     srl a
     srl a
@@ -416,5 +503,29 @@ mmu_seg_to_phys_impl:
     ld e, a
     ld d, 0
     pop bc
+    xor a
+    ret
+    ; -------------------------------------------------------------------
+    ; +42 is_ctx_active: HL -> mmu_ctx_t -> A = 1 (Z=0) если активен, A = 0 (Z=1) если нет
+    ; -------------------------------------------------------------------
+mmu_is_ctx_active_impl:
+    ld a, (hl)
+    or a
+    jr z, @not_act
+    ld b, a
+    ld a, (mmu_active_tag)
+    cp b
+    jr nz, @not_act
+    ld a, 1
+    or a
+    ret
+@not_act:
+    xor a
+    ret
+    ; -------------------------------------------------------------------
+    ; +45 get_sys_ctx -> HL = &mmu_sys_ctx
+    ; -------------------------------------------------------------------
+    mmu_get_sys_ctx_impl:
+    ld hl, mmu_sys_ctx
     xor a
     ret

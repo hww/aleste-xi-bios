@@ -74,6 +74,9 @@ alloc_count:        dw 0
 ; Таблица начального системного резерва [start_seg, end_seg], 0xFF = конец
 sys_reserve_table:
     db 0x00, 0x03               ; BIOS (0..3)
+    db 0x08, 0x0F               ; Music buffer (8..15 = 128 КБ sequential)
+    db 0x20, 0x22               ; LX-DOS (48 КБ, отдельное пространство)
+    db 0xFC, 0xFF               ; MMIO / системный резерв (семантика уточняется)
     db 0xFF
 
 mgr_info_block:
@@ -284,29 +287,20 @@ mgr_alloc_compat:
     ret
 
 mgr_free_compat:
+    ; Вход: A = start, B = count (C-обёртка mmu_free(start, count))
+    ld c, a                     ; C = start
     ld a, b
     or a
-    ret z
-    push bc
-    push de
-    push hl
-    ld d, a                     ; start в A был затёрт -> берём со стека!
-    pop hl
-    pop de
-    pop bc
-    push bc
-    push de
-    push hl
-    ld d, a                     ; D = start
+    ret z                       ; count == 0
+    ld d, c                     ; D = start
 @floop:
+    push bc                     ; B = count, сохранить
     ld a, d
     ld c, OWNER_SYSTEM
     call mgr_release_seg_impl
+    pop bc
     inc d
     djnz @floop
-    pop hl
-    pop de
-    pop bc
     xor a
     ret
 
@@ -450,15 +444,29 @@ mgr_alloc_block_impl:
 ; -------------------------------------------------------------------
 mgr_retain_seg_impl:
     push bc
+    push de
     push hl
     ld c, a
     ld b, 0
+    ld hl, seg_owner
+    add hl, bc
+    ld a, (hl)
+    or a
+    jr z, @not_owner            ; нельзя retain свободного
     ld hl, seg_refs
     add hl, bc
     inc (hl)
     pop hl
+    pop de
     pop bc
     xor a
+    ret
+@not_owner:
+    pop hl
+    pop de
+    pop bc
+    ld a, ERR_NOT_OWNER
+    scf
     ret
 
 mgr_release_seg_impl:
@@ -552,7 +560,7 @@ mgr_release_seg_impl:
     ld a, d
     and a
     ret
-    find_block_with_hint:
+find_block_with_hint:
     ld b, 0
     @loop:
     ld a, b
@@ -562,21 +570,21 @@ mgr_release_seg_impl:
     call get_block_nibble
     or a
     jr z, @found
-    @next:
+@next:
     inc b
     ld a, b
     cp BLOCK_COUNT
     jr c, @loop
     scf
     ret
-    @found:
+@found:
     ld a, b
     add a, a
     add a, a
-    and a
     ret
-    ; A = block (0..63), E = hint -> Z=1 если подходит
-    match_block_sbank:
+
+; A = block (0..63), E = hint -> Z=1 если подходит
+match_block_sbank:
     and 0x03                    ; S-банк блока 0..3
     inc a                       ; 1..4
     ld l, a
