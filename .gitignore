@@ -64,4 +64,4 @@ __pycache__/
 *.py[cod]
 
 # Build artifacts (раскомментируйте, если GPUDEMO.COM не должен храниться в git)
-# dos/demo/GPUDEMO.COM
+# dos/demo/GPUDEMO.COMtools/mkrom

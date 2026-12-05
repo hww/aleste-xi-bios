@@ -173,35 +173,15 @@ $(OUTPUT_DIR)/MAGSONGS.DSK: $(DISK_B_FILES) tools/make_msxdisk.py
 # ROM image (64 KB): each section at its fixed address (see asm/sections.asm)
 # ==============================================================================
 
-$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) 
+MKROM = tools/mkrom
+
+$(MKROM): tools/mkrom.c
+	cc -O2 -Wall -Wextra $< -o $@
+# N.B. TO CHANGE THE MAP EDIT tools/mkrom.c FILE!
+$(ROM) $(ABI) $(ABI_ID): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(MKROM)
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
-	head -c 65536 /dev/zero > $@
-	dd if=$(BUILD)_code_crt_start.bin of=$@ bs=1 seek=$$((0x0000)) conv=notrunc 2>/dev/null
-	dd if=$(BUILD)_code_compiler.bin  of=$@ bs=1 seek=$$((0x0200)) conv=notrunc 2>/dev/null
-	dd if=$(BUILD)_DRV_CODE.bin       of=$@ bs=1 seek=$$((0xC000)) conv=notrunc 2>/dev/null
-	dd if=$(BUILD)_FONT_DATA.bin      of=$@ bs=1 seek=$$((0xE800)) conv=notrunc 2>/dev/null
-	dd if=$(BUILD)_DRV_DATA.bin       of=$@ bs=1 seek=$$((0xF000)) conv=notrunc 2>/dev/null
-	dd if=$(BUILD)_DRV_VTABLE.bin     of=$@ bs=1 seek=$$((0xFD00)) conv=notrunc 2>/dev/null
-	@[ $$(wc -c < $(BUILD)_DRV_CODE.bin) -le $$((0x2800)) ] || { echo "DRV_CODE overflows 0xE800"; exit 1; }
-	@[ $$(wc -c < $(BUILD)_FONT_DATA.bin) -le $$((0x0800)) ] || { echo "FONT_DATA overflows 0xF000"; exit 1; }
-	@[ $$(wc -c < $(BUILD)_DRV_DATA.bin) -le $$((0x0D00)) ] || { echo "DRV_DATA overflows 0xFD00"; exit 1; }
-
-# ABI: the public symbols of the resident part (DRV_CODE, DRV_DATA,
-# DRV_VTABLE, FONT_DATA), for programs linked against the ROM (LX-DOS)
-	awk '$$1 !~ /_(head|tail|size)$$/ && $$6 == "public," && ($$9 == "DRV_CODE," || $$9 == "DRV_DATA," || $$9 == "DRV_VTABLE," || $$9 == "FONT_DATA,") { \
-	        a = substr($$3, 2); print "PUBLIC " $$1; print "defc " $$1 " = 0x" a }' \
-	    $(BUILD).map > $(ABI)
-	@echo "$(ABI): $$(grep -c '^PUBLIC' $(ABI)) symbols"
-# ABI fingerprint: 16 bits of the checksum of bios_abi.asm, written into the
-# ROM at _bios_abi_id; LX-DOS checks it at boot
-	@ABI_NUM=$$(( $$(cksum < $(ABI) | cut -d' ' -f1) & 0xFFFF )); \
-	ABI_AT=$$(awk '$$1 == "_bios_abi_id" { print substr($$3, 2) }' $(BUILD).map); \
-	[ -n "$$ABI_AT" ] || { echo "_bios_abi_id missing in the ROM"; exit 1; }; \
-	printf "$$(printf '\\%03o\\%03o' $$((ABI_NUM & 255)) $$((ABI_NUM >> 8)))" | \
-	    dd of=$@ bs=1 seek=$$((0x$$ABI_AT)) conv=notrunc 2>/dev/null; \
-	printf 'defc ABI_ID = 0x%04X\n' $$ABI_NUM > $(ABI_ID); \
-	echo "ABI fingerprint: $$(printf '%04X' $$ABI_NUM) (at $$ABI_AT)"
+	./$(MKROM) $(BUILD) $(ROM) $(ABI) $(ABI_ID)
 
 $(ABI) $(ABI_ID): $(ROM)
 

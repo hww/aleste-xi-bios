@@ -1,0 +1,200 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+
+#define ROM_SIZE 65536
+
+typedef struct {
+    const char *name;
+    const char *suffix;
+    uint32_t start;
+    uint32_t limit;
+} Section;
+
+static const Section SECTIONS[] = {
+    { "CRT_START",  "_code_crt_start.bin", 0x0000, 0x0200  },
+    { "BIOS_CODE",  "_code_compiler.bin",  0x0200, 0xC000  },
+    { "DRV_CODE",   "_DRV_CODE.bin",       0xC000, 0xE800  },
+    { "FONT_DATA",  "_FONT_DATA.bin",      0xE800, 0xF000  },
+    { "DRV_DATA",   "_DRV_DATA.bin",       0xF000, 0xFD00  },
+    { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFD00, 0x10000 },
+};
+
+#define NUM_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))
+
+// Быстрый 16-битный FNV-1a хеш вместо внешнего cksum
+static uint16_t fnv1a_16(const void *data, size_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < len; i++) {
+        hash ^= p[i];
+        hash *= 16777619u;
+    }
+    return (uint16_t)((hash >> 16) ^ (hash & 0xFFFF));
+}
+
+static int ends_with(const char *str, const char *suffix) {
+    size_t slen = strlen(str);
+    size_t sufflen = strlen(suffix);
+    return slen >= sufflen && strcmp(str + slen - sufflen, suffix) == 0;
+}
+
+static int is_resident_section(const char *sec) {
+    return strcmp(sec, "DRV_CODE,") == 0 ||
+           strcmp(sec, "DRV_DATA,") == 0 ||
+           strcmp(sec, "DRV_VTABLE,") == 0 ||
+           strcmp(sec, "FONT_DATA,") == 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 5) {
+        fprintf(stderr, "Usage: %s <build_prefix> <out.rom> <out_abi.asm> <out_abi_id.inc>\n", argv[0]);
+        return 1;
+    }
+
+    const char *prefix     = argv[1];
+    const char *rom_path   = argv[2];
+    const char *abi_path   = argv[3];
+    const char *abiid_path = argv[4];
+
+    uint8_t rom[ROM_SIZE];
+    memset(rom, 0x00, ROM_SIZE);
+    int has_error = 0;
+
+    printf("===========================================================================\n");
+    printf(" %-11s | %-13s | %8s | %8s | %6s | %s\n",
+           "SECTION", "RANGE", "USED", "MAX", "FILL", "STATUS");
+    printf("-------------+---------------+----------+----------+--------+--------------\n");
+
+    // 1. Сборка секций в память с проверкой границ
+    for (size_t i = 0; i < NUM_SECTIONS; i++) {
+        const Section *s = &SECTIONS[i];
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefix, s->suffix);
+
+        FILE *f = fopen(path, "rb");
+        if (!f) {
+            fprintf(stderr, "Error: cannot open '%s'\n", path);
+            return 1;
+        }
+
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+
+        uint32_t max_size = s->limit - s->start;
+        uint32_t end_addr = (size > 0) ? (s->start + (uint32_t)size - 1) : s->start;
+        double pct = (max_size > 0) ? (100.0 * size / max_size) : 0.0;
+
+        if (size > (long)max_size) {
+            has_error = 1;
+            long over = size - max_size;
+            printf(" %-11s | %04X..%04X*   | %5ld B  | %5u B  | %5.1f%% | OVERFLOW (+%ld B / %.2f KB)\n",
+                   s->name, s->start, end_addr, size, max_size, pct, over, over / 1024.0);
+        } else {
+            if (size > 0 && fread(&rom[s->start], 1, (size_t)size, f) != (size_t)size) {
+                fprintf(stderr, "Error: failed reading '%s'\n", path);
+                fclose(f);
+                return 1;
+            }
+            uint32_t free_b = max_size - (uint32_t)size;
+            printf(" %-11s | %04X..%04X    | %5ld B  | %5u B  | %5.1f%% | OK (free: %.2f KB)\n",
+                   s->name, s->start, end_addr, size, max_size, pct, free_b / 1024.0);
+        }
+        fclose(f);
+    }
+
+    printf("===========================================================================\n");
+
+    if (has_error) {
+        fprintf(stderr, "[BUILD FAILED] Section overlap detected!\n");
+        return 1;
+    }
+
+    // 2. Разбор .map файла: генерация bios_abi.asm и поиск _bios_abi_id
+    char map_path[512];
+    snprintf(map_path, sizeof(map_path), "%s.map", prefix);
+    FILE *map_f = fopen(map_path, "r");
+    if (!map_f) {
+        fprintf(stderr, "Error: cannot open '%s'\n", map_path);
+        return 1;
+    }
+
+    // Буфер в памяти для формирования текста bios_abi.asm (чтобы сразу посчитать хеш)
+    size_t abi_cap = 32768;
+    size_t abi_len = 0;
+    char *abi_buf = malloc(abi_cap);
+    if (!abi_buf) return 1;
+
+    int sym_count = 0;
+    int abi_at = -1;
+    char line[1024];
+
+    while (fgets(line, sizeof(line), map_f)) {
+        // Формат строки z80asm .map:
+        // $1:имя  $2:'='  $3:'$XXXX'  $4:';'  $5:тип  $6:'public,' ... $9:'SECTION,'
+        char *tok[10] = {0};
+        int n = 0;
+        char *p = strtok(line, " \t\r\n");
+        while (p && n < 10) {
+            tok[n++] = p;
+            p = strtok(NULL, " \t\r\n");
+        }
+        if (n < 3 || tok[2][0] != '$') continue;
+
+        const char *sym = tok[0];
+        unsigned int addr = (unsigned int)strtoul(tok[2] + 1, NULL, 16);
+
+        if (strcmp(sym, "_bios_abi_id") == 0) {
+            abi_at = (int)addr;
+        }
+
+        if (n >= 9 && strcmp(tok[5], "public,") == 0 && is_resident_section(tok[8])) {
+            if (!ends_with(sym, "_head") && !ends_with(sym, "_tail") && !ends_with(sym, "_size")) {
+                if (abi_len + 256 > abi_cap) {
+                    abi_cap *= 2;
+                    abi_buf = realloc(abi_buf, abi_cap);
+                    if (!abi_buf) return 1;
+                }
+                abi_len += (size_t)snprintf(abi_buf + abi_len, abi_cap - abi_len,
+                                            "PUBLIC %s\ndefc %s = 0x%04X\n", sym, sym, addr);
+                sym_count++;
+            }
+        }
+    }
+    fclose(map_f);
+
+    if (abi_at < 0 || abi_at + 1 >= ROM_SIZE) {
+        fprintf(stderr, "[BUILD FAILED] _bios_abi_id symbol missing or out of range in %s\n", map_path);
+        free(abi_buf);
+        return 1;
+    }
+
+    // 3. Подсчет ABI_ID и патч ROM в памяти (little-endian)
+    uint16_t abi_id = fnv1a_16(abi_buf, abi_len);
+    rom[abi_at]     = (uint8_t)(abi_id & 0xFF);
+    rom[abi_at + 1] = (uint8_t)((abi_id >> 8) & 0xFF);
+
+    // 4. Запись всех выходных файлов на диск
+    FILE *f_abi = fopen(abi_path, "wb");
+    if (!f_abi) { fprintf(stderr, "Error: cannot write '%s'\n", abi_path); return 1; }
+    fwrite(abi_buf, 1, abi_len, f_abi);
+    fclose(f_abi);
+    free(abi_buf);
+
+    FILE *f_id = fopen(abiid_path, "w");
+    if (!f_id) { fprintf(stderr, "Error: cannot write '%s'\n", abiid_path); return 1; }
+    fprintf(f_id, "defc ABI_ID = 0x%04X\n", abi_id);
+    fclose(f_id);
+
+    FILE *f_rom = fopen(rom_path, "wb");
+    if (!f_rom) { fprintf(stderr, "Error: cannot write '%s'\n", rom_path); return 1; }
+    fwrite(rom, 1, ROM_SIZE, f_rom);
+    fclose(f_rom);
+
+    printf(" ABI Symbols : %d exported -> %s\n", sym_count, abi_path);
+    printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s\n", abi_id, abi_at, abiid_path);
+    printf(" Output ROM  : %s (64.00 KB)\n\n", rom_path);
+    return 0;
+}
