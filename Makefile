@@ -170,15 +170,40 @@ $(OUTPUT_DIR)/MAGSONGS.DSK: $(DISK_B_FILES) tools/make_msxdisk.py
 
 
 # ==============================================================================
+# INC Folder is proceduraly generated
+# ==============================================================================
+
+# --- Generate the tool ---
+GENINC = tools/geninc
+
+$(GENINC): tools/geninc.c
+	cc -O2 -Wall -Wextra $< -o $@
+
+inc/bios/mmu.inc: drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/env.asm $(GENINC)
+	./$(GENINC) -o $@ $(filter %.asm,$^)
+
+inc/bios/palette.inc: drivers/palette/palette.asm drivers/palette/palette_12b.asm $(GENINC)
+	./$(GENINC) -o $@ $(filter %.asm,$^)
+
+GEN_INCS = inc/bios/mmu.inc inc/bios/palette.inc
+
+# --- Generate INC Files ---
+inc_gen:
+	$(MAKE) -C inc
+
+# ==============================================================================
 # ROM image (64 KB): each section at its fixed address (see asm/sections.asm)
 # ==============================================================================
 
+# --- Generate the tool ---
 MKROM = tools/mkrom
 
 $(MKROM): tools/mkrom.c
 	cc -O2 -Wall -Wextra $< -o $@
+
+# --- Generate the ROM ---
 # N.B. TO CHANGE THE MAP EDIT tools/mkrom.c FILE!
-$(ROM) $(ABI) $(ABI_ID): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(MKROM)
+$(ROM) inc_gen $(ABI) $(ABI_ID): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(MKROM)
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	./$(MKROM) $(BUILD) $(ROM) $(ABI) $(ABI_ID)

@@ -65,3 +65,9 @@ __pycache__/
 
 # Build artifacts (раскомментируйте, если GPUDEMO.COM не должен храниться в git)
 # dos/demo/GPUDEMO.COMtools/mkrom
+tools/geninc
+tools/mkrom
+
+# Generated assembly includes & host build tools
+inc/bios/undefined_method.inc
+inc/drivers/*.inc
