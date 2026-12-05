@@ -67,6 +67,7 @@ __pycache__/
 # dos/demo/GPUDEMO.COMtools/mkrom
 tools/geninc
 tools/mkrom
+tools/mkdos
 
 # Generated assembly includes & host build tools
 inc/bios/undefined_method.inc

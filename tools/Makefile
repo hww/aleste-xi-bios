@@ -1,7 +1,7 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-TOOLS = mkrom geninc
+TOOLS = mkrom mkdos geninc
 
 .PHONY: all clean
 
