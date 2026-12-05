@@ -8,6 +8,7 @@
 #   make disk     Build LX-DOS boot floppy image (output/LXDOS.DSK)
 #   make songs    Build music floppy image (output/MAGSONGS.DSK)
 #   make demo     Build LX-GPU demos (GPUDEMO.COM, GPUDEMO2.COM)
+#   make p3de     Build P3D Engine test (P3DTEST.COM)
 #   make tests    Build system test utilities (*.COM)
 #   make emu      Build native C++/SDL2 emulator
 #   make run      Build everything and launch emulator
@@ -31,6 +32,11 @@ ABI_ID = $(BUILD_DIR)/abi_id.inc
 
 EMU_DIR = emulator
 EMU_BIN = $(EMU_DIR)/build/alestelx
+
+GPU_DEPS_DIR = deps/lx-gpu-rtl
+GPU_BOOT_HEX = $(GPU_DEPS_DIR)/boot/bootloader.hex
+GPU_ASM_BIN  = $(GPU_DEPS_DIR)/build/asm
+GPU_DEPS_SRC = $(wildcard $(GPU_DEPS_DIR)/boot/*.asm $(GPU_DEPS_DIR)/tools/*)
 
 # ------------------------------------------------------------------------------
 # BIOS ROM Sources (Order matters: sections first, then crt0)
@@ -62,12 +68,12 @@ DRIVERS = \
 SOURCES = src/console.c src/tune.c src/mod.c src/fat.c main.c
 
 EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists.txt \
-                     deps/lx-gpu-rtl/emul/*.cpp deps/lx-gpu-rtl/emul/*.h)
+                     $(GPU_DEPS_DIR)/emul/*.cpp $(GPU_DEPS_DIR)/emul/*.h) $(GPU_BOOT_HEX)
 
 # ------------------------------------------------------------------------------
 # Primary Phony Targets
 # ------------------------------------------------------------------------------
-.PHONY: all rom dos disk songs tests demo emu run clean tools inc preprocess debug_vbuf
+.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess debug_vbuf
 
 all: rom dos
 
@@ -76,7 +82,7 @@ rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(ABI) $(ABI_ID)
 	$(MAKE) -C dos dos
 
-disk: $(ABI) $(ABI_ID)
+disk: $(ABI) $(ABI_ID) $(GPU_ASM_BIN)
 	$(MAKE) -C dos disk
 
 songs:
@@ -85,8 +91,11 @@ songs:
 tests: $(ABI)
 	$(MAKE) -C dos tests
 
-demo: $(ABI)
+demo: $(ABI) $(GPU_ASM_BIN)
 	$(MAKE) -C dos demo
+
+p3de: $(ABI) $(GPU_ASM_BIN)
+	$(MAKE) -C dos p3de
 
 emu: $(EMU_BIN)
 
@@ -102,6 +111,9 @@ tools:
 inc: tools
 	$(MAKE) -C inc
 
+$(GPU_BOOT_HEX) $(GPU_ASM_BIN): $(GPU_DEPS_SRC)
+	$(MAKE) -C $(GPU_DEPS_DIR) boot asm
+
 # Memory map is defined in tools/mkrom.c (mirrors asm/sections.asm)
 $(ROM): inc $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	mkdir -p $(BUILD_DIR)
@@ -113,7 +125,7 @@ $(ABI) $(ABI_ID): $(ROM)
 $(OUTPUT_DIR)/LX.ROM: $(ROM)
 	mkdir -p $(OUTPUT_DIR)
 	cp $(ROM) $(ABI) $(OUTPUT_DIR)/
-	
+
 # ------------------------------------------------------------------------------
 # Native Emulator & Debug Helpers
 # ------------------------------------------------------------------------------

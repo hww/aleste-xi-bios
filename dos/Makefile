@@ -32,9 +32,10 @@ DOS_HDR  = bdos.h gfx8.h edit.h
 DOS_ASM  = sections.asm crt0_dos.asm
 DOS_DEPS = $(ABI) $(ABI_ID) $(DOS_ASM) $(DOS_C) $(DOS_HDR) $(addprefix $(ROOT_DIR)/,$(SHARED_C))
 
-# GPU Demo sources
+# GPU Demo & P3D Engine sources
 GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
 DEMO_SRC = $(wildcard demo/*.c demo/*.h demo/gpu/*.asm demo/gpu/*.inc demo/gpu2/*.asm demo/gpu2/*.inc)
+P3DE_SRC = $(wildcard p3de/*.c p3de/*.h p3de/gpu/*.asm p3de/Makefile)
 
 # Floppy Disk A (Bootable LX-DOS)
 DISK_A_EXEC = \
@@ -44,6 +45,7 @@ DISK_A_EXEC = \
 	test/gpu/GPUSPR.COM test/gpu/GPUTEST.COM \
 	test/mag/MAG.COM \
 	demo/GPUDEMO.COM demo/GPUDEMO2.COM \
+	p3de/P3DTEST.COM \
 	test/sys/DMAQTEST.COM test/sys/ENVTEST.COM test/sys/FDCINT.COM \
 	test/sys/MAPTEST.COM test/sys/MAPTEST2.COM test/sys/SYSTEST.COM \
 	test/sys/TIMTEST.COM test/sys/VBTEST.COM \
@@ -61,7 +63,7 @@ DISK_B_FILES = \
 	test/mag/songs/HEADACHE.STM test/mag/songs/SLL1.STM \
 	test/mag/songs/TECHNO1.STM
 
-.PHONY: all dos tests demo disk songs clean
+.PHONY: all dos tests demo p3de disk songs clean
 
 all: dos
 
@@ -69,6 +71,7 @@ dos: $(OUTPUT_DIR)/LXDOS.SYS
 disk: tests $(OUTPUT_DIR)/LXDOS.DSK
 songs: $(OUTPUT_DIR)/MAGSONGS.DSK
 demo: demo/GPUDEMO.COM demo/GPUDEMO2.COM
+p3de: p3de/P3DTEST.COM
 
 # ------------------------------------------------------------------------------
 # LXDOS.SYS Binary (built via tools/mkdos)
@@ -97,7 +100,7 @@ tests: $(ABI)
 	cd test/mag && $(Z80ASM) -b -oMAG.COM mag.asm
 
 # ------------------------------------------------------------------------------
-# LX-GPU Demos (GPUDEMO.COM, GPUDEMO2.COM)
+# LX-GPU Demos & P3D Engine (GPUDEMO.COM, GPUDEMO2.COM, P3DTEST.COM)
 # ------------------------------------------------------------------------------
 $(GPU_ASM): $(wildcard $(ROOT_DIR)/deps/lx-gpu-rtl/tools/*)
 	$(MAKE) -C $(ROOT_DIR)/deps/lx-gpu-rtl asm
@@ -107,7 +110,10 @@ demo/GPUDEMO.COM demo/GPUDEMO2.COM: $(GPU_ASM) $(DEMO_SRC) $(ABI)
 	cd demo && $(CC) +cpm -compiler=sdcc -SO3 gpudemo.c scenes.c hw.c ../../build/bios_abi.asm -o GPUDEMO.COM -create-app
 	cd demo && $(CC) +cpm -compiler=sdcc -SO3 -DGPUDEMO2 gpudemo.c scenes.c hw.c ../../build/bios_abi.asm -o GPUDEMO2.COM -create-app
 	rm -f demo/*.def
-	
+
+p3de/P3DTEST.COM: $(GPU_ASM) $(P3DE_SRC) $(ABI)
+	$(MAKE) -C p3de
+
 # ------------------------------------------------------------------------------
 # Floppy Disk Images (.DSK)
 # ------------------------------------------------------------------------------
@@ -128,3 +134,4 @@ clean:
 	rm -f $(OUTPUT_DIR)/LXDOS.SYS $(OUTPUT_DIR)/LXDOS.DSK $(OUTPUT_DIR)/MAGSONGS.DSK
 	rm -f test/sys/ENVTEST.COM test/sys/DMAQTEST.COM test/sys/MAPTEST.COM test/sys/MAPTEST2.COM
 	rm -f test/mag/MAG.COM demo/GPUDEMO.COM demo/GPUDEMO2.COM
+	$(MAKE) -C p3de clean
