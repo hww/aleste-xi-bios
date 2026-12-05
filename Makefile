@@ -103,15 +103,17 @@ inc: tools
 	$(MAKE) -C inc
 
 # Memory map is defined in tools/mkrom.c (mirrors asm/sections.asm)
-$(ROM) $(ABI) $(ABI_ID): inc $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
+$(ROM): inc $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	./tools/mkrom $(BUILD) $(ROM) $(ABI) $(ABI_ID)
 
+$(ABI) $(ABI_ID): $(ROM)
+
 $(OUTPUT_DIR)/LX.ROM: $(ROM)
 	mkdir -p $(OUTPUT_DIR)
 	cp $(ROM) $(ABI) $(OUTPUT_DIR)/
-
+	
 # ------------------------------------------------------------------------------
 # Native Emulator & Debug Helpers
 # ------------------------------------------------------------------------------
