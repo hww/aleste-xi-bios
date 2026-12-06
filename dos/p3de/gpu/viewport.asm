@@ -9,7 +9,11 @@ setup_viewport_ch1:
         MOV     PITCH0, #0
         MOV     BANK, #0
         MOV     YI0, #0
-        MOV     XI0, #0x0010
+        MOV     R0, R29
+        ADD     R0, #0x0020
+        SHR     R0, #1
+        MOV     XI0, R0
+
 
         MOV     ZERO, DATA0             ; skip kind, flags
         MOV     ZERO, DATA0             ; skip count

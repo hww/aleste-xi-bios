@@ -15,6 +15,10 @@
 #   make clean    Remove all build artifacts, generated headers, and host tools
 # ==============================================================================
 
+# ==============================================================================
+# Aleste LX BIOS (LX.ROM) — Root Build System
+# ==============================================================================
+
 Z88DK_PATH ?= /home/valery/z88dk
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
@@ -66,6 +70,7 @@ DRIVERS = \
 	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c
 
 SOURCES = src/console.c src/tune.c src/mod.c src/fat.c main.c
+HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 
 EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists.txt \
                      $(GPU_DEPS_DIR)/emul/*.cpp $(GPU_DEPS_DIR)/emul/*.h) $(GPU_BOOT_HEX)
@@ -88,7 +93,7 @@ disk: $(ABI) $(ABI_ID) $(GPU_ASM_BIN)
 songs:
 	$(MAKE) -C dos songs
 
-tests: $(ABI)
+tests: $(ABI) $(GPU_ASM_BIN)
 	$(MAKE) -C dos tests
 
 demo: $(ABI) $(GPU_ASM_BIN)
@@ -111,11 +116,16 @@ tools:
 inc: tools
 	$(MAKE) -C inc
 
-$(GPU_BOOT_HEX) $(GPU_ASM_BIN): $(GPU_DEPS_SRC)
-	$(MAKE) -C $(GPU_DEPS_DIR) boot asm
+$(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm)
+	$(MAKE) -C $(GPU_DEPS_DIR) boot
 
-# Memory map is defined in tools/mkrom.c (mirrors asm/sections.asm)
-$(ROM): inc $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
+$(GPU_ASM_BIN): $(wildcard $(GPU_DEPS_DIR)/tools/*.cpp $(GPU_DEPS_DIR)/tools/*.h)
+	$(MAKE) -C $(GPU_DEPS_DIR) asm
+
+# Только реальные файлы в зависимостях — никакой пересборки вхолостую!
+$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS)
+	$(MAKE) -C tools
+	$(MAKE) -C inc
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	./tools/mkrom $(BUILD) $(ROM) $(ABI) $(ABI_ID)

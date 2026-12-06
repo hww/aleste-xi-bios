@@ -1,17 +1,19 @@
 ; ============================================================================
-; main_loop.asm — Common Prologue & Epilogue for Direct Vector Calls {0, id}
+; main_loop.asm — Common Prologue & Epilogue (Zero hardcoded memory pages!)
+; Expects:
+;   R31 = Table Bank page (passed by Z80)
+;   R30 = Back-Buffer page (passed by Z80, e.g. 0xC5 or 0xC6)
 ; ============================================================================
 prologue_args:
-        LDI     R31, #0x00FD            ; active Table Bank (SBANK 1)
-
-        ; Setup CH1 (Back-Buffer Output): 8 bpp (0x0100 | 0xC5), PITCH1 = 320
+        ; Setup CH1 (Back-Buffer Output): CLIP_ON (0x1000) | 8 bpp (0x0100) | R30
         MOV     BANK, #4
-        LDI     R0, #0x01C5
+        LDI     R0, #0x1100
+        OR      R0, R30
         MOV     MODE_PAGE1, R0
         LDI     R0, #320
         MOV     PITCH1, R0
 
-        ; Setup CH0 to read GpuArgs at offset 0x0010 (word 0x0008)
+        ; Setup CH0 to read GpuArgs at offset 0x0010 (word 0x0008) in R31
         MOV     MODE_PAGE0, R31         ; FMT=0 (16bpp), PAGE=R31
         MOV     PITCH0, #0
 
@@ -23,7 +25,10 @@ prologue_args:
 
         MOV     BANK, #0
         MOV     YI0, #0
-        MOV     XI0, #0x0008            ; word 8 = byte offset 0x0010
+        MOV     R0, R29
+        ADD     R0, #0x0010
+        SHR     R0, #1
+        MOV     XI0, R0
 
         MOV     R20, DATA0              ; [viewport:8 | table:8]
         MOV     R22, DATA0              ; first

@@ -1,6 +1,5 @@
-/* p3dtest.c — Integration test for LX-GPU P3D Engine (Revision 7 Standard)
- * Vector table at 0x0000..0x001F, Bootloader at 0x0FE0..0x0FFF.
- * Renders: SH_CLEAR -> SH_TEXT ("ALESTE LX") -> SH_SPRITES (8x8 icon).
+/* p3dtest.c — Integration Test for LX-GPU P3D Engine (Revision 7)
+ * Passes R29 = base_off (offset inside 64 KB page), R30 = FB_PAGE, R31 = table_page.
  */
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +8,6 @@
 #include "build/pk_p3de.h"
 
 #define VEC_BASE     0x0020
-#define TABLE_BANK   0xFD
 #define FB_PAGE      0xC5
 
 #define SH_CLEAR     1
@@ -19,6 +17,7 @@
 #define SH_SPRITES   5
 #define SH_TEXT      6
 #define SH_PARTICLES 7
+#define SH_DBG_LINE  8
 
 #define TBL_VIEWPORTS 1
 #define TBL_LAYERS    2
@@ -30,7 +29,6 @@
 #define TBL_TEXT      8
 #define TBL_FONT      9
 
-#pragma pack(push, 1)
 typedef struct {
     uint16_t signature;
     uint8_t  version;
@@ -89,72 +87,50 @@ typedef struct {
     uint8_t  w, h;
     uint8_t  ax, ay;
 } FrameDesc;
-#pragma pack(pop)
 
-static uint8_t  bank_buf_raw[2050];
+/* 2 KB buffer aligned to 2 bytes (any 16 KB Z80 window is supported via base_off!) */
+static uint8_t  bank_pool[2050];
 static uint8_t* bank_buf;
+static uint8_t  table_page;
+static uint16_t base_off;
 
-static uint16_t run_pkt_raw[4];
+/* 4-instruction launch packet at ROM[0x0F00]:
+ *   LDI R29, #base_off
+ *   LDI R30, #FB_PAGE
+ *   LDI R31, #table_page
+ *   JMP (VEC_BASE + shader_id)
+ */
+static uint16_t  run_pkt_raw[14];
 static uint16_t* run_pkt;
 static uint32_t  run_pkt_phys;
 
-static uint16_t boot_copy_pk[26];
-
-static void gpu_copy_words(uint8_t src_page, uint16_t src_word,
-                           uint8_t dst_page, uint16_t dst_word, uint16_t words) {
-    uint16_t* p = (uint16_t*)(((uint16_t)boot_copy_pk + 1) & ~1);
-    uint16_t n = 0;
-    p[n++] = 0;
-    p[n++] = 0x0F00;
-
-    p[n++] = src_page; p[n++] = 0x2000;
-    p[n++] = 0x0004;   p[n++] = 0x6540;
-    p[n++] = 0x0000;   p[n++] = 0x0780;
-    p[n++] = 0x0000;   p[n++] = 0x6680;
-
-    p[n++] = dst_page; p[n++] = 0x2000;
-    p[n++] = 0x0000;   p[n++] = 0x07C0;
-    p[n++] = 0x0000;   p[n++] = 0x6700;
-
-    p[n++] = 0x0001;   p[n++] = 0x6540;
-    p[n++] = 0x0001;   p[n++] = 0x6600;
-    p[n++] = 0x0001;   p[n++] = 0x6640;
-
-    p[n++] = 0x0000;   p[n++] = 0x6540;
-    p[n++] = src_word; p[n++] = 0x2000;
-    p[n++] = 0x0000;   p[n++] = 0x0600;
-    p[n++] = dst_word; p[n++] = 0x2000;
-    p[n++] = 0x0000;   p[n++] = 0x0640;
-
-    p[n++] = words;    p[n++] = 0x2020;
-    p[n++] = 0x0F10;   p[n++] = 0x2040;
-    p[n++] = 0x0080;   p[n++] = 0x04A0;
-    p[n++] = 0x0040;   p[n++] = 0x0480;
-
-    p[n++] = 0x0B00;   p[n++] = 0x0000;
-    p[n++] = 0x0000;   p[n++] = 0x85C0;
-    p[n++] = 0x0000;   p[n++] = 0x4006;
-    p[n++] = 0x0002;   p[n++] = 0x4006;
-    p[n++] = 0x0000;   p[n++] = 0x4004;
-
-    p[0] = n - 2;
-    gpu_start(phys(p));
-    gpu_wait();
-}
-
 static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
-    uint32_t ap = phys(args);
-    gpu_copy_words((uint8_t)(ap >> 16), (uint16_t)(ap & 0xFFFF) >> 1, TABLE_BANK, 8, 8);
+    uint8_t st;
+    memcpy(bank_buf + 0x0010, args, sizeof(GpuArgs));
 
-    run_pkt[0] = 0;
-    run_pkt[1] = VEC_BASE + shader_id;
+    run_pkt[0] = 8;                                 /* 4 instructions = 8 words */
+    run_pkt[1] = 0x0F00;                            /* transient entry at 0x0F00 */
+    run_pkt[2] = base_off;                          /* imm16 = base_off in 64 KB page */
+    run_pkt[3] = 0x23A0;                            /* LDI R29, #imm16 (J=0,I=1,DST=29) */
+    run_pkt[4] = FB_PAGE;                           /* imm16 = back-buffer page */
+    run_pkt[5] = 0x23C0;                            /* LDI R30, #imm16 (J=0,I=1,DST=30) */
+    run_pkt[6] = table_page;                        /* imm16 = Table Bank page */
+    run_pkt[7] = 0x23E0;                            /* LDI R31, #imm16 (J=0,I=1,DST=31) */
+    run_pkt[8] = 0x1000 | (VEC_BASE + shader_id);   /* low 16 bits of JMP */
+    run_pkt[9] = 0x4000;                            /* high 16 bits of JMP */
+
     gpu_start(run_pkt_phys);
-    return gpu_wait();
+    st = gpu_wait();
+    if (st & 0x7F) {
+        printf("GPU shader %u error: %u\n", shader_id, st & 0x7F);
+    }
+    return st;
 }
 
 int main(void) {
     uint8_t crtc_saved[22];
     uint8_t i, st;
+    uint32_t p_bank;
     BankHeader* hdr;
     TableDesc*  dir;
     Viewport*   vp;
@@ -164,7 +140,6 @@ int main(void) {
     FrameDesc*  frm;
     uint8_t*    pix;
     GpuArgs     args;
-    uint32_t    bp;
 
     static const uint8_t spr_gfx[64] = {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00,
@@ -177,37 +152,52 @@ int main(void) {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00
     };
 
-    printf("P3DTEST: Uploading LX-GPU P3D Rev 7 firmware...\n");
+    bank_buf   = (uint8_t*)(((uint16_t)bank_pool + 1) & ~1);
+    p_bank     = phys(bank_buf);
+    table_page = (uint8_t)(p_bank >> 16);
+    base_off   = (uint16_t)(p_bank & 0xFFFF);
 
+    printf("P3DTEST: page=0x%02X base_off=0x%04X\n", table_page, base_off);
+
+    /* 1. Upload compiled p3de firmware packet into GPU ROM */
     gpu_start(phys(pk_p3de));
     st = gpu_wait();
     if (st & 0x7F) {
         printf("ERROR: GPU loader failed with code %u\n", st & 0x7F);
         return 1;
     }
+    
+    /* Тест 1: рисуем белую полосу без таблиц */
+    p3d_call(19, &args);
 
-    bank_buf = (uint8_t*)(((uint16_t)bank_buf_raw + 1) & ~1);
-    memset(bank_buf, 0, 2048);
 
     run_pkt = (uint16_t*)(((uint16_t)run_pkt_raw + 1) & ~1);
     run_pkt_phys = phys(run_pkt);
 
+    /* 2. Build Table Bank (non-overlapping offsets + base_off!) */
+    memset(bank_buf, 0, 2048);
+
     hdr = (BankHeader*)(bank_buf + 0x0000);
     hdr->signature   = 0x5033;
     hdr->version     = 7;
-    hdr->bank_id     = TABLE_BANK;
+    hdr->bank_id     = table_page;
     hdr->dir_count   = 5;
-    hdr->dir_offset  = 0x0020;
+    hdr->dir_offset  = base_off + 0x0020;
     hdr->remap_tbl   = 0xFF;
     hdr->blend_tbl   = 0xFF;
     hdr->shaders_tbl = 0xFF;
 
     dir = (TableDesc*)(bank_buf + 0x0020);
-    dir[0].kind = TBL_VIEWPORTS; dir[0].count = 1; dir[0].offset = 0x0100; dir[0].bank = TABLE_BANK; dir[0].aux = 0xFF;
-    dir[1].kind = TBL_TEXT; dir[1].flags = 0x01; dir[1].count = 9; dir[1].offset = 0x0200; dir[1].bank = TABLE_BANK; dir[1].aux = 2; dir[1].w = 9; dir[1].h = 1;
-    dir[2].kind = TBL_FONT; dir[2].count = 64; dir[2].offset = 0x0300; dir[2].bank = TABLE_BANK; dir[2].aux = 0xFF; dir[2].w = 8; dir[2].h = 8; dir[2].p = 0x20;
-    dir[3].kind = TBL_SPRITES; dir[3].count = 1; dir[3].offset = 0x0400; dir[3].bank = TABLE_BANK; dir[3].data_bank = TABLE_BANK; dir[3].aux = 4;
-    dir[4].kind = TBL_FRAMES; dir[4].count = 2; dir[4].offset = 0x0420; dir[4].bank = TABLE_BANK; dir[4].aux = 0xFF;
+    /* 0: VIEWPORTS at +0x0100 */
+    dir[0].kind = TBL_VIEWPORTS; dir[0].count = 1; dir[0].offset = base_off + 0x0100; dir[0].bank = table_page; dir[0].aux = 0xFF;
+    /* 1: TEXT ("ALESTE LX" = 9x1) at +0x0200 */
+    dir[1].kind = TBL_TEXT; dir[1].flags = 0x01; dir[1].count = 9; dir[1].offset = base_off + 0x0200; dir[1].bank = table_page; dir[1].aux = 2; dir[1].w = 9; dir[1].h = 1;
+    /* 2: FONT (64 glyphs * 8B = 512B: +0x0300..+0x04FF) */
+    dir[2].kind = TBL_FONT; dir[2].count = 64; dir[2].offset = base_off + 0x0300; dir[2].bank = table_page; dir[2].aux = 0xFF; dir[2].w = 8; dir[2].h = 8; dir[2].p = 0x20;
+    /* 3: SPRITES at +0x0500 (no overlap with FONT!) */
+    dir[3].kind = TBL_SPRITES; dir[3].count = 1; dir[3].offset = base_off + 0x0500; dir[3].bank = table_page; dir[3].data_bank = table_page; dir[3].aux = 4;
+    /* 4: FRAMES at +0x0520 */
+    dir[4].kind = TBL_FRAMES; dir[4].count = 2; dir[4].offset = base_off + 0x0520; dir[4].bank = table_page; dir[4].aux = 0xFF;
 
     vp = (Viewport*)(bank_buf + 0x0100);
     vp->min_x = 0; vp->max_x = 319;
@@ -228,24 +218,23 @@ int main(void) {
     memcpy(fnt + ('T' - 0x20)*8, "\x7E\x18\x18\x18\x18\x18\x18\x00", 8);
     memcpy(fnt + ('X' - 0x20)*8, "\x66\x66\x3C\x18\x3C\x66\x66\x00", 8);
 
-    spr = (Sprite*)(bank_buf + 0x0400);
+    spr = (Sprite*)(bank_buf + 0x0500);
     spr->x = 160; spr->y = 100; spr->frame = 1; spr->shader = SH_SPRITES;
 
-    frm = (FrameDesc*)(bank_buf + 0x0420);
-    frm[1].offset = 0x0500; frm[1].stride = 8; frm[1].w = 8; frm[1].h = 8; frm[1].ax = 4; frm[1].ay = 4;
+    frm = (FrameDesc*)(bank_buf + 0x0520);
+    frm[1].offset = base_off + 0x0600; frm[1].stride = 8; frm[1].w = 8; frm[1].h = 8; frm[1].ax = 4; frm[1].ay = 4;
 
-    pix = bank_buf + 0x0500;
+    pix = bank_buf + 0x0600;
     memcpy(pix, spr_gfx, 64);
 
-    bp = phys(bank_buf);
-    gpu_copy_words((uint8_t)(bp >> 16), (uint16_t)(bp & 0xFFFF) >> 1, TABLE_BANK, 0, 1024);
-
+    /* 3. Switch display to 320x200 8bpp at FB_PAGE (0xC5) */
     for (i = 0; i < 22; i++) crtc_saved[i] = crtc_get(i);
     vblank_wait();
     crtc_set(12, 0); crtc_set(13, 0); crtc_set(19, FB_PAGE); crtc_set(6, 25);
     crtc_set(20, 0x07); crtc_set(21, 0x02); crtc_set(18, 0x03);
     pal_set(0, 0x000); pal_set(1, 0x006); pal_set(12, 0xF00); pal_set(14, 0xFF0); pal_set(15, 0xFFF);
 
+    /* 4. Render frame: CLEAR -> TEXT -> SPRITES */
     memset(&args, 0, sizeof(args));
     args.viewport = 0;
     p3d_call(SH_CLEAR, &args);

@@ -5,10 +5,10 @@
 .org 0x0020
 
 vec_table:
-        JMP     bootloader              ; ID 0: hardware reset / packet loader
+        JMP     epilogue_done           ; ID 0: hardware reset / packet loader
         JMP     sh_clear                ; ID 1: CLEAR
         JMP     sh_copy                 ; ID 2: COPY
-        JMP     sh_blend_lut            ; ID 3: BUILD_BLEND_LUT
+        JMP    0; sh_blend_lut            ; ID 3: BUILD_BLEND_LUT
         JMP     sh_layers               ; ID 4: LAYERS
         JMP     sh_sprites              ; ID 5: SPRITES
         JMP     sh_text                 ; ID 6: TEXT
@@ -24,7 +24,7 @@ vec_table:
         JMP     sh_tilemap              ; ID 16: TILEMAP (layer shader, called by sh_layers)
         JMP     sh_bitmap               ; ID 17: BITMAP (layer shader, called by sh_layers)
         JMP     sh_floor                ; ID 18: FLOOR / Mode 7 (layer shader, called by sh_layers)
-        JMP     epilogue_done           ; ID 19..31: reserved / user shaders
+        JMP     sh_dbg_line             ; ID 19
         JMP     epilogue_done           ; ID 20
         JMP     epilogue_done           ; ID 21
         JMP     epilogue_done           ; ID 22

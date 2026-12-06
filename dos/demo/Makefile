@@ -1,0 +1,41 @@
+Z88DK_PATH ?= /home/valery/z88dk
+export PATH   := $(Z88DK_PATH)/bin:$(PATH)
+export ZCCCFG ?= $(Z88DK_PATH)/lib/config
+
+CC       = zcc
+GPU_ASM  = ../../deps/lx-gpu-rtl/build/asm
+ABI      = ../../build/bios_abi.asm
+
+GPU1_SRC = $(wildcard gpu/*.asm)
+GPU1_INC = $(wildcard gpu/*.inc)
+GPU2_SRC = $(wildcard gpu2/*.asm)
+GPU2_INC = $(wildcard gpu2/*.inc)
+
+PK1_H    = $(patsubst gpu/%.asm,pk_%.h,$(GPU1_SRC))
+PK2_H    = $(patsubst gpu2/%.asm,pk2_%.h,$(GPU2_SRC))
+ALL_PK_H = $(PK1_H) $(PK2_H)
+
+C_SRCS   = gpudemo.c scenes.c hw.c
+C_HDRS   = demo.h hw.h
+TARGETS  = GPUDEMO.COM GPUDEMO2.COM
+
+.PHONY: all clean
+
+all: $(TARGETS)
+
+pk_%.h: gpu/%.asm $(GPU1_INC)
+	$(GPU_ASM) $< -c pk_$* > $@
+
+pk2_%.h: gpu2/%.asm $(GPU1_INC) $(GPU2_INC)
+	$(GPU_ASM) $< -c pk_$* > $@
+
+GPUDEMO.COM: $(C_SRCS) $(C_HDRS) $(ALL_PK_H) $(ABI)
+	$(CC) +cpm -compiler=sdcc -SO3 $(C_SRCS) $(ABI) -o $@ -create-app
+	rm -f *.def
+
+GPUDEMO2.COM: $(C_SRCS) $(C_HDRS) $(ALL_PK_H) $(ABI)
+	$(CC) +cpm -compiler=sdcc -SO3 -DGPUDEMO2 $(C_SRCS) $(ABI) -o $@ -create-app
+	rm -f *.def
+
+clean:
+	rm -f $(TARGETS) $(ALL_PK_H) *.o *.def

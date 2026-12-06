@@ -39,11 +39,9 @@
 
 # debug information files
 *.dwo
-
-
 *.i
 
-
+# Build directories & outputs
 bin
 build
 out
@@ -56,19 +54,34 @@ emulator/lx/gpu/sim
 emulator/lx/gpu/*.o
 .vscode/
 
-# z88dk symbol files (contain local absolute paths)
+# z88dk symbol files & temp files
 *.sym
+*.def
 
 # Python bytecode
 __pycache__/
 *.py[cod]
 
-# Build artifacts (раскомментируйте, если GPUDEMO.COM не должен храниться в git)
-# dos/demo/GPUDEMO.COMtools/mkrom
-tools/geninc
-tools/mkrom
-tools/mkdos
+# Compiled CP/M executables
+*.COM
 
-# Generated assembly includes & host build tools
+# Host build tools
+tools/mkrom
+tools/geninc
+tools/mkdos
+dos/test/gpu/tools/mkspr
+dos/test/mag/tools/mkpal
+
+# Generated assembly includes & C headers
 inc/bios/undefined_method.inc
 inc/drivers/*.inc
+dos/demo/pk_*.h
+dos/demo/pk2_*.h
+dos/test/gpu/chwrite.inc
+dos/test/gpu/fill.inc
+dos/test/gpu/irq.inc
+dos/test/gpu/loop.inc
+dos/test/gpu/outer.inc
+dos/test/gpu/sprite.inc
+dos/test/gpu/sprite_data.inc
+dos/test/mag/pal.inc
