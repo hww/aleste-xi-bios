@@ -48,6 +48,7 @@ extern void _mmu_get_sys_ctx;
 
 #define PORT_SUP_SLOT 0xFA
 #define PORT_WIN0     0xFC
+#define PORT_WIN1     0xFD
 #define SEG_X         0x40
 #define SEG_Y         0x41
 #define WIN1          ((volatile uint8_t *)0x4000)
@@ -156,7 +157,7 @@ static void t_pages(void) {
 
     prev = set_page(1, SEG_X);
     check_eq(prev, old, "set_page returns the old bank");
-    check_eq(inp(PORT_WIN0 + 1), SEG_X, "window 1 -> X (port)");
+    check_eq(inp(PORT_WIN1), SEG_X, "window 1 -> X (port)");
     fill(0x11);
     prev = set_page(1, SEG_Y);
     check_eq(prev, SEG_X, "set_page returns X");
@@ -180,7 +181,7 @@ static void t_pages(void) {
 
     set_page(1, old);
     unlock();
-    check_eq(inp(PORT_WIN0 + 1), old, "window 1 restored (port)");
+    check_eq(inp(PORT_WIN1), old, "window 1 restored (port)");
     for (i = 0; i < 255; i++) if (WIN1[i] != save1[i]) break;
     check(i == 255 && WIN1[255] == save1[255], "program window content back");
     group_end();
@@ -216,7 +217,7 @@ static void t_context(void) {
     cy = cur; cy.tag = 0; cy.page[1] = SEG_Y;
 
     check(set_ctx(&cx) == 0, "set_context(X) CF=0");
-    check_eq(inp(PORT_WIN0 + 1), SEG_X, "window 1 = X after set_context");
+    check_eq(inp(PORT_WIN1), SEG_X, "window 1 = X after set_context");
     check(cx.tag >= 2, "set_context assigned a tag");
     check(is_active(&cx) == 1, "X is active");
     check(same(0x11), "X data visible");
@@ -224,13 +225,13 @@ static void t_context(void) {
     tag = cx.tag;
     check(set_ctx(&cx) == 0, "set_context(X) again");
     check_eq(cx.tag, tag, "tag unchanged when skipped");
-    check_eq(inp(PORT_WIN0 + 1), SEG_X, "still X");
+    check_eq(inp(PORT_WIN1), SEG_X, "still X");
 
     /* stale tag: same tag as the active context, different page */
     cy.tag = cx.tag;
     check(is_active(&cy) == 0, "context with active tag but other page is not active");
     set_ctx(&cy);
-    check_eq(inp(PORT_WIN0 + 1), SEG_Y, "stale tag still switches to Y");
+    check_eq(inp(PORT_WIN1), SEG_Y, "stale tag still switches to Y");
     check(same(0x77), "Y data visible");
 
     /* the map changed outside the HAL: the HAL must notice */
@@ -241,7 +242,7 @@ static void t_context(void) {
     cur.tag = 0;
     set_ctx(&cur);
     unlock();
-    check_eq(inp(PORT_WIN0 + 1), cur.page[1], "original map restored");
+    check_eq(inp(PORT_WIN1), cur.page[1], "original map restored");
     group_end();
 }
 
@@ -257,9 +258,9 @@ static void t_wrap(void) {
     for (n = 0; n < 600; n++) {
         cx.tag = 0;                     /* a new tag every time */
         set_ctx(&cx);
-        if (inp(PORT_WIN0 + 1) != SEG_X) bad++;
+        if (inp(PORT_WIN1) != SEG_X) bad++;
         set_ctx(&cy);                   /* old tag: may equal X's after a wrap */
-        if (inp(PORT_WIN0 + 1) != SEG_Y) bad++;
+        if (inp(PORT_WIN1) != SEG_Y) bad++;
     }
     cur.tag = 0;
     set_ctx(&cur);
