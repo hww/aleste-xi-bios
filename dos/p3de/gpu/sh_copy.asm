@@ -1,10 +1,15 @@
 ; ============================================================================
-; sh_copy.asm — Shader ID 2: Direct 16-bit Block Memory Copy (CH0 -> CH2)
-; Inputs in registers:
-;   R20 = src_bank, R21 = src_offset (bytes),
-;   R22 = dst_bank, R23 = dst_offset (bytes), R24 = word_count
+; sh_copy.asm — Shader ID 2: Direct 16-bit Block Memory Copy (reads args from 0x0FE0)
 ; ============================================================================
 sh_copy:
+        LDI     R0, #0x0FE0
+        MOV     ROMA, R0
+        MOV     R20, ROML               ; word 0: src_bank
+        MOV     R21, ROMH               ; word 1: src_offset (bytes)
+        MOV     R22, ROML               ; word 2: dst_bank
+        MOV     R23, ROMH               ; word 3: dst_offset (bytes)
+        MOV     R24, ROML               ; word 4: word_count
+
         CMP     R24, #0
         JMP.EQ  copy_exit
 

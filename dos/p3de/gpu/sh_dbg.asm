@@ -2,12 +2,7 @@
 ; sh_dbg.asm — Shader ID 19: Draw a solid white horizontal bar (uses R30 = FB_PAGE)
 ; ============================================================================
 sh_dbg_line:
-        MOV     BANK, #4
-        LDI     R0, #0x0100
-        OR      R0, R30                 ; 8 bpp на странице R30 (FB_PAGE)
-        MOV     MODE_PAGE1, R0
-        LDI     R0, #320
-        MOV     PITCH1, R0
+        CALL    prologue_args
 
         MOV     BANK, #3
         MOV     B1, #15                 ; цвет 15 (белый)

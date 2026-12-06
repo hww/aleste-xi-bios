@@ -20,11 +20,11 @@ all: $(OUT_HEX) $(OUT_COM)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(OUT_HEX): $(ALL_SRCS) | $(BUILD_DIR)
+$(OUT_HEX): $(ALL_SRCS) $(GPU_ASM) | $(BUILD_DIR)
 	$(GPU_ASM) $(MAIN_ASM) > $(OUT_HEX)
 
-$(OUT_PKTH): $(ALL_SRCS) | $(BUILD_DIR)
-	$(GPU_ASM) $(MAIN_ASM) -c pk_p3de > $(OUT_PKTH)
+$(OUT_PKTH): $(ALL_SRCS) $(GPU_ASM) | $(BUILD_DIR)
+	$(GPU_ASM) $(MAIN_ASM) -c pk_p3de -e 0x0020 > $(OUT_PKTH)
 
 $(OUT_COM): p3dtest.c $(OUT_PKTH) ../demo/hw.c ../demo/hw.h ../../build/bios_abi.asm
 	$(CC) +cpm -compiler=sdcc -SO3 p3dtest.c ../demo/hw.c ../../build/bios_abi.asm -o $(OUT_COM) -create-app

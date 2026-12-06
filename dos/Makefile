@@ -15,7 +15,7 @@ OUTPUT_DIR = $(ROOT_DIR)/output
 DOS_DIR    = $(BUILD_DIR)/dos
 
 MKDOS  = $(ROOT_DIR)/tools/mkdos
-MKDISK = $(ROOT_DIR)/tools/make_msxdisk.py
+MKDISK = $(ROOT_DIR)/tools/msxdisk/make_msxdisk
 
 ABI    = $(BUILD_DIR)/bios_abi.asm
 ABI_ID = $(BUILD_DIR)/abi_id.inc
@@ -67,6 +67,14 @@ all: dos
 dos: $(OUTPUT_DIR)/LXDOS.SYS
 disk: tests demo p3de $(OUTPUT_DIR)/LXDOS.DSK
 songs: $(OUTPUT_DIR)/MAGSONGS.DSK
+
+# ------------------------------------------------------------------------------
+# C-инструмент make_msxdisk (tools/msxdisk/)
+# ------------------------------------------------------------------------------
+$(MKDISK): $(ROOT_DIR)/tools/msxdisk/msxdisk.c \
+           $(ROOT_DIR)/tools/msxdisk/manifest.c \
+           $(ROOT_DIR)/tools/msxdisk/main.c
+	$(MAKE) -C $(ROOT_DIR)/tools/msxdisk
 
 # ------------------------------------------------------------------------------
 # LXDOS.SYS Binary (built via tools/mkdos)
@@ -132,13 +140,13 @@ $(OUTPUT_DIR)/LXDOS.DSK: $(OUTPUT_DIR)/LXDOS.SYS $(DISK_A_FILES) $(MKDISK)
 	rm -rf $(BUILD_DIR)/disk
 	mkdir -p $(BUILD_DIR)/disk $(OUTPUT_DIR)
 	cp $(OUTPUT_DIR)/LXDOS.SYS $(DISK_A_FILES) $(BUILD_DIR)/disk/
-	python3 $(MKDISK) $(BUILD_DIR)/disk -o $@
+	$(MKDISK) $(BUILD_DIR)/disk -o $@
 
 $(OUTPUT_DIR)/MAGSONGS.DSK: $(DISK_B_FILES) $(MKDISK)
 	rm -rf $(BUILD_DIR)/songs
 	mkdir -p $(BUILD_DIR)/songs $(OUTPUT_DIR)
 	cp $(DISK_B_FILES) $(BUILD_DIR)/songs/
-	python3 $(MKDISK) $(BUILD_DIR)/songs -o $@
+	$(MKDISK) $(BUILD_DIR)/songs -o $@
 
 clean:
 	rm -rf $(DOS_DIR) $(BUILD_DIR)/disk $(BUILD_DIR)/songs

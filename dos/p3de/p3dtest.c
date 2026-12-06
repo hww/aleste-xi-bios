@@ -1,4 +1,4 @@
-/* p3dtest.c — Интеграционный тест LX-GPU P3D Engine (32-byte TableDesc) */
+/* p3dtest.c — Чистый интеграционный тест LX-GPU P3D Engine (3-word bootloader) */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -6,7 +6,8 @@
 #include "build/pk_p3de.h"
 
 #define VEC_BASE      0x0020
-#define TABLE_PAGE    0xCA    /* Свободная 64 КБ страница в слоте 3 (программа в 0xC9, видео в 0xC5) */
+#define ARGS_ROM_ADDR 0x0FE0  /* Окно аргументов в ROM перед бутлодером */
+#define TABLE_PAGE    0xCA    /* Свободная 64 КБ страница в слоте 3 */
 #define FB_PAGE       0xC5    /* Кадровый буфер 320x200 */
 
 #define SH_CLEAR      1
@@ -40,7 +41,9 @@ typedef struct {
     uint16_t count;
     uint16_t param;
     uint8_t  flags;
-    uint8_t  _r[7];
+    uint8_t  fb_page;
+    uint16_t table_page;
+    uint16_t _r[2];
 } GpuArgs;
 
 typedef struct {
@@ -82,37 +85,39 @@ typedef struct {
     uint8_t  ax, ay;
 } FrameDesc;
 
-/* Пакет вызова шейдера с передачей аргументов в регистрах */
+/* Единый пакет вызова шейдера с передачей аргументов в ROM (0x0FE0) */
 typedef struct {
-    uint16_t word_count;    /* 16 слов (8 инструкций) */
-    uint16_t rom_target;    /* 0x0F00 */
-    uint16_t table;         uint16_t op_r20; /* 0x2280: LDI R20, #table */
-    uint16_t viewport;      uint16_t op_r21; /* 0x22A0: LDI R21, #viewport */
-    uint16_t first;         uint16_t op_r22; /* 0x22C0: LDI R22, #first */
-    uint16_t count;         uint16_t op_r23; /* 0x22E0: LDI R23, #count */
-    uint16_t param;         uint16_t op_r24; /* 0x2300: LDI R24, #param */
-    uint16_t fb_page;       uint16_t op_r30; /* 0x23C0: LDI R30, #fb_page */
-    uint16_t tbl_page;      uint16_t op_r31; /* 0x23E0: LDI R31, #tbl_page */
-    uint16_t jmp_lo;        uint16_t jmp_hi; /* JMP vec_table[shader_id] */
-} GpuCallPacket;
+    uint16_t load_words;    /* sizeof(GpuArgs) / 2 = 8 слов */
+    uint16_t load_addr;     /* ARGS_ROM_ADDR = 0x0FE0 */
+    uint16_t entry_addr;    /* VEC_BASE + shader_id */
+    GpuArgs  args;
+} GpuShaderPacket;
 
-static uint8_t        pkt_pool[64];
-static GpuCallPacket* call_pkt;
-static uint32_t       call_pkt_phys;
+/* Пакет DMA-копирования для SH_COPY */
+typedef struct {
+    uint16_t load_words;    /* 6 слов (3 32-битных слова ROM) */
+    uint16_t load_addr;     /* ARGS_ROM_ADDR = 0x0FE0 */
+    uint16_t entry_addr;    /* VEC_BASE + SH_COPY */
+    uint16_t src_bank;
+    uint16_t src_offset;
+    uint16_t dst_bank;
+    uint16_t dst_offset;
+    uint16_t word_count;
+    uint16_t _pad;
+} GpuCopyPacket;
+
+static uint8_t          pkt_pool[64];
+static GpuShaderPacket* call_pkt;
+static uint32_t         call_pkt_phys;
 
 static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
     uint8_t st;
-    call_pkt->word_count = 16;
-    call_pkt->rom_target = 0x0F00;
-    call_pkt->table      = args->table;    call_pkt->op_r20 = 0x2280;
-    call_pkt->viewport   = args->viewport; call_pkt->op_r21 = 0x22A0;
-    call_pkt->first      = args->first;    call_pkt->op_r22 = 0x22C0;
-    call_pkt->count      = args->count;    call_pkt->op_r23 = 0x22E0;
-    call_pkt->param      = args->param;    call_pkt->op_r24 = 0x2300;
-    call_pkt->fb_page    = FB_PAGE;        call_pkt->op_r30 = 0x23C0;
-    call_pkt->tbl_page   = TABLE_PAGE;     call_pkt->op_r31 = 0x23E0;
-    call_pkt->jmp_lo     = 0x1000 | (VEC_BASE + shader_id );
-    call_pkt->jmp_hi     = 0x4000;
+    call_pkt->load_words      = sizeof(GpuArgs) / 2;
+    call_pkt->load_addr       = ARGS_ROM_ADDR;
+    call_pkt->entry_addr      = VEC_BASE + shader_id;
+    call_pkt->args            = *args;
+    call_pkt->args.fb_page    = FB_PAGE;
+    call_pkt->args.table_page = TABLE_PAGE;
 
     p3d_gpu_start(call_pkt_phys);
     st = p3d_gpu_wait();
@@ -124,17 +129,16 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
 
 static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_offset, uint16_t words) {
     uint8_t st;
-    call_pkt->word_count = 16;
-    call_pkt->rom_target = 0x0F00;
-    call_pkt->table      = (uint8_t)(src_phys >> 16);     call_pkt->op_r20 = 0x2280;
-    call_pkt->viewport   = (uint16_t)(src_phys & 0xFFFF); call_pkt->op_r21 = 0x22A0;
-    call_pkt->first      = dst_bank;                      call_pkt->op_r22 = 0x22C0;
-    call_pkt->count      = dst_offset;                    call_pkt->op_r23 = 0x22E0;
-    call_pkt->param      = words;                         call_pkt->op_r24 = 0x2300;
-    call_pkt->fb_page    = FB_PAGE;                       call_pkt->op_r30 = 0x23C0;
-    call_pkt->tbl_page   = TABLE_PAGE;                    call_pkt->op_r31 = 0x23E0;
-    call_pkt->jmp_lo     = 0x1000 | (VEC_BASE + (SH_COPY * 2));
-    call_pkt->jmp_hi     = 0x4000;
+    GpuCopyPacket* cp = (GpuCopyPacket*)call_pkt;
+    cp->load_words = 6;
+    cp->load_addr  = ARGS_ROM_ADDR;
+    cp->entry_addr = VEC_BASE + SH_COPY;
+    cp->src_bank   = (uint8_t)(src_phys >> 16);
+    cp->src_offset = (uint16_t)(src_phys & 0xFFFF);
+    cp->dst_bank   = dst_bank;
+    cp->dst_offset = dst_offset;
+    cp->word_count = words;
+    cp->_pad       = 0;
 
     p3d_gpu_start(call_pkt_phys);
     st = p3d_gpu_wait();
@@ -142,18 +146,6 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
         printf("GPU SH_COPY error: %u\n", st & 0x7F);
     }
     return st;
-}
-
-static void p3d_dump_mmu(void) {
-    uint8_t ss = p3d_port_in(0xFA);
-    uint8_t w;
-    printf("MMU super_slot=0x%02X: ", ss);
-    for (w = 0; w < 4; w++) {
-        uint8_t slot = (ss >> (w * 2)) & 3;
-        uint8_t bank = p3d_port_in((uint8_t)(0xE0 + slot * 4 + w));
-        printf("W%u=[S%u:B%02X] ", w, slot, bank);
-    }
-    printf("\n");
 }
 
 int main(void) {
@@ -172,15 +164,10 @@ int main(void) {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00
     };
 
-    p3d_dump_mmu();
-
     printf("1. Loading firmware...\n");
     {
         static uint16_t fw_pool[4400];
         uint16_t* fw_aligned = (uint16_t*)(((uint16_t)fw_pool + 1) & ~1);
-        if (((uint16_t)fw_aligned & 0x3FFF) + sizeof(pk_p3de) > 0x4000) {
-            fw_aligned += 2200;
-        }
         memcpy(fw_aligned, pk_p3de, sizeof(pk_p3de));
         p3d_gpu_start(p3d_phys(fw_aligned));
     }
@@ -190,7 +177,7 @@ int main(void) {
         return 1;
     }
 
-    call_pkt = (GpuCallPacket*)(((uint16_t)pkt_pool + 1) & ~1);
+    call_pkt = (GpuShaderPacket*)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
 
     printf("2. Uploading tables to 0x%02X via SH_COPY...\n", TABLE_PAGE);
@@ -244,14 +231,14 @@ int main(void) {
         p3d_dma_copy(p3d_phys(spr_gfx), TABLE_PAGE, 0x0700, sizeof(spr_gfx) / 2);
     }
 
-    printf("4. Switching video mode...\n");
+    printf("3. Switching video mode...\n");
     for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
     p3d_vblank_wait();
     p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
     p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
     p3d_pal_set(0, 0x000); p3d_pal_set(1, 0x00F); p3d_pal_set(12, 0xF00); p3d_pal_set(14, 0xFF0); p3d_pal_set(15, 0xFFF);
 
-    /* 5. Отрисовка кадра: CLEAR -> LINE(19) -> SPRITES */
+    /* 4. Отрисовка кадра: CLEAR -> LINE(19) -> SPRITES */
     memset(&args, 0, sizeof(args));
     args.viewport = 0;
     p3d_call(SH_CLEAR, &args);

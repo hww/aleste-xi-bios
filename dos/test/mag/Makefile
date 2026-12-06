@@ -3,6 +3,7 @@ export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 
 HOST_CC   = cc
 Z80ASM    = $(Z88DK_PATH)/bin/z80asm
+GPU_ASM   = ../../../deps/lx-gpu-rtl/build/asm
 
 TOOLS_DIR = tools
 MKPAL     = $(TOOLS_DIR)/mkpal
@@ -18,8 +19,14 @@ $(MKPAL): $(TOOLS_DIR)/mkpal.c
 pal.inc: $(MKPAL)
 	$(MKPAL)
 
+frame.inc: frame.asm $(GPU_ASM)
+	$(GPU_ASM) $< -z pk_frame > $@
+
+title.inc: title.asm $(GPU_ASM)
+	$(GPU_ASM) $< -z pk_title > $@
+
 MAG.COM: mag.asm frame.asm title.asm $(INCS)
 	$(Z80ASM) -b -o$@ mag.asm
 
 clean:
-	rm -f MAG.COM pal.inc $(MKPAL) *.o *.def
+	rm -f MAG.COM frame.inc title.inc pal.inc $(MKPAL) *.o *.def
