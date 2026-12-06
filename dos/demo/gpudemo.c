@@ -97,8 +97,8 @@ void u32dec(char* s, uint32_t v, uint8_t frac) {    /* v / 10^frac */
 static void load_pk(uint16_t* dst, const uint16_t* src, uint16_t n, uint16_t* params) {
     uint32_t pp = phys(params);
     memcpy(dst, src, n * 2);
-    dst[2] = (uint16_t)(pp & 0xFFFF) >> 1;      /* LDI R30: indice de palabra */
-    dst[4] = (uint16_t)(pp >> 16);              /* LDI R31: pagina */
+    dst[3] = (uint16_t)(pp & 0xFFFF) >> 1;      /* LDI R30: indice de palabra */
+    dst[5] = (uint16_t)(pp >> 16);              /* LDI R31: pagina */
 }
 
 void load_scene(const uint16_t* pk, uint16_t n) {

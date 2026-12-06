@@ -15,10 +15,6 @@
 #   make clean    Remove all build artifacts, generated headers, and host tools
 # ==============================================================================
 
-# ==============================================================================
-# Aleste LX BIOS (LX.ROM) — Root Build System
-# ==============================================================================
-
 Z88DK_PATH ?= /home/valery/z88dk
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
@@ -40,7 +36,6 @@ EMU_BIN = $(EMU_DIR)/build/alestelx
 GPU_DEPS_DIR = deps/lx-gpu-rtl
 GPU_BOOT_HEX = $(GPU_DEPS_DIR)/boot/bootloader.hex
 GPU_ASM_BIN  = $(GPU_DEPS_DIR)/build/asm
-GPU_DEPS_SRC = $(wildcard $(GPU_DEPS_DIR)/boot/*.asm $(GPU_DEPS_DIR)/tools/*)
 
 # ------------------------------------------------------------------------------
 # BIOS ROM Sources (Order matters: sections first, then crt0)
@@ -87,7 +82,7 @@ rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(ABI) $(ABI_ID)
 	$(MAKE) -C dos dos
 
-disk: $(ABI) $(ABI_ID) $(GPU_ASM_BIN)
+disk: $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX)
 	$(MAKE) -C dos disk
 
 songs:
@@ -102,7 +97,7 @@ demo: $(ABI) $(GPU_ASM_BIN)
 p3de: $(ABI) $(GPU_ASM_BIN)
 	$(MAKE) -C dos p3de
 
-emu: $(EMU_BIN)
+emu: $(GPU_BOOT_HEX) $(EMU_BIN)
 
 run: rom disk emu
 	./$(EMU_BIN) -a $(OUTPUT_DIR)/LXDOS.DSK --keyboard us $(OUTPUT_DIR)/LX.ROM
@@ -116,13 +111,13 @@ tools:
 inc: tools
 	$(MAKE) -C inc
 
-$(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm)
-	$(MAKE) -C $(GPU_DEPS_DIR) boot
-
 $(GPU_ASM_BIN): $(wildcard $(GPU_DEPS_DIR)/tools/*.cpp $(GPU_DEPS_DIR)/tools/*.h)
 	$(MAKE) -C $(GPU_DEPS_DIR) asm
 
-# Только реальные файлы в зависимостях — никакой пересборки вхолостую!
+$(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm) $(GPU_ASM_BIN)
+	mkdir -p $(dir $@)
+	./$(GPU_ASM_BIN) $(GPU_DEPS_DIR)/boot/bootloader.asm > $@
+
 $(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS)
 	$(MAKE) -C tools
 	$(MAKE) -C inc
@@ -139,7 +134,7 @@ $(OUTPUT_DIR)/LX.ROM: $(ROM)
 # ------------------------------------------------------------------------------
 # Native Emulator & Debug Helpers
 # ------------------------------------------------------------------------------
-$(EMU_BIN): $(EMU_SRC)
+$(EMU_BIN): $(EMU_SRC) $(GPU_BOOT_HEX)
 	cmake -S $(EMU_DIR) -B $(EMU_DIR)/build
 	cmake --build $(EMU_DIR)/build -j
 
@@ -153,7 +148,8 @@ debug_vbuf:
 	@echo "Preprocessed file: $(BUILD_DIR)/vbuf.i"
 
 clean:
-	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) $(EMU_DIR)/build
+	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) $(EMU_DIR)/build $(GPU_BOOT_HEX)
+	$(MAKE) -C $(GPU_DEPS_DIR) clean
 	$(MAKE) -C dos clean
 	$(MAKE) -C inc clean
 	$(MAKE) -C tools clean

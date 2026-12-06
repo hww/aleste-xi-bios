@@ -1,8 +1,9 @@
 ; ============================================================================
-; main_loop.asm — Common Prologue & Epilogue (Zero hardcoded memory pages!)
-; Expects:
-;   R31 = Table Bank page (passed by Z80)
-;   R30 = Back-Buffer page (passed by Z80, e.g. 0xC5 or 0xC6)
+; main_loop.asm — Common Prologue, 32B Table Lookup & Epilogue
+; Expects from Z80 Call Packet:
+;   R20 = table (low byte), R21 = viewport (low byte)
+;   R22 = first, R23 = count, R24 = param, R25 = flags
+;   R30 = Back-Buffer page, R31 = Table Bank page
 ; ============================================================================
 prologue_args:
         ; Setup CH1 (Back-Buffer Output): CLIP_ON (0x1000) | 8 bpp (0x0100) | R30
@@ -13,33 +14,25 @@ prologue_args:
         LDI     R0, #320
         MOV     PITCH1, R0
 
-        ; Setup CH0 to read GpuArgs at offset 0x0010 (word 0x0008) in R31
-        MOV     MODE_PAGE0, R31         ; FMT=0 (16bpp), PAGE=R31
+        ; Переносим table из R20 в R21, а viewport из R21 в R20 (как ждут все шейдеры)
+        MOV     R0, R20
+        MOV     R20, R21                ; R20 = viewport
+        MOV     R21, R0                 ; R21 = table
+        RET
+
+; Seek CH0 to 32-byte (16-word) TableDesc[R0] at word 0x0010 + (R0 << 4) in R31
+seek_table_desc:
+        MOV     BANK, #4
+        MOV     MODE_PAGE0, R31
         MOV     PITCH0, #0
-
-        MOV     BANK, #1
-        MOV     DXI0, #1
-        MOV     DYI0, #0
-        MOV     DXF0, #0
-        MOV     DYF0, #0
-
         MOV     BANK, #0
         MOV     YI0, #0
-        MOV     R0, R29
+        ADD     R0, R0                  ; * 2
+        ADD     R0, R0                  ; * 4
+        ADD     R0, R0                  ; * 8
+        ADD     R0, R0                  ; * 16 words (32 bytes)
         ADD     R0, #0x0010
-        SHR     R0, #1
         MOV     XI0, R0
-
-        MOV     R20, DATA0              ; [viewport:8 | table:8]
-        MOV     R22, DATA0              ; first
-        MOV     R23, DATA0              ; count
-        MOV     R24, DATA0              ; param
-        MOV     R25, DATA0              ; [_r:8 | flags:8]
-
-        MOV     R21, R20
-        AND     R21, #0x00FF            ; R21 = table
-        SHR     R20, #8                 ; R20 = viewport
-        AND     R25, #0x00FF            ; R25 = flags
         RET
 
 epilogue_done:

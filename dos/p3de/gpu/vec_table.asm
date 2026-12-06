@@ -8,7 +8,7 @@ vec_table:
         JMP     epilogue_done           ; ID 0: hardware reset / packet loader
         JMP     sh_clear                ; ID 1: CLEAR
         JMP     sh_copy                 ; ID 2: COPY
-        JMP    0; sh_blend_lut            ; ID 3: BUILD_BLEND_LUT
+        JMP     sh_blend_lut            ; ID 3: BUILD_BLEND_LUT
         JMP     sh_layers               ; ID 4: LAYERS
         JMP     sh_sprites              ; ID 5: SPRITES
         JMP     sh_text                 ; ID 6: TEXT
