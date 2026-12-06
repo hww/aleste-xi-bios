@@ -1,40 +1,17 @@
 ; ============================================================================
-; sh_copy.asm — Shader ID 2: Unrolled (8x) 16-bit Block Memory Copy (CH0 -> CH2)
+; sh_copy.asm — Shader ID 2: Direct 16-bit Block Memory Copy (CH0 -> CH2)
+; Inputs in registers:
+;   R20 = src_bank, R21 = src_offset (bytes),
+;   R22 = dst_bank, R23 = dst_offset (bytes), R24 = word_count
 ; ============================================================================
 sh_copy:
-        CALL    prologue_args
-        MOV     BANK, #4
-        MOV     MODE_PAGE0, R31
-        MOV     PITCH0, #0
-        MOV     BANK, #0
-        MOV     YI0, #0
-        MOV     R0, R21
-        ADD     R0, R0
-        ADD     R0, R0
-        ADD     R0, R0
-        ADD     R0, #0x0010
-        MOV     XI0, R0
-
-        MOV     ZERO, DATA0             ; skip kind, flags
-        MOV     R1, DATA0               ; count (16-bit words)
-        MOV     R2, DATA0               ; src byte offset
-        MOV     R3, DATA0               ; [dst_bank:8 | src_bank:8]
-        MOV     ZERO, DATA0             ; skip aux, k0
-        MOV     ZERO, DATA0             ; skip w
-        MOV     ZERO, DATA0             ; skip h
-        MOV     R4, DATA0               ; dst byte offset (p)
-
-        CMP     R1, #0
+        CMP     R24, #0
         JMP.EQ  copy_exit
 
-        MOV     R5, R3
-        SHR     R5, #8                  ; dst_bank
-        AND     R3, #0x00FF             ; src_bank
-
         MOV     BANK, #4
-        MOV     MODE_PAGE0, R3
+        MOV     MODE_PAGE0, R20         ; src_bank
         MOV     PITCH0, #0
-        MOV     MODE_PAGE2, R5
+        MOV     MODE_PAGE2, R22         ; dst_bank
         MOV     PITCH2, #0
 
         MOV     BANK, #1
@@ -50,17 +27,17 @@ sh_copy:
         MOV     BANK, #3
         MOV     ALU_CTL2, #0x0000
 
-        SHR     R2, #1
-        SHR     R4, #1
+        SHR     R21, #1                 ; src_offset -> word offset
+        SHR     R23, #1                 ; dst_offset -> word offset
         MOV     BANK, #0
         MOV     YI0, #0
-        MOV     XI0, R2
+        MOV     XI0, R21
         MOV     YI2, #0
-        MOV     XI2, R4
+        MOV     XI2, R23
 
-        MOV     R6, R1
+        MOV     R6, R24
         SHR     R6, #3                  ; blocks of 8 words
-        MOV     R7, R1
+        MOV     R7, R24
         AND     R7, #0x0007             ; remainder 0..7
 
         CMP     R6, #0
@@ -99,5 +76,4 @@ copy_loop1:
         L MOV   DATA2, R0
 
 copy_exit:
-        JMP     epilogue_done
         JMP     epilogue_done

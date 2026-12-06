@@ -1,30 +1,20 @@
 ; ============================================================================
 ; sh_blend_lut.asm — Shader ID 3: Generate 64 KB 2D Blend LUT [fg][bg]
-; TableDesc[R21].bank = target 64 KB bank
-; GpuArgs.param (R24): 0 = 50% ramp blend, 1 = additive ramp clamp (0..15)
+; TableDesc[R21].dst_bank = target 64 KB bank
 ; ============================================================================
 sh_blend_lut:
         CALL    prologue_args
-        ; Read BLEND TableDesc[R21] at word 0x0010 + (R21 << 3)
-        MOV     BANK, #4
-        MOV     MODE_PAGE0, R31
-        MOV     PITCH0, #0
-        MOV     BANK, #0
-        MOV     YI0, #0
         MOV     R0, R21
-        ADD     R0, R0
-        ADD     R0, R0
-        ADD     R0, R0
-        ADD     R0, #0x0010
-        MOV     XI0, R0
+        CALL    seek_table_desc
 
-        MOV     ZERO, DATA0             ; skip kind, flags
-        MOV     ZERO, DATA0             ; skip count
-        MOV     ZERO, DATA0             ; skip offset (always 0x0000 for 64 KB LUT)
-        MOV     R1, DATA0               ; [unused:8 | lut_bank:8]
-        AND     R1, #0x00FF
+        MOV     ZERO, DATA0             ; +0: kind
+        MOV     ZERO, DATA0             ; +2: flags
+        MOV     ZERO, DATA0             ; +4: count
+        MOV     ZERO, DATA0             ; +6: src_bank
+        MOV     ZERO, DATA0             ; +8: src_offset
+        MOV     R1, DATA0               ; +10: dst_bank (target 64 KB LUT bank)
 
-        ; Configure CH2 (8 bpp write to lut_bank, linear mode, step +1 byte)
+        ; Configure CH2 (8 bpp write to dst_bank, linear mode, step +1 byte)
         MOV     BANK, #4
         LDI     R0, #0x0100
         OR      R0, R1
@@ -48,14 +38,12 @@ sh_blend_lut:
 blend_fg_loop:
         LDI     R3, #0                  ; bg = 0..255
 blend_bg_loop:
-        ; If fg == 0 (transparent), output = bg
         CMP     R2, #0
         JMP.NE  blend_non_zero
         MOV     R6, R3
         JMP     blend_write
 
 blend_non_zero:
-        ; Split into ramp base (high nibble) and shade (low nibble 0..15)
         MOV     R4, R2
         AND     R4, #0x000F             ; fg_shade
         MOV     R5, R3
@@ -92,5 +80,4 @@ blend_write:
         ADD     R2, #1
         CMP     R2, #256
         JMP.NE  blend_fg_loop
-        JMP     epilogue_done
         JMP     epilogue_done

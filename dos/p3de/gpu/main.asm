@@ -20,5 +20,6 @@
 .include "sh_tilemap.asm"
 .include "sh_bitmap.asm"
 .include "sh_floor.asm"
-;.include "sh_blend_lut.asm"
+.include "sh_blend_lut.asm"
 .include "sh_dbg.asm"
+  
