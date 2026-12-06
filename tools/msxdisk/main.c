@@ -14,6 +14,9 @@ static int atomic_write(const char *path, const void *buf, size_t len) {
     snprintf(tmpl, sizeof tmpl, "%s.tmp.XXXXXX", path);
     int fd = mkstemp(tmpl);
     if (fd < 0) return -1;
+    /* mkstemp creates the file with mode 0600: give it the usual 0666 & ~umask */
+    mode_t um = umask(0); umask(um);
+    fchmod(fd, 0666 & ~um);
     const uint8_t *p = buf; size_t left = len;
     while (left) {
         ssize_t w = write(fd, p, left);

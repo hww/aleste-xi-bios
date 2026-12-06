@@ -39,7 +39,6 @@ jobs:
       - name: Build ROM, LX-DOS, Demo and Disk
         run: |
           docker run --rm -v "$PWD":/src -w /src z88dk/z88dk sh -c "
-            apk add --no-cache python3 &&
             make Z88DK_PATH=/opt/z88dk &&
             make demo Z88DK_PATH=/opt/z88dk &&
             make disk Z88DK_PATH=/opt/z88dk

@@ -69,6 +69,7 @@ __pycache__/
 tools/mkrom
 tools/geninc
 tools/mkdos
+tools/msxdisk/make_msxdisk
 dos/test/gpu/tools/mkspr
 dos/test/mag/tools/mkpal
 
