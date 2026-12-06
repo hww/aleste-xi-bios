@@ -24,6 +24,7 @@ defc USER_SLOT_ALL_S3       = 0xFF
 
 defc MAX_ENVS               = 8
 defc ENV_ID_BASE            = 2
+defc ENV_CMD_SELECT         = CMD_MMU_BASE + 4   ; 0x64: select current env (L = id)
 defc MAX_HANDLES            = 32
 defc HTAB_ENTRY_SIZE        = 2
 defc HTAB_BYTES             = MAX_HANDLES * HTAB_ENTRY_SIZE
@@ -91,12 +92,16 @@ __env_handle_to_phys: jp env_h2p_impl         ; +24 handle_to_phys
 __env_cur_id:         jp env_cur_id_impl      ; +27 cur_id
 __env_vtable_end:
 
-SECTION bss_compiler
+SECTION DRV_DATA
 
+; Kernel tables live in page 3 (08-mmu-api §9): during a syscall from a
+; program, pages 0..2 of the supervisor map are not the monitor's, so the
+; monitor's bss_compiler is not visible there.
 env_table:          ds MAX_ENVS * ENV_DESC_SIZE
 env_htabs:          ds MAX_ENVS * HTAB_BYTES
 env_req_tmp:        ds 16
-cu_win:             db 0
+env_sv_slot:        db 0
+env_sv_bank:        db 0
 
 SECTION DRV_DATA
 
@@ -159,7 +164,39 @@ env_get_info_impl:
 env_command_impl:
     cp CMD_RESET
     jp z, env_install_impl
+    cp ENV_CMD_SELECT
+    jr z, @cmd_select
     ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+
+; ENV_CMD_SELECT: L = env id (0 = none). Makes it the current environment
+; for the kernel (handle_to_phys, the next enter_user). Kernel use only.
+@cmd_select:
+    ld a, l
+    or a
+    jr z, @sel_set
+    push ix
+    push de
+    push hl
+    call get_env_ptr_by_id      ; IX = env, CF = bad id
+    jr c, @sel_bad
+    ld a, (ix + ENV_OFF_STATE)
+    or a                        ; ENV_STATE_FREE
+    jr z, @sel_bad
+    pop hl
+    pop de
+    pop ix
+    ld a, l
+@sel_set:
+    ld (env_current_id), a
+    xor a
+    ret
+@sel_bad:
+    pop hl
+    pop de
+    pop ix
+    ld a, ERR_INVALID_PARAM
     scf
     ret
 
@@ -1193,223 +1230,149 @@ env_h2p_impl:
 ; -------------------------------------------------------------------
 ; Внутренние хелперы
 ; -------------------------------------------------------------------
-peek_user_ret_pc:
-    push bc
-    push de
-    push hl
-    call __mmu_lock
+; -------------------------------------------------------------------
+; Access to user memory from a syscall. The user page that holds the
+; address is mapped into supervisor window 2 (8000..BFFF) through the
+; slot 3 register of that window (EEh), and put back afterwards.
+; -------------------------------------------------------------------
+defc PORT_S3_WIN2 = 0xE0 | (3 << 2) | 2     ; EEh: slot 3, window 2
 
+; DE = user address, IX = env -> A = bank of the user page (keeps the rest)
+uptr_bank:
+    push bc
+    push hl
     ld a, d
     rlca
     rlca
     and 0x03
     ld c, a
+    ld b, 0
     push ix
     pop hl
-    ld b, 0
     add hl, bc
     ld bc, ENV_OFF_UMAP
     add hl, bc
-    ld b, (hl)
+    ld a, (hl)
+    pop hl
+    pop bc
+    ret
 
-    in a, (PORT_SUP_PAGE_0 + 2)
+; A = bank -> mapped at 8000..BFFF (call with the MMU locked)
+uwin_open:
     push af
     in a, (MMU_PORT_SUPER_SLOT)
-    push af
-
-    xor a
-    ld (mmu_active_tag), a
-    ld a, (MMU_PORT_SUPER_SLOT)
+    ld (env_sv_slot), a
     and 0xCF
-    or 0x30
+    or 0x30                     ; window 2 -> slot 3
     out (MMU_PORT_SUPER_SLOT), a
-    ld a, b
-    out (PORT_SUP_PAGE_0 + 2), a
+    in a, (PORT_S3_WIN2)
+    ld (env_sv_bank), a
+    pop af
+    out (PORT_S3_WIN2), a
+    ret
 
+uwin_close:
+    ld a, (env_sv_bank)
+    out (PORT_S3_WIN2), a
+    ld a, (env_sv_slot)
+    out (MMU_PORT_SUPER_SLOT), a
+    ret
+
+; DE = user address -> HL = window address (8000..BFFF)
+uwin_addr:
     ld a, d
     and 0x3F
     or 0x80
     ld h, a
     ld l, e
-    ld e, (hl)
+    ret
+
+; DE = user SP, IX = env -> HL = word at (SP) (the return PC)
+peek_user_ret_pc:
+    push bc
+    push de
+    call __mmu_lock
+    call uptr_bank
+    call uwin_open
+    call uwin_addr
+    ld c, (hl)
     inc hl
-    ld d, (hl)
-
-    pop af
-    out (MMU_PORT_SUPER_SLOT), a
-    pop af
-    out (PORT_SUP_PAGE_0 + 2), a
-    xor a
-    ld (mmu_active_tag), a
-    call __mmu_unlock
-
-    ex de, hl
-    pop hl
+    ld b, (hl)
+    call uwin_close
+    call __mmu_unlock           ; clobbers HL
+    ld h, b
+    ld l, c
     pop de
     pop bc
     ret
 
+; DE = user address -> A = byte (current env). Keeps BC, DE, HL, IX.
 peek_user_byte:
-    push ix
     push bc
     push hl
-    call __mmu_lock
-    call get_cur_env_ptr
-
-    ld a, d
-    rlca
-    rlca
-    and 0x03
-    ld c, a
-    ld b, 0
     push ix
-    pop hl
-    add hl, bc
-    ld bc, ENV_OFF_UMAP
-    add hl, bc
+    push de
+    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
+    pop de
+    call __mmu_lock
+    call uptr_bank
+    call uwin_open
+    call uwin_addr
     ld b, (hl)
-
-    in a, (PORT_SUP_PAGE_0 + 2)
-    push af
-    in a, (MMU_PORT_SUPER_SLOT)
-    push af
-
-    xor a
-    ld (mmu_active_tag), a
-    ld a, (MMU_PORT_SUPER_SLOT)
-    and 0xCF
-    or 0x30
-    out (MMU_PORT_SUPER_SLOT), a
-    ld a, b
-    out (PORT_SUP_PAGE_0 + 2), a
-
-    ld a, d
-    and 0x3F
-    or 0x80
-    ld h, a
-    ld l, e
-    ld b, (hl)
-
-    pop af
-    out (MMU_PORT_SUPER_SLOT), a
-    pop af
-    out (PORT_SUP_PAGE_0 + 2), a
-    xor a
-    ld (mmu_active_tag), a
+    call uwin_close
     call __mmu_unlock
-
     ld a, b
+    pop ix
     pop hl
     pop bc
-    pop ix
     ret
 
+; DE = user address, A = byte (current env). Keeps BC, DE, HL, IX.
+poke_user_byte:
+    push bc
+    push hl
+    push ix
+    ld b, a
+    push de
+    push bc
+    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
+    pop bc
+    pop de
+    call __mmu_lock
+    call uptr_bank
+    call uwin_open
+    call uwin_addr
+    ld (hl), b
+    call uwin_close
+    call __mmu_unlock
+    pop ix
+    pop hl
+    pop bc
+    ret
+
+; DE = user source, HL = kernel buffer, BC = count
 copy_user_to_buf:
     ld a, b
     or c
     ret z
-@lp:
-    push bc
-    push de
-    push hl
     call peek_user_byte
-    pop hl
     ld (hl), a
     inc hl
-    pop de
     inc de
-    pop bc
     dec bc
-    jr nz, @lp
-    xor a
-    ret
+    jr copy_user_to_buf
 
+; HL = kernel buffer, DE = user destination, BC = count
 copy_buf_to_user:
-    push ix
-    call __mmu_lock
-    call get_cur_env_ptr
-    jr c, @cu_err
-
-    in a, (PORT_SUP_PAGE_0 + 2)
-    push af
-    in a, (MMU_PORT_SUPER_SLOT)
-    push af
-    xor a
-    ld (mmu_active_tag), a
-    ld a, (MMU_PORT_SUPER_SLOT)
-    and 0xCF
-    or 0x30
-    out (MMU_PORT_SUPER_SLOT), a
-
-    ld a, d
-    rlca
-    rlca
-    and 0x03
-    ld (cu_win), a
-    push ix
-    pop hl
-    ld e, a
-    ld d, 0
-    add hl, de
-    ld de, ENV_OFF_UMAP
-    add hl, de
-    ld a, (hl)
-    out (PORT_SUP_PAGE_0 + 2), a
-
-@cu_lp:
     ld a, b
     or c
-    jr z, @cu_dn
-
-    ld a, d
-    rlca
-    rlca
-    and 0x03
-    ld e, a
-    ld a, (cu_win)
-    cp e
-    jr z, @cu_map_ok
-
-    ld a, e
-    ld (cu_win), a
-    push ix
-    pop hl
-    ld e, a
-    ld d, 0
-    add hl, de
-    ld de, ENV_OFF_UMAP
-    add hl, de
+    ret z
     ld a, (hl)
-    out (PORT_SUP_PAGE_0 + 2), a
-
-@cu_map_ok:
-    ld a, d
-    and 0x3F
-    or 0x80
-    ld d, a
-    ld a, (hl)
-    ld (de), a
+    call poke_user_byte
     inc hl
     inc de
     dec bc
-    jr @cu_lp
-
-@cu_dn:
-    pop af
-    out (MMU_PORT_SUPER_SLOT), a
-    pop af
-    out (PORT_SUP_PAGE_0 + 2), a
-    xor a
-    ld (mmu_active_tag), a
-    call __mmu_unlock
-    pop ix
-    xor a
-    ret
-
-@cu_err:
-    call __mmu_unlock
-    pop ix
-    ret
+    jr copy_buf_to_user
 
 get_cur_env_ptr:
     ld a, (env_current_id)
@@ -1438,11 +1401,14 @@ get_cur_env_ptr:
     scf
     ret
 
+; A = handle -> HL = &entry (current env). Keeps BC and DE: callers keep the
+; segment in E and the page index in D across this call.
 htab_get_entry_ptr:
     or a
     jr z, @inv
     cp MAX_HANDLES
     jr nc, @inv
+    push de
     push af
     ld a, (env_current_id)
     sub ENV_ID_BASE
@@ -1464,10 +1430,12 @@ htab_get_entry_ptr:
     ld d, 0
     add hl, de
     add hl, de
+    pop de
     and a
     ret
 @invp:
     pop af
+    pop de
 @inv:
     ld a, ERR_INVALID_PARAM
     scf

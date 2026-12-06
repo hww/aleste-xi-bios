@@ -106,7 +106,10 @@ mgr_init_impl:
     push hl
     push ix
 
+    ld a, i                    ; read twice: on an NMOS Z80, LD A,I gives
+    jp pe, @iff2_ok1           ; P/V = 0 if an INT is accepted during it
     ld a, i
+@iff2_ok1:
     push af
     di
 
@@ -316,10 +319,10 @@ mgr_stats_compat:
 mgr_alloc_seg_impl:
     push de
     push hl
+    push bc                     ; keep C = owner: the search uses B, C, D, H
     ld e, b                     ; E = hint
-    ld d, c                     ; D = owner_id
 
-    ; Проход 1: с учётом hint (сначала частично занятые блоки, затем пустые)
+    ; Pass 1 honours the hint (partly used blocks first, then empty ones)
     ld c, 1                     ; pass 1: partial blocks only
     call find_seg_with_hint
     jr nc, @got_seg
@@ -327,11 +330,11 @@ mgr_alloc_seg_impl:
     call find_seg_with_hint
     jr nc, @got_seg
 
-    ; Если STRICT — не ищем в других S-банках
+    ; STRICT: do not look in other S-banks
     bit 7, e
     jr nz, @err_sbank
 
-    ; Fallback: любой свободный сегмент
+    ; Fallback: any free segment
     ld e, 0
     ld c, 1
     call find_seg_with_hint
@@ -340,6 +343,7 @@ mgr_alloc_seg_impl:
     call find_seg_with_hint
     jr nc, @got_seg
 
+    pop bc
     pop hl
     pop de
     ld a, ERR_NO_MEMORY
@@ -347,6 +351,7 @@ mgr_alloc_seg_impl:
     ret
 
 @err_sbank:
+    pop bc
     pop hl
     pop de
     ld a, ERR_NO_SBANK
@@ -354,25 +359,18 @@ mgr_alloc_seg_impl:
     ret
 
 @got_seg:
-    push af
-    ld c, d
-    call mark_seg_used
+    pop bc                      ; C = owner
+    push af                     ; A = segment
+    call mark_seg_used          ; A = segment, C = owner (changes A)
     call rebuild_sbank_counters
     pop af
-    ld b, a
-    rrca
-    rrca
-    and 0x03
-    inc a                       ; B = 1..4
-    ld a, b
-    ld b, a
+    ld c, a
     rrca
     rrca
     and 0x03
     inc a
-    ld c, a
-    ld a, b
-    ld b, c
+    ld b, a                     ; B = S-bank 1..4
+    ld a, c                     ; A = segment
     pop hl
     pop de
     and a
@@ -630,6 +628,7 @@ get_block_nibble:
     ; A = segment -> Z=1 если свободен, Z=0 если занят
     is_seg_busy:
     push bc
+    push de                     ; callers keep loop counters in D/E
     push hl
     ld c, a
     srl a
@@ -644,6 +643,7 @@ get_block_nibble:
     call bit_to_mask
     and (hl)
     pop hl
+    pop de
     pop bc
     ret
     mark_seg_used:

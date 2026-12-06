@@ -85,7 +85,10 @@ SECTION DRV_CODE
 ; +0 detect: проверяет регистры MMU на странице без PC и SP
 ; -------------------------------------------------------------------
 mmu_detect_impl:
+    ld a, i                    ; read twice: on an NMOS Z80, LD A,I gives
+    jp pe, @iff2_ok1           ; P/V = 0 if an INT is accepted during it
     ld a, i
+@iff2_ok1:
     push af
     di
 
@@ -153,6 +156,42 @@ mmu_detect_impl:
     ret
 
 ; -------------------------------------------------------------------
+; mmu_sync_shadow: re-read the supervisor slot and the four window banks
+; from the MMU into the shadow. Code outside the HAL (dosgate, exec,
+; tests) still writes the ports directly, so the shadow can be stale.
+; If anything changed, the active tag is no longer valid. Keeps BC, DE, HL.
+; -------------------------------------------------------------------
+mmu_sync_shadow:
+    push bc
+    push hl
+    ld hl, mmu_shadow_slot      ; shadow_slot is followed by shadow_pages[4]
+    ld b, 0                     ; B = number of changed bytes
+    in a, (MMU_PORT_SUPER_SLOT)
+    call @sync_upd
+    ld c, MMU_PORT_BANK_0       ; FC..FF: bank of each window, current slot
+@sync_lp:
+    in a, (c)
+    inc hl
+    call @sync_upd
+    inc c
+    jr nz, @sync_lp             ; FF + 1 = 00: four windows done
+    ld a, b
+    or a
+    jr z, @sync_same
+    xor a
+    ld (mmu_active_tag), a
+@sync_same:
+    pop hl
+    pop bc
+    ret
+@sync_upd:
+    cp (hl)
+    ret z
+    ld (hl), a
+    inc b
+    ret
+
+; -------------------------------------------------------------------
 ; +3 install
 ; -------------------------------------------------------------------
 mmu_init_impl:
@@ -167,16 +206,18 @@ mmu_init_impl:
     ld (mmu_shadow_slot), a
     ld (mmu_sys_ctx + 1), a
 
-    in a, (MMU_PORT_SUP_PAGE_0 + 0)
+    ; FC..FF read the bank of each window in the current slot. E0..E3 are the
+    ; registers of slot 0, not of the active map.
+    in a, (MMU_PORT_BANK_0 + 0)
     ld (mmu_shadow_pages + 0), a
     ld (mmu_sys_ctx + 2), a
-    in a, (MMU_PORT_SUP_PAGE_0 + 1)
+    in a, (MMU_PORT_BANK_0 + 1)
     ld (mmu_shadow_pages + 1), a
     ld (mmu_sys_ctx + 3), a
-    in a, (MMU_PORT_SUP_PAGE_0 + 2)
+    in a, (MMU_PORT_BANK_0 + 2)
     ld (mmu_shadow_pages + 2), a
     ld (mmu_sys_ctx + 4), a
-    in a, (MMU_PORT_SUP_PAGE_0 + 3)
+    in a, (MMU_PORT_BANK_0 + 3)
     ld (mmu_shadow_pages + 3), a
     ld (mmu_sys_ctx + 5), a
 
@@ -242,17 +283,40 @@ mmu_set_ctx_impl:
 
 @check_active:
     ld b, a
+    call mmu_sync_shadow
     ld a, (mmu_active_tag)
     cp b
     jr nz, @do_switch
-    xor a                       ; Контекст уже активен -> мгновенный выход без OUT!
+    ; The tag matches. Tags wrap after 254 contexts, so an old struct may
+    ; carry the tag of the active one: compare slot + 4 pages with the shadow
+    ; before skipping the switch.
+    push de
+    push hl
+    inc hl
+    ld de, mmu_shadow_slot      ; shadow_slot is followed by shadow_pages[4]
+    ld b, 5
+@cmp_ctx:
+    ld a, (de)
+    cp (hl)
+    jr nz, @cmp_diff
+    inc de
+    inc hl
+    djnz @cmp_ctx
+    pop hl
+    pop de
+    xor a                       ; Context already active: return without OUTs
     ret
+@cmp_diff:
+    pop hl
+    pop de
 
 @do_switch:
     push bc
     push de
     push hl
-    call mmu_lock_impl
+    call mmu_lock_impl          ; clobbers HL once the HAL is installed
+    pop hl
+    push hl
 
     ld a, (hl)
     ld (mmu_active_tag), a
@@ -268,9 +332,10 @@ mmu_set_ctx_impl:
     ld a, (hl)
     inc hl
     push hl
-    ld c, b
+    ld e, b                     ; DE = window (BC would add B*256)
+    ld d, 0
     ld hl, mmu_shadow_pages
-    add hl, bc
+    add hl, de
     ld (hl), a
     ld d, a
 
@@ -310,6 +375,7 @@ mmu_set_ctx_impl:
 ; +18 get_context: DE -> mmu_ctx_t {tag(1), slot(1), pages[4]}
 ; -------------------------------------------------------------------
 mmu_get_ctx_impl:
+    call mmu_sync_shadow
     push bc
     push de
     push hl
@@ -337,6 +403,9 @@ mmu_get_ctx_impl:
 mmu_map_page_impl:
     cp 4
     jr nc, @bad
+    push af
+    call mmu_sync_shadow        ; the slot may have been changed outside the HAL
+    pop af
     push bc
     push de
     push hl
@@ -389,7 +458,10 @@ mmu_lock_impl:
     cp MMU_INIT_MAGIC
     jr nz, @raw_di
 
+    ld a, i                    ; read twice: on an NMOS Z80, LD A,I gives
+    jp pe, @iff2_ok2           ; P/V = 0 if an INT is accepted during it
     ld a, i
+@iff2_ok2:
     di
     push af
     ld a, (mmu_lock_count)
@@ -437,18 +509,23 @@ mmu_unlock_impl:
 mmu_set_page_impl:
     cp 4
     jr nc, @bad
-    push bc
-    push hl
-    ld c, a
-    ld b, 0
-    ld hl, mmu_shadow_pages
-    add hl, bc
-    ld d, (hl)
-    pop hl
-    pop bc
-    push de
-    call mmu_map_page_impl
+    push af
+    call mmu_sync_shadow
     pop af
+    push hl
+    push de
+    push bc                     ; B = new bank
+    ld e, a                     ; E = window
+    ld d, 0
+    ld hl, mmu_shadow_pages
+    add hl, de
+    ld d, (hl)                  ; D = old bank
+    ld a, e
+    call mmu_map_page_impl      ; A = window, B = bank (keeps BC, DE, HL)
+    ld a, d                     ; A = old bank
+    pop bc
+    pop de
+    pop hl
     and a
     ret
 @bad:
@@ -459,6 +536,9 @@ mmu_set_page_impl:
 mmu_get_page_impl:
     cp 4
     jr nc, @bad
+    push af
+    call mmu_sync_shadow
+    pop af
     push bc
     push hl
     ld c, a
@@ -509,16 +589,38 @@ mmu_seg_to_phys_impl:
     ; +42 is_ctx_active: HL -> mmu_ctx_t -> A = 1 (Z=0) если активен, A = 0 (Z=1) если нет
     ; -------------------------------------------------------------------
 mmu_is_ctx_active_impl:
+    ; Active = same tag AND same slot/pages as the MMU right now (tags wrap).
     ld a, (hl)
     or a
     jr z, @not_act
+    push bc
+    push de
+    push hl
     ld b, a
+    call mmu_sync_shadow
     ld a, (mmu_active_tag)
     cp b
-    jr nz, @not_act
+    jr nz, @not_act_pop
+    inc hl
+    ld de, mmu_shadow_slot
+    ld b, 5
+@act_cmp:
+    ld a, (de)
+    cp (hl)
+    jr nz, @not_act_pop
+    inc de
+    inc hl
+    djnz @act_cmp
+    pop hl
+    pop de
+    pop bc
     ld a, 1
     or a
     ret
+@not_act_pop:
+    pop hl
+    pop de
+    pop bc
 @not_act:
     xor a
     ret
