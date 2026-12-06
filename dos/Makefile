@@ -33,7 +33,7 @@ DOS_ASM  = sections.asm crt0_dos.asm
 DOS_DEPS = $(ABI) $(ABI_ID) $(DOS_ASM) $(DOS_C) $(DOS_HDR) $(addprefix $(ROOT_DIR)/,$(SHARED_C))
 
 GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
-SYS_COMS = test/sys/ENVTEST.COM test/sys/DMAQTEST.COM test/sys/MAPTEST.COM test/sys/MAPTEST2.COM
+SYS_COMS = test/sys/ENVTEST.COM test/sys/MMUTEST.COM test/sys/MEMTEST.COM test/sys/DMAQTEST.COM test/sys/MAPTEST.COM test/sys/MAPTEST2.COM
 
 # Floppy Disk A (Bootable LX-DOS)
 DISK_A_EXEC = \
@@ -91,8 +91,16 @@ tests: $(SYS_COMS)
 	$(MAKE) -C test/gpu
 	$(MAKE) -C test/mag
 
-test/sys/ENVTEST.COM: test/sys/envtest.c $(ABI)
+test/sys/ENVTEST.COM: test/sys/envtest.c test/sys/tlib.h $(ABI)
 	cd test/sys && $(CC) +cpm -compiler=sdcc -SO3 envtest.c ../../../build/bios_abi.asm -o ENVTEST.COM -create-app
+	rm -f test/sys/*.def
+
+test/sys/MMUTEST.COM: test/sys/mmutest.c test/sys/tlib.h $(ABI)
+	cd test/sys && $(CC) +cpm -compiler=sdcc -SO3 mmutest.c ../../../build/bios_abi.asm -o MMUTEST.COM -create-app
+	rm -f test/sys/*.def
+
+test/sys/MEMTEST.COM: test/sys/memtest.c test/sys/tlib.h $(ABI)
+	cd test/sys && $(CC) +cpm -compiler=sdcc -SO3 memtest.c ../../../build/bios_abi.asm -o MEMTEST.COM -create-app
 	rm -f test/sys/*.def
 
 test/sys/DMAQTEST.COM: test/sys/dmaqtest.c $(ABI)
