@@ -1,7 +1,5 @@
-; ============================================================================
-; viewport.asm — Load Viewport[R20] and configure CH1 hardware clip rectangle
-; ============================================================================
 setup_viewport_ch1:
+        MOV     R26, SHADOW             ; сохраняем адрес возврата из setup_viewport_ch1
         LDI     R0, #0                  ; Directory[0] = VIEWPORTS
         CALL    seek_table_desc
 
@@ -19,7 +17,11 @@ setup_viewport_ch1:
         ADD     R2, R2
         ADD     R0, R2
 
+        MOV     BANK, #4
         MOV     MODE_PAGE0, R1
+        MOV     PITCH0, #0
+        MOV     BANK, #0
+        MOV     YI0, #0
         MOV     XI0, R0
 
         ; Read 16-byte Viewport
@@ -38,4 +40,6 @@ setup_viewport_ch1:
         MOV     XMAX1, R11
         MOV     YMIN1, R12
         MOV     YMAX1, R13
+
+        MOV     SHADOW, R26             ; восстанавливаем адрес возврата
         RET

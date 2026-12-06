@@ -1,4 +1,4 @@
-/* p3dtest.c — Чистый интеграционный тест LX-GPU P3D Engine (3-word bootloader) */
+/* p3dtest.c — Диагностика кодов возврата LX-GPU P3D Engine */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -6,9 +6,9 @@
 #include "build/pk_p3de.h"
 
 #define VEC_BASE      0x0020
-#define ARGS_ROM_ADDR 0x0FE0  /* Окно аргументов в ROM перед бутлодером */
-#define TABLE_PAGE    0xCA    /* Свободная 64 КБ страница в слоте 3 */
-#define FB_PAGE       0xC5    /* Кадровый буфер 320x200 */
+#define ARGS_ROM_ADDR 0x0FE0
+#define TABLE_PAGE    0xC6
+#define FB_PAGE       0xC5
 
 #define SH_CLEAR      1
 #define SH_COPY       2
@@ -85,19 +85,17 @@ typedef struct {
     uint8_t  ax, ay;
 } FrameDesc;
 
-/* Единый пакет вызова шейдера с передачей аргументов в ROM (0x0FE0) */
 typedef struct {
-    uint16_t load_words;    /* sizeof(GpuArgs) / 2 = 8 слов */
-    uint16_t load_addr;     /* ARGS_ROM_ADDR = 0x0FE0 */
-    uint16_t entry_addr;    /* VEC_BASE + shader_id */
+    uint16_t load_words;
+    uint16_t load_addr;
+    uint16_t entry_addr;
     GpuArgs  args;
 } GpuShaderPacket;
 
-/* Пакет DMA-копирования для SH_COPY */
 typedef struct {
-    uint16_t load_words;    /* 6 слов (3 32-битных слова ROM) */
-    uint16_t load_addr;     /* ARGS_ROM_ADDR = 0x0FE0 */
-    uint16_t entry_addr;    /* VEC_BASE + SH_COPY */
+    uint16_t load_words;
+    uint16_t load_addr;
+    uint16_t entry_addr;
     uint16_t src_bank;
     uint16_t src_offset;
     uint16_t dst_bank;
@@ -149,8 +147,7 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
 }
 
 int main(void) {
-    uint8_t crtc_saved[22];
-    uint8_t i, st;
+    uint8_t st;
     GpuArgs args;
 
     static const uint8_t spr_gfx[64] = {
@@ -172,10 +169,8 @@ int main(void) {
         p3d_gpu_start(p3d_phys(fw_aligned));
     }
     st = p3d_gpu_wait();
-    if (st & 0x7F) {
-        printf("ERROR: GPU loader failed with code %u\n", st & 0x7F);
-        return 1;
-    }
+    printf("1b. Firmware st=0x%02X\n", st);
+    if (st & 0x7F) return 1;
 
     call_pkt = (GpuShaderPacket*)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
@@ -197,61 +192,63 @@ int main(void) {
         hdr.remap_tbl   = 0xFF;
         hdr.blend_tbl   = 0xFF;
         hdr.shaders_tbl = 0xFF;
-        p3d_dma_copy(p3d_phys(&hdr), TABLE_PAGE, 0x0000, sizeof(hdr) / 2);
+        printf("   hdr st=0x%02X\n", p3d_dma_copy(p3d_phys(&hdr), TABLE_PAGE, 0x0000, sizeof(hdr) / 2));
 
         memset(dir, 0, sizeof(dir));
-        /* 0: VIEWPORTS */
         dir[0].kind = TBL_VIEWPORTS; dir[0].count = 1;
         dir[0].src_bank = TABLE_PAGE; dir[0].src_offset = 0x0200;
-        /* 3: SPRITES */
+
         dir[3].kind = TBL_SPRITES; dir[3].count = 1;
         dir[3].src_bank = TABLE_PAGE; dir[3].src_offset = 0x0600;
         dir[3].dst_bank = TABLE_PAGE; dir[3].aux = 4;
-        /* 4: FRAMES */
+
         dir[4].kind = TBL_FRAMES; dir[4].count = 2;
         dir[4].src_bank = TABLE_PAGE; dir[4].src_offset = 0x0620;
-        p3d_dma_copy(p3d_phys(dir), TABLE_PAGE, 0x0020, sizeof(dir) / 2);
+        printf("   dir st=0x%02X\n", p3d_dma_copy(p3d_phys(dir), TABLE_PAGE, 0x0020, sizeof(dir) / 2));
 
         memset(&vp, 0, sizeof(vp));
         vp.min_x = 0; vp.max_x = 319;
         vp.min_y = 0; vp.max_y = 199;
         vp.flags = 0x01;
         vp.bg_color = 0x01;
-        p3d_dma_copy(p3d_phys(&vp), TABLE_PAGE, 0x0200, sizeof(vp) / 2);
+        printf("   vp  st=0x%02X\n", p3d_dma_copy(p3d_phys(&vp), TABLE_PAGE, 0x0200, sizeof(vp) / 2));
 
         memset(&spr, 0, sizeof(spr));
         spr.x = 160; spr.y = 100; spr.frame = 1; spr.shader = SH_SPRITES;
-        p3d_dma_copy(p3d_phys(&spr), TABLE_PAGE, 0x0600, sizeof(spr) / 2);
+        printf("   spr st=0x%02X\n", p3d_dma_copy(p3d_phys(&spr), TABLE_PAGE, 0x0600, sizeof(spr) / 2));
 
         memset(frm, 0, sizeof(frm));
         frm[1].offset = 0x0700; frm[1].stride = 8;
         frm[1].w = 8; frm[1].h = 8; frm[1].ax = 4; frm[1].ay = 4;
-        p3d_dma_copy(p3d_phys(frm), TABLE_PAGE, 0x0620, sizeof(frm) / 2);
+        printf("   frm st=0x%02X\n", p3d_dma_copy(p3d_phys(frm), TABLE_PAGE, 0x0620, sizeof(frm) / 2));
 
-        p3d_dma_copy(p3d_phys(spr_gfx), TABLE_PAGE, 0x0700, sizeof(spr_gfx) / 2);
+        printf("   gfx st=0x%02X\n", p3d_dma_copy(p3d_phys(spr_gfx), TABLE_PAGE, 0x0700, sizeof(spr_gfx) / 2));
     }
 
-    printf("3. Switching video mode...\n");
-    for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
-    p3d_vblank_wait();
-    p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
-    p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
-    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0x00F); p3d_pal_set(12, 0xF00); p3d_pal_set(14, 0xFF0); p3d_pal_set(15, 0xFFF);
+     printf("3. Switching video mode and rendering...\n");
+    {
+        uint8_t crtc_saved[22];
+        uint8_t i;
+        for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
+        p3d_vblank_wait();
+        p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
+        p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
+        p3d_pal_set(0, 0x000); p3d_pal_set(1, 0x00F); p3d_pal_set(12, 0xF00); p3d_pal_set(14, 0xFF0); p3d_pal_set(15, 0xFFF);
 
-    /* 4. Отрисовка кадра: CLEAR -> LINE(19) -> SPRITES */
-    memset(&args, 0, sizeof(args));
-    args.viewport = 0;
-    p3d_call(SH_CLEAR, &args);
+        memset(&args, 0, sizeof(args));
+        args.viewport = 0;
+        p3d_call(SH_CLEAR, &args);
+        p3d_call(19, &args);
 
-    p3d_call(19, &args);
+        args.table = 3;
+        args.count = 1;
+        p3d_call(SH_SPRITES, &args);
 
-    args.table = 3;
-    args.count = 1;
-    p3d_call(SH_SPRITES, &args);
-
-    getchar();
-    p3d_vblank_wait();
-    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
+        getchar();
+        p3d_vblank_wait();
+        for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+        p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
+    }
     return 0;
+
 }
