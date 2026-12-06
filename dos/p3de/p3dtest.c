@@ -1,4 +1,4 @@
-/* p3dtest.c — Диагностика кодов возврата LX-GPU P3D Engine */
+/* p3dtest.c — Интеграционный тест LX-GPU P3D Engine (Clear + Line + Sprite + Text) */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -147,7 +147,8 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
 }
 
 int main(void) {
-    uint8_t st;
+    uint8_t crtc_saved[22];
+    uint8_t i, st;
     GpuArgs args;
 
     static const uint8_t spr_gfx[64] = {
@@ -165,11 +166,13 @@ int main(void) {
     {
         static uint16_t fw_pool[4400];
         uint16_t* fw_aligned = (uint16_t*)(((uint16_t)fw_pool + 1) & ~1);
+        if (((uint16_t)fw_aligned & 0x3FFF) + sizeof(pk_p3de) > 0x4000) {
+            fw_aligned += 2200;
+        }
         memcpy(fw_aligned, pk_p3de, sizeof(pk_p3de));
         p3d_gpu_start(p3d_phys(fw_aligned));
     }
     st = p3d_gpu_wait();
-    printf("1b. Firmware st=0x%02X\n", st);
     if (st & 0x7F) return 1;
 
     call_pkt = (GpuShaderPacket*)(((uint16_t)pkt_pool + 1) & ~1);
@@ -182,6 +185,8 @@ int main(void) {
         static Viewport   vp;
         static Sprite     spr;
         static FrameDesc  frm[2];
+        static uint8_t    txt[18];
+        static uint8_t    fnt[512];
 
         memset(&hdr, 0, sizeof(hdr));
         hdr.signature   = 0x5033;
@@ -192,63 +197,95 @@ int main(void) {
         hdr.remap_tbl   = 0xFF;
         hdr.blend_tbl   = 0xFF;
         hdr.shaders_tbl = 0xFF;
-        printf("   hdr st=0x%02X\n", p3d_dma_copy(p3d_phys(&hdr), TABLE_PAGE, 0x0000, sizeof(hdr) / 2));
+        p3d_dma_copy(p3d_phys(&hdr), TABLE_PAGE, 0x0000, sizeof(hdr) / 2);
 
         memset(dir, 0, sizeof(dir));
+        /* 0: VIEWPORTS */
         dir[0].kind = TBL_VIEWPORTS; dir[0].count = 1;
         dir[0].src_bank = TABLE_PAGE; dir[0].src_offset = 0x0200;
 
+        /* 1: TEXT ("ALESTE LX") */
+        dir[1].kind = TBL_TEXT; dir[1].flags = 0x01; dir[1].count = 9;
+        dir[1].src_bank = TABLE_PAGE; dir[1].src_offset = 0x0300;
+        dir[1].w = 9; dir[1].h = 1; dir[1].aux = 2;
+
+        /* 2: FONT (64 glyphs 8x8) */
+        dir[2].kind = TBL_FONT; dir[2].count = 64;
+        dir[2].src_bank = TABLE_PAGE; dir[2].src_offset = 0x0400;
+        dir[2].w = 8; dir[2].h = 8; dir[2].param0 = 0x20;
+
+        /* 3: SPRITES */
         dir[3].kind = TBL_SPRITES; dir[3].count = 1;
         dir[3].src_bank = TABLE_PAGE; dir[3].src_offset = 0x0600;
         dir[3].dst_bank = TABLE_PAGE; dir[3].aux = 4;
 
+        /* 4: FRAMES */
         dir[4].kind = TBL_FRAMES; dir[4].count = 2;
         dir[4].src_bank = TABLE_PAGE; dir[4].src_offset = 0x0620;
-        printf("   dir st=0x%02X\n", p3d_dma_copy(p3d_phys(dir), TABLE_PAGE, 0x0020, sizeof(dir) / 2));
+        p3d_dma_copy(p3d_phys(dir), TABLE_PAGE, 0x0020, sizeof(dir) / 2);
 
         memset(&vp, 0, sizeof(vp));
         vp.min_x = 0; vp.max_x = 319;
         vp.min_y = 0; vp.max_y = 199;
         vp.flags = 0x01;
         vp.bg_color = 0x01;
-        printf("   vp  st=0x%02X\n", p3d_dma_copy(p3d_phys(&vp), TABLE_PAGE, 0x0200, sizeof(vp) / 2));
+        p3d_dma_copy(p3d_phys(&vp), TABLE_PAGE, 0x0200, sizeof(vp) / 2);
+
+        /* TEXT Buffer: char + attr [fg:4 | bg:4] */
+        txt[0]='A'; txt[1]=0xF0; txt[2]='L'; txt[3]=0xF0; txt[4]='E'; txt[5]=0xF0;
+        txt[6]='S'; txt[7]=0xF0; txt[8]='T'; txt[9]=0xF0; txt[10]='E'; txt[11]=0xF0;
+        txt[12]=' '; txt[13]=0x00; txt[14]='L'; txt[15]=0xE0; txt[16]='X'; txt[17]=0xE0;
+        p3d_dma_copy(p3d_phys(txt), TABLE_PAGE, 0x0300, sizeof(txt) / 2);
+
+        /* FONT 1bpp Glyphs (ASCII 0x20..0x5F) */
+        memset(fnt, 0, sizeof(fnt));
+        memcpy(fnt + ('A' - 0x20)*8, "\x18\x3C\x66\x66\x7E\x66\x66\x00", 8);
+        memcpy(fnt + ('E' - 0x20)*8, "\x7E\x60\x60\x7C\x60\x60\x7E\x00", 8);
+        memcpy(fnt + ('L' - 0x20)*8, "\x60\x60\x60\x60\x60\x60\x7E\x00", 8);
+        memcpy(fnt + ('S' - 0x20)*8, "\x3C\x66\x60\x3C\x06\x66\x3C\x00", 8);
+        memcpy(fnt + ('T' - 0x20)*8, "\x7E\x18\x18\x18\x18\x18\x18\x00", 8);
+        memcpy(fnt + ('X' - 0x20)*8, "\x66\x66\x3C\x18\x3C\x66\x66\x00", 8);
+        p3d_dma_copy(p3d_phys(fnt), TABLE_PAGE, 0x0400, sizeof(fnt) / 2);
 
         memset(&spr, 0, sizeof(spr));
         spr.x = 160; spr.y = 100; spr.frame = 1; spr.shader = SH_SPRITES;
-        printf("   spr st=0x%02X\n", p3d_dma_copy(p3d_phys(&spr), TABLE_PAGE, 0x0600, sizeof(spr) / 2));
+        p3d_dma_copy(p3d_phys(&spr), TABLE_PAGE, 0x0600, sizeof(spr) / 2);
 
         memset(frm, 0, sizeof(frm));
         frm[1].offset = 0x0700; frm[1].stride = 8;
         frm[1].w = 8; frm[1].h = 8; frm[1].ax = 4; frm[1].ay = 4;
-        printf("   frm st=0x%02X\n", p3d_dma_copy(p3d_phys(frm), TABLE_PAGE, 0x0620, sizeof(frm) / 2));
+        p3d_dma_copy(p3d_phys(frm), TABLE_PAGE, 0x0620, sizeof(frm) / 2);
 
-        printf("   gfx st=0x%02X\n", p3d_dma_copy(p3d_phys(spr_gfx), TABLE_PAGE, 0x0700, sizeof(spr_gfx) / 2));
+        p3d_dma_copy(p3d_phys(spr_gfx), TABLE_PAGE, 0x0700, sizeof(spr_gfx) / 2);
     }
 
-     printf("3. Switching video mode and rendering...\n");
-    {
-        uint8_t crtc_saved[22];
-        uint8_t i;
-        for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
-        p3d_vblank_wait();
-        p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
-        p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
-        p3d_pal_set(0, 0x000); p3d_pal_set(1, 0x00F); p3d_pal_set(12, 0xF00); p3d_pal_set(14, 0xFF0); p3d_pal_set(15, 0xFFF);
+    printf("3. Switching video mode and rendering...\n");
+    for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
+    p3d_vblank_wait();
+    p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
+    p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
+    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0x00F); p3d_pal_set(12, 0xF00); p3d_pal_set(14, 0xFF0); p3d_pal_set(15, 0xFFF);
 
-        memset(&args, 0, sizeof(args));
-        args.viewport = 0;
-        p3d_call(SH_CLEAR, &args);
-        p3d_call(19, &args);
+    memset(&args, 0, sizeof(args));
+    args.viewport = 0;
+    p3d_call(SH_CLEAR, &args);
+    p3d_call(19, &args);
 
-        args.table = 3;
-        args.count = 1;
-        p3d_call(SH_SPRITES, &args);
+    args.table = 3;
+    args.count = 1;
+    p3d_call(SH_SPRITES, &args);
 
-        getchar();
-        p3d_vblank_wait();
-        for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-        p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
-    }
+    /* Вывод текста "ALESTE LX" на X=124, Y=40 */
+    memset(&args, 0, sizeof(args));
+    args.table    = 1;
+    args.viewport = 0;
+    args.count    = 9;
+    args.param    = (40 << 8) | 124;
+    p3d_call(SH_TEXT, &args);
+
+    getchar();
+    p3d_vblank_wait();
+    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
     return 0;
-
 }

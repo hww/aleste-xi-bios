@@ -7,6 +7,14 @@ sh_text:
         CALL    setup_viewport_ch1
         MOV     SHADOW, R18
 
+        ; Сохраняем координаты X и Y из R24 (param = [Y:8 | X:8]) в свободные R18 и R16
+        MOV     R18, R24
+        AND     R18, #0x00FF            ; R18 = start_x
+        ADD     R18, R10                ; + viewport.min_x
+        MOV     R16, R24
+        SHR     R16, #8                 ; R16 = start_y
+        ADD     R16, R12                ; + viewport.min_y
+
         ; Read TEXT TableDesc[R21]
         MOV     R0, R21
         CALL    seek_table_desc
@@ -41,7 +49,11 @@ sh_text:
 
         ; Setup CH0 to read Character[] (16 bpp)
         SHR     R2, #1
+        MOV     BANK, #4
         MOV     MODE_PAGE0, R3
+        MOV     PITCH0, #0
+        MOV     BANK, #0
+        MOV     YI0, #0
         MOV     XI0, R2
 
         ; Setup CH2 for 1 bpp FONT reading (FMT = 4 -> 0x0400)
@@ -62,9 +74,9 @@ sh_text:
         MOV     BANK, #3
         MOV     ALU_CTL1, #0x0000
 
-        MOV     R29, R12                ; screen_y = viewport.min_y
+        MOV     R29, R16                ; screen_y = start_y
 text_row_loop:
-        MOV     R30, R10                ; screen_x = viewport.min_x
+        MOV     R30, R18                ; screen_x = start_x
         MOV     R19, R5                 ; col_counter = cols
 
 text_col_loop:
@@ -110,8 +122,10 @@ draw_bg:
         JMP     next_glyph_px
 draw_fg:
         MOV     DATA1, R0
-next_glyph_px:
+        JMP     next_glyph_px
 skip_glyph_px:
+        MOV     ZERO, DATA1             ; сдвигаем XI1 на +1 без записи в память!
+next_glyph_px:
         SUB     R22, #1
         JMP.NE  glyph_x_loop
 
