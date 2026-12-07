@@ -26,10 +26,12 @@ SECTION bss_user
 SECTION BSS_END
 
 SECTION DRV_CODE
-org 0xC000          ; 10.0 КБ (0xC000..0xE7FF)
+org 0xC000          ; 10.25 КБ (0xC000..0xE8FF)
 
+; The font uses 1792 bytes (0x700): FONT_DATA starts at E900h so that DRV_CODE
+; gets the unused 256 bytes. Temporary, until the driver code overlays.
 SECTION FONT_DATA
-org 0xE800          ; 2.0 КБ (0xE800..0xEFFF)
+org 0xE900          ; 1.75 КБ (0xE900..0xEFFF)
 
 SECTION DRV_DATA
 org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)

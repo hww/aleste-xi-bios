@@ -15,8 +15,8 @@ typedef struct {
 static const Section SECTIONS[] = {
     { "CRT_START",  "_code_crt_start.bin", 0x0000, 0x0200  },
     { "BIOS_CODE",  "_code_compiler.bin",  0x0200, 0xC000  },
-    { "DRV_CODE",   "_DRV_CODE.bin",       0xC000, 0xE800  },
-    { "FONT_DATA",  "_FONT_DATA.bin",      0xE800, 0xF000  },
+    { "DRV_CODE",   "_DRV_CODE.bin",       0xC000, 0xE900  },
+    { "FONT_DATA",  "_FONT_DATA.bin",      0xE900, 0xF000  },
     { "DRV_DATA",   "_DRV_DATA.bin",       0xF000, 0xFD00  },
     { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFD00, 0x10000 },
 };

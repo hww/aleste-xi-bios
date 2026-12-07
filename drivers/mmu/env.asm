@@ -9,7 +9,7 @@ include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
 ; Временный флаг: Planned-функции (SEG_ALLOC_N, BLOCK_WRITE, BLOCK_READ)
-; выключены, чтобы DRV_CODE влезал в 10 КБ (0xC000..0xE7FF).
+; выключены, чтобы DRV_CODE влезал в 10.25 КБ (0xC000..0xE8FF).
 ; Включить при интеграции загрузчика / когда DRV_CODE будет вынесен
 ; в отдельный сегмент.
 defc ENV_ENABLE_PLANNED = 0
