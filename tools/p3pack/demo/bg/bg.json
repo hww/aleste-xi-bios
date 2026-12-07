@@ -1,7 +1,0 @@
-{
-  "type": "tilemap",
-  "name": "LEVEL_BG",
-  "source_image": "bg_art.png",
-  "tile_w": 16,
-  "tile_h": 16
-}

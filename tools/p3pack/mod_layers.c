@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "p3pack.h"
+#include "p3de_vec.h"   /* автосгенерированные адреса шейдеров из gpu/main.asm */
 
 int mod_pack_layers(PackContext *ctx, const cJSON *layers_array) {
     int count = cJSON_GetArraySize(layers_array);
@@ -40,10 +41,10 @@ int mod_pack_layers(PackContext *ctx, const cJSON *layers_array) {
         if (cJSON_IsTrue(cJSON_GetObjectItem(jl, "wrap_x"))) flags |= 0x04;
         if (cJSON_IsTrue(cJSON_GetObjectItem(jl, "wrap_y"))) flags |= 0x08;
 
-        uint8_t shader_id = 16; /* по умолчанию SH_TILEMAP */
+        uint8_t shader_id = _SH_TILEMAP; /* по умолчанию SH_TILEMAP */
         if (sh_str) {
-            if (strcmp(sh_str, "BITMAP") == 0) shader_id = 17;
-            else if (strcmp(sh_str, "FLOOR") == 0) shader_id = 18;
+            if (strcmp(sh_str, "BITMAP") == 0) shader_id = _SH_BITMAP;
+            else if (strcmp(sh_str, "FLOOR") == 0) shader_id = _SH_FLOOR;
         }
 
         layers[i].flags     = flags;
