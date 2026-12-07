@@ -19,5 +19,6 @@
 #define SH_BITMAP           _SH_BITMAP
 #define SH_FLOOR            _SH_FLOOR
 #define SH_DBG_LINE         _SH_DBG_LINE
+#define SH_COPY_LIST        _SH_COPY_LIST
 
 #endif

@@ -13,6 +13,7 @@
 .include "viewport.asm"
 .include "sh_clear.asm"
 .include "sh_copy.asm"
+.include "sh_copy_list.asm"
 .include "sh_layers.asm"
 .include "sh_sprites.asm"
 .include "sh_text.asm"

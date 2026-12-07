@@ -26,7 +26,7 @@ __SH_TILEMAP:           JMP     sh_tilemap              ; 0x0030: TILEMAP (layer
 __SH_BITMAP:            JMP     sh_bitmap               ; 0x0031: BITMAP (layer shader, called by sh_layers)
 __SH_FLOOR:             JMP     sh_floor                ; 0x0032: FLOOR / Mode 7 (layer shader, called by sh_layers)
 __SH_DBG_LINE:          JMP     sh_dbg_line             ; 0x0033: DBG_LINE
-                        JMP     epilogue_done           ; 0x0034
+__SH_COPY_LIST:         JMP     sh_copy_list            ; 0x0034
                         JMP     epilogue_done           ; 0x0035
                         JMP     epilogue_done           ; 0x0036
                         JMP     epilogue_done           ; 0x0037

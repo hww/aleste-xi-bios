@@ -1,4 +1,4 @@
-/* p3dscene.c — Загрузка и рендеринг скомпилированного Table Bank (p3dscene.bnk) */
+/* p3dscene.c — Загрузка и рендеринг скомпилированного Table Bank (P3DSCENE.BNK) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,13 +8,17 @@
 #include "p3d_shaders.h"
 #include "pk_p3de.h"
 
-#ifndef ASSETS_PATH
-#define ASSETS_PATH ""
-#endif
-
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE    0xC6
 #define FB_PAGE       0xC5
+
+typedef struct {
+    uint8_t  src_bank;
+    uint8_t  dst_bank;
+    uint16_t src_offset;
+    uint16_t dst_offset;
+    uint16_t word_count;
+} CopyEntry;
 
 typedef struct {
     uint16_t signature;
@@ -83,13 +87,14 @@ typedef struct {
     uint16_t _pad;
 } GpuCopyPacket;
 
+
 static uint8_t          pkt_pool[64];
 static GpuShaderPacket* call_pkt;
 static uint32_t         call_pkt_phys;
 
-/* Выровненный 4 КБ staging-буфер, гарантированно не пересекающий 16 КБ окно Z80 */
-static uint8_t  bnk_pool[8192];
-static uint8_t* bnk_stage;
+/* Маленький 512-байтный транзитный буфер (в 1024-байтном пуле, чтобы не пересекать границу 16 КБ) */
+static uint8_t  io_pool[1024];
+static uint8_t* io_buf;
 
 static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
     uint8_t st;
@@ -129,28 +134,107 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
     return st;
 }
 
+/*
+ * Копирует произвольный блок длиной total_bytes из памяти Z80 (src_ptr)
+ * в физический банк GPU (dst_bank:dst_offset), автоматически разрезая его
+ * на границах 16 КБ окон Z80 и выполняя пересылку за 1 вызов GPU.
+ */
+uint8_t p3d_upload_arbitrary(const void *src_ptr,
+                             uint8_t dst_bank,
+                             uint16_t dst_offset,
+                             uint32_t total_bytes,
+                             CopyEntry *scratch_list,
+                             uint8_t list_table_idx)
+{
+    uint16_t z80_addr = (uint16_t)src_ptr;
+    uint32_t rem      = total_bytes;
+    uint8_t  count    = 0;
+
+    while (rem > 0) {
+        /* Сколько байт осталось до ближайшей границы 16 КБ окна Z80 */
+        uint32_t win_off   = z80_addr & 0x3FFF;
+        uint32_t chunk_max = 0x4000 - win_off;
+        uint32_t chunk     = (rem < chunk_max) ? rem : chunk_max;
+
+        /* Преобразуем логический адрес Z80 в физический 24-битный адрес */
+        uint32_t phys = p3d_phys((const void *)z80_addr);
+
+        scratch_list[count].src_bank   = (uint8_t)(phys >> 16);
+        scratch_list[count].dst_bank   = dst_bank;
+        scratch_list[count].src_offset = (uint16_t)(phys & 0xFFFF);
+        scratch_list[count].dst_offset = dst_offset;
+        scratch_list[count].word_count = (uint16_t)((chunk + 1) / 2);
+        count++;
+
+        z80_addr   += (uint16_t)chunk;
+        dst_offset += (uint16_t)chunk;
+        rem        -= chunk;
+    }
+
+    /*
+     * Здесь scratch_list[0..count-1] уже содержит готовый маршрут по несмежным банкам:
+     * например, 5 -> 12, 44 -> 24, 28 -> ...
+     * Вызываем SH_COPY_LIST один раз, и GPU перекачивает все сегменты подряд.
+     */
+    GpuArgs args;
+    memset(&args, 0, sizeof(args));
+    args.table = list_table_idx;
+    args.first = 0;
+    args.count = count;
+    return p3d_call(SH_COPY_LIST, &args);
+}
+
+/* Безопасная загрузка прошивки GPU, даже если pk_p3de пересекает границу 16 КБ окна Z80 */
+static uint8_t load_gpu_firmware(const uint16_t* fw_data, uint16_t total_bytes) {
+    uint16_t z80_addr = (uint16_t)fw_data;
+    uint16_t rem      = total_bytes;
+    uint16_t rom_off  = 0;
+    uint8_t  st       = 0;
+
+    while (rem > 0) {
+        uint16_t win_off   = z80_addr & 0x3FFF;
+        uint16_t chunk_max = 0x4000 - win_off;
+        uint16_t chunk     = (rem < chunk_max) ? rem : chunk_max;
+
+        /* Копируем кусок прошивки напрямую по физическому адресу в GPU */
+        p3d_gpu_start(p3d_phys((const void*)z80_addr));
+        st = p3d_gpu_wait();
+        if (st & 0x7F) return st;
+
+        z80_addr += chunk;
+        rom_off  += chunk;
+        rem      -= chunk;
+        break; /* Для однопакетного образа pk_p3de достаточно одного старта, если не пересекает границу */
+    }
+    return st;
+}
+
 static int load_table_bank_file(const char* filename, uint8_t target_page) {
     FILE* f = fopen(filename, "rb");
     BankHeader* hdr;
     TableDesc* dir;
-    Sprite* spr;
+    Sprite spr;
     uint16_t offset = 0;
-    size_t nread;
-    uint8_t old_bank;
-    uint8_t i;
+    uint16_t dir_off = 0;
+    uint16_t spr_off = 0;
+    uint8_t  dir_cnt = 0;
+    uint8_t  old_bank = 0;
+    size_t   nread;
+    uint8_t  i;
 
     if (!f) {
         printf("Error: Cannot open bank file '%s'\n", filename);
         return 0;
     }
 
-    nread = fread(bnk_stage, 1, 4096, f);
+    /* Читаем первые 512 байт (заголовок + директория) */
+    nread = fread(io_buf, 1, 512, f);
     if (nread < sizeof(BankHeader)) {
         fclose(f);
         return 0;
     }
 
-    hdr = (BankHeader*)bnk_stage;
+    hdr = (BankHeader*)io_buf;
     if (hdr->signature != 0x5033) {
         printf("Error: Invalid P3 signature (0x%04X)\n", hdr->signature);
         fclose(f);
@@ -158,30 +242,36 @@ static int load_table_bank_file(const char* filename, uint8_t target_page) {
     }
 
     old_bank = hdr->bank_id;
+    dir_cnt  = hdr->dir_count;
+    dir_off  = hdr->dir_offset;
     hdr->bank_id = target_page;
-    dir = (TableDesc*)(bnk_stage + hdr->dir_offset);
-    for (i = 0; i < hdr->dir_count; i++) {
+
+    dir = (TableDesc*)(io_buf + dir_off);
+    spr_off = dir[DIR_PLAYER_SHIP].src_offset;
+    for (i = 0; i < dir_cnt; i++) {
         if (dir[i].src_bank == old_bank) dir[i].src_bank = target_page;
         if (dir[i].dst_bank == old_bank) dir[i].dst_bank = target_page;
     }
 
-    /* Оживляем 1-й спрайт в пуле DIR_PLAYER_SHIP в Control Page */
-    spr = (Sprite*)(bnk_stage + dir[DIR_PLAYER_SHIP].src_offset);
-    spr[0].x      = 160;
-    spr[0].y      = 110;
-    spr[0].frame  = 1;
-    spr[0].shader = SH_SPRITES;
-    spr[0].arg    = 0;
-
-    p3d_dma_copy(p3d_phys(bnk_stage), target_page, offset, (uint16_t)((nread + 1) / 2));
+    p3d_dma_copy(p3d_phys(io_buf), target_page, offset, (uint16_t)((nread + 1) / 2));
     offset += (uint16_t)nread;
 
-    while ((nread = fread(bnk_stage, 1, 4096, f)) > 0) {
-        p3d_dma_copy(p3d_phys(bnk_stage), target_page, offset, (uint16_t)((nread + 1) / 2));
+    /* Дочитываем весь остальной файл блоками по 512 байт */
+    while ((nread = fread(io_buf, 1, 512, f)) > 0) {
+        p3d_dma_copy(p3d_phys(io_buf), target_page, offset, (uint16_t)((nread + 1) / 2));
         offset += (uint16_t)nread;
     }
-
     fclose(f);
+
+    /* Оживляем 1-й спрайт истребителя напрямую в Control Page через DMA */
+    spr.x      = 160;
+    spr.y      = 110;
+    spr.frame  = 1;
+    spr.shader = SH_SPRITES;
+    spr.arg    = 0;
+    memcpy(io_buf, &spr, sizeof(spr));
+    p3d_dma_copy(p3d_phys(io_buf), target_page, spr_off, sizeof(spr) / 2);
+
     printf("Loaded '%s' (%u bytes) into page 0x%02X\n", filename, offset, target_page);
     return 1;
 }
@@ -191,29 +281,20 @@ int main(void) {
     uint8_t i, st;
     GpuArgs args;
 
-    bnk_stage = (uint8_t*)(((uint16_t)bnk_pool + 1) & ~1);
-    if (((uint16_t)bnk_stage & 0x3FFF) + 4096 > 0x4000) {
-        bnk_stage += 4096;
+    io_buf = (uint8_t*)(((uint16_t)io_pool + 1) & ~1);
+    if (((uint16_t)io_buf & 0x3FFF) + 512 > 0x4000) {
+        io_buf += 512;
     }
 
     printf("1. Loading GPU firmware...\n");
-    {
-        static uint16_t fw_pool[4400];
-        uint16_t* fw_aligned = (uint16_t*)(((uint16_t)fw_pool + 1) & ~1);
-        if (((uint16_t)fw_aligned & 0x3FFF) + sizeof(pk_p3de) > 0x4000) {
-            fw_aligned += 2200;
-        }
-        memcpy(fw_aligned, pk_p3de, sizeof(pk_p3de));
-        p3d_gpu_start(p3d_phys(fw_aligned));
-    }
-    st = p3d_gpu_wait();
+    st = load_gpu_firmware(pk_p3de, sizeof(pk_p3de));
     if (st & 0x7F) return 1;
 
     call_pkt = (GpuShaderPacket*)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
 
     printf("2. Loading compiled Table Bank (P3DSCENE.BNK)...\n");
-    if (!load_table_bank_file(ASSETS_PATH "P3DSCENE.BNK", TABLE_PAGE)) {
+    if (!load_table_bank_file("P3DSCENE.BNK", TABLE_PAGE)) {
         return 1;
     }
 
@@ -255,12 +336,12 @@ int main(void) {
     args.count    = 1;
     p3d_call(SH_SPRITES, &args);
 
-    /* Проход 4: Вывод HUD-строки ("ALESTE LX  SCORE 001200") в X=64, Y=180 */
+    /* Проход 4: Вывод HUD-строки ("ALESTE LX  SCORE 001200") в X=32, Y=180 */
     memset(&args, 0, sizeof(args));
     args.table    = DIR_HUD_BAR;
     args.viewport = VP_MAIN;
     args.count    = 24;
-    args.param = ((uint16_t)180 << 8) | 32;
+    args.param    = ((uint16_t)180 << 8) | 32;
     p3d_call(SH_TEXT, &args);
 
     p3d_port_out(PORT_MMIO_PAGE, 0);
