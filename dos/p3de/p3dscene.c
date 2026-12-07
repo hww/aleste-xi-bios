@@ -11,8 +11,11 @@
 
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE    0xC6
-#define FB_PAGE       0xC5
+#define FB_PAGE_0     0xC4
+#define FB_PAGE_1     0xC5
 #define ENEMY_COUNT   64
+
+static uint8_t back_page = FB_PAGE_0;
 
 typedef struct {
     uint16_t signature;
@@ -116,7 +119,7 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
     call_pkt->load_addr       = ARGS_ROM_ADDR;
     call_pkt->entry_addr      = shader_id;
     call_pkt->args            = *args;
-    call_pkt->args.fb_page    = FB_PAGE;
+    call_pkt->args.fb_page    = back_page;
     call_pkt->args.table_page = TABLE_PAGE;
 
     p3d_gpu_start(call_pkt_phys);
@@ -276,8 +279,13 @@ int main(void) {
     printf("3. Switching video mode and rendering scene...\n");
     for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
     p3d_vblank_wait();
-    p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
-    p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
+    p3d_crtc_set(12, 0); 
+    p3d_crtc_set(13, 0); 
+    p3d_crtc_set(19, back_page); 
+    p3d_crtc_set(6, 25);
+    p3d_crtc_set(20, 0x07); 
+    p3d_crtc_set(21, 0x02); 
+    p3d_crtc_set(18, 0x03);
 
     p3d_pal_set(0,  0x000);
     p3d_pal_set(1,  0x126);
@@ -301,19 +309,21 @@ int main(void) {
 
         ship.shader = SH_SPRITES;
         ship.arg    = 0;
+        
+        p3d_vblank_wait();
 
         while (1) {
-            p3d_vblank_wait();
+
 
             /* 1. Дальний слой BG */
-            bg_y += 1;
+            bg_y -= 1;
             sc[0] = 64 + (sin128[(tick >> 1) & 127] >> 1);
             sc[1] = bg_y;
             memcpy(io_buf, sc, sizeof(sc));
             p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 12, 2);
 
             /* 2. Ближний слой FG */
-            fg_y += 2;
+            fg_y -= 2;
             sc[0] = 64 + sin128[tick & 127];
             sc[1] = fg_y;
             memcpy(io_buf, sc, sizeof(sc));
@@ -335,61 +345,66 @@ int main(void) {
                     if (enm_y[i] > 210) {
                         enm_y[i] = -16;
 
-enm_base_x[i] = 36 + (((uint16_t)tick * 13 + i * 37) % 248);
-}
-swarm[i].x      = enm_base_x[i] + sin128[ph & 127];
-swarm[i].y      = enm_y[i];
-swarm[i].frame  = 1 + (((tick >> 2) + i) & 3);
-swarm[i].shader = SH_SPRITES;
-swarm[i].arg    = 0;
-}
-p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, enm_off, (ENEMY_COUNT * sizeof(Sprite)) / 2);
-}
-/* 5. Счётчик очков в HUD */
-if ((tick & 3) == 0) {
-score += 10;
-sprintf(hud_str, "ALESTE LX  SCORE %06lu ", score);
-for (i = 0; i < 24; i++) {
-io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
-io_buf[i * 2 + 1] = 0xF0;
-}
-p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 24);
-}
-/* 6. Рендер кадра на GPU */
-memset(&args, 0, sizeof(args));
-args.viewport = VP_MAIN;
-p3d_call(SH_CLEAR, &args);
-memset(&args, 0, sizeof(args));
-args.table    = DIR_LAYERS;
-args.viewport = VP_MAIN;
-args.first    = 0;
-args.count    = 2;
-p3d_call(SH_LAYERS, &args);
-memset(&args, 0, sizeof(args));
-args.table    = DIR_ENEMY_SWARM;
-args.viewport = VP_MAIN;
-args.first    = 0;
-args.count    = ENEMY_COUNT;
-p3d_call(SH_SPRITES, &args);
-memset(&args, 0, sizeof(args));
-args.table    = DIR_PLAYER_SHIP;
-args.viewport = VP_MAIN;
-args.first    = 0;
-args.count    = 1;
-p3d_call(SH_SPRITES, &args);
-memset(&args, 0, sizeof(args));
-args.table    = DIR_HUD_BAR;
-args.viewport = VP_MAIN;
-args.count    = 24;
-args.param    = ((uint16_t)180 << 8) | 64;
-p3d_call(SH_TEXT, &args);
-tick++;
-}
-}
-p3d_port_out(PORT_MMIO_PAGE, 0);
-p3d_vblank_wait();
-for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
-p3d_port_out(PORT_MMIO_PAGE, 0);
-return 0;
+                        enm_base_x[i] = 36 + (((uint16_t)tick * 13 + i * 37) % 248);
+                    }
+                    swarm[i].x      = enm_base_x[i] + sin128[ph & 127];
+                    swarm[i].y      = enm_y[i];
+                    swarm[i].frame  = 1 + (((tick >> 2) + i) & 3);
+                    swarm[i].shader = SH_SPRITES;
+                    swarm[i].arg    = 0;
+                }
+                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, enm_off, (ENEMY_COUNT * sizeof(Sprite)) / 2);
+            }
+            /* 5. Счётчик очков в HUD */
+            if ((tick & 3) == 0) {
+            score += 10;
+            sprintf(hud_str, "ALESTE LX  SCORE %06lu ", score);
+            for (i = 0; i < 24; i++) {
+            io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
+            io_buf[i * 2 + 1] = 0xF0;
+            }
+            p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 24);
+            }
+            /* 6. Рендер кадра на GPU */
+            memset(&args, 0, sizeof(args));
+            args.viewport = VP_MAIN;
+            p3d_call(SH_CLEAR, &args);
+            memset(&args, 0, sizeof(args));
+            args.table    = DIR_LAYERS;
+            args.viewport = VP_MAIN;
+            args.first    = 0;
+            args.count    = 2;
+            p3d_call(SH_LAYERS, &args);
+            memset(&args, 0, sizeof(args));
+            args.table    = DIR_ENEMY_SWARM;
+            args.viewport = VP_MAIN;
+            args.first    = 0;
+            args.count    = ENEMY_COUNT;
+            p3d_call(SH_SPRITES, &args);
+            memset(&args, 0, sizeof(args));
+            args.table    = DIR_PLAYER_SHIP;
+            args.viewport = VP_MAIN;
+            args.first    = 0;
+            args.count    = 1;
+            p3d_call(SH_SPRITES, &args);
+            memset(&args, 0, sizeof(args));
+            args.table    = DIR_HUD_BAR;
+            args.viewport = VP_MAIN;
+            args.count    = 24;
+            args.param    = ((uint16_t)180 << 8) | 64;
+            p3d_call(SH_TEXT, &args);
+
+            /* 7. Кадр полностью готов: ждём V-Blank, показываем страницу и меняем буферы */
+            p3d_vblank_wait();
+            p3d_crtc_set(19, back_page);
+            back_page ^= 0x01; /* переключает 0xC4 <-> 0xC5 */
+            tick++;
+        }
+    }
+    p3d_port_out(PORT_MMIO_PAGE, 0);
+    p3d_vblank_wait();
+    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
+    p3d_port_out(PORT_MMIO_PAGE, 0);
+    return 0;
 }
