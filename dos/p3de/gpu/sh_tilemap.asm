@@ -7,7 +7,6 @@ sh_tilemap:
         SHR     R0, #8
         CALL    seek_table_desc
 
-
         MOV     ZERO, DATA0             ; +0: kind
         MOV     ZERO, DATA0             ; +2: flags
         MOV     ZERO, DATA0             ; +4: count
@@ -61,15 +60,15 @@ tm_th_ok:
         SHR     R21, #1                 ; R21 = shifts word base
         JMP     tm_shifts_ok
 tm_no_shifts:
-        MOV     R31, R24                ; R31 не трогается в цикле тайлов
         LDI     R22, #0xFFFF
 tm_shifts_ok:
+        MOV     R31, R24                ; R31 не трогается в цикле тайлов
 
         MOV     BANK, #4
         LDI     R0, #0x0100
         OR      R0, R30
         MOV     MODE_PAGE2, R0
-        MOV     PITCH2, R18
+        MOV     PITCH2, #0
 
         MOV     BANK, #1
         MOV     DXI1, #1
@@ -104,8 +103,12 @@ tm_sy_shift:
         JMP.NE  tm_sy_shift
 
 tm_row_loop:
+        LDI     R0, #0x8000
+        TST     R7, R0             ; отрицательный Y (верхний край при скролле) не отбрасываем
+        JMP.NE  tm_row_in_bounds
         CMP     R7, R13
         JMP.GT  tm_exit
+tm_row_in_bounds:
 
         MOV     R14, R3
         TST     R4, #0x0008
@@ -157,8 +160,12 @@ tm_sx_shift:
         JMP.NE  tm_sx_shift
 
 tm_col_loop:
+        LDI     R0, #0x8000
+        TST     R17, R0
+        JMP.NE  tm_col_in_bounds
         CMP     R17, R11
         JMP.GT  tm_next_row
+tm_col_in_bounds:
 
         MOV     R6, R16
         TST     R4, #0x0004

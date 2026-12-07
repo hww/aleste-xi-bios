@@ -49,6 +49,7 @@
 // aplica en el siguiente reset, como la opcion del OSD), F11 pantalla
 // completa, Pausa o Bloq Despl para y sigue (depurador).
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_syswm.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -390,6 +391,10 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     console_stdio();
 #endif
+#ifdef _WIN32
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
+#endif
+    SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
     SDL_Window* win = SDL_CreateWindow("Aleste LX", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                        320 * scale, 240 * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -449,6 +454,7 @@ int main(int argc, char** argv) {
         else insert_disk(d, f);
     };
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
+    SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
     if (debug || !breaks.empty()) { dbg.start_console(); console = true; }
     if (debug) dbg.set_paused(true);
     set_title();
@@ -456,12 +462,19 @@ int main(int argc, char** argv) {
     double emu_ms = 0;
     uint32_t last_flush = SDL_GetTicks();
     int last_title_s = 0;
-    uint32_t t0 = SDL_GetTicks();
-    double frames = 0;
     while (!quit) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) quit = true;
+            if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) { quit = true; }
+#ifdef _WIN32
+            else if (e.type == SDL_SYSWMEVENT) { UINT msg = e.syswm.msg->msg.win.msg; WPARAM wp = e.syswm.msg->msg.win.wParam; if (msg == WM_NCLBUTTONDOWN) { set_grab(false); if (wp == HTCLOSE) quit = true; } else if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE)) { quit = true; } }
+#endif
+            else if (e.type == SDL_WINDOWEVENT) {
+                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                    set_grab(false);
+                    mouse_btn = 0;
+                }
+            }
             else if (e.type == SDL_DROPFILE) {
                 std::string f = e.drop.file;
                 std::string ext = f.size() > 4 ? f.substr(f.size() - 4) : "";
@@ -471,7 +484,11 @@ int main(int argc, char** argv) {
                 SDL_free(e.drop.file);
             }
             else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
-                if (!mouse_grab) { if (e.type == SDL_MOUSEBUTTONDOWN) set_grab(true); continue; }
+                if (!mouse_grab) { if (e.type == SDL_MOUSEBUTTONDOWN) { bool in_client = true;
+#ifdef _WIN32
+POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) && ScreenToClient(hwnd, &pt) && GetClientRect(hwnd, &rc)) in_client = PtInRect(&rc, pt);
+#endif
+ if (in_client) set_grab(true); } continue; }
                 uint8_t b = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_RIGHT ? 2 :
                             e.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
                 if (e.type == SDL_MOUSEBUTTONDOWN) mouse_btn |= b; else mouse_btn &= ~b;
@@ -504,7 +521,6 @@ int main(int argc, char** argv) {
                     if (down) {
                         if (SDL_GetModState() & KMOD_SHIFT) { m.tape.eject(); printf("Tape removed\n"); set_title(); }
                         else insert_tape(choose_file("Tape (CDT / TZX)", true));
-                        t0 = SDL_GetTicks(); frames = 0;
                     }
                     continue;
                 }
@@ -518,7 +534,6 @@ int main(int argc, char** argv) {
                     if (down) {
                         if (SDL_GetModState() & KMOD_SHIFT) { m.fdc.eject(d); printf("Drive %c: empty\n", 'A' + d); set_title(); }
                         else insert_disk(d, choose_disk(d ? "Disk for drive B:" : "Disk for drive A:"));
-                        t0 = SDL_GetTicks(); frames = 0;                  // el dialogo ha parado el tiempo
                     }
                     continue;
                 }
@@ -539,38 +554,36 @@ int main(int argc, char** argv) {
             }
         }
         m.joy = read_joystick(gc, js);
-        if (!dbg.paused()) { do_typing(emu_ms); emu_ms += 1000.0 / 60.0; }
-        if (run_ms > 0 && emu_ms >= run_ms) break;           // --ms tambien con ventana (pruebas)
         if (console) dbg.poll();
         if (gdb_port) { gdb.poll(); if (gdb.kill_requested()) break; }
         if (dbg.quit_requested()) break;
-        if (!dbg.paused() && !m.run_frame()) {
-            static bool told = false;
-            if (!told) { fprintf(stderr, "Stopped: %s\n", m.stop_reason.c_str()); told = true; }
+
+        if (!dbg.paused()) {
+            do_typing(emu_ms);
+            emu_ms += 1000.0 / 60.0;
+            if (run_ms > 0 && emu_ms >= run_ms) break;
+            if (!m.run_frame()) {
+                static bool told = false;
+                if (!told) { fprintf(stderr, "Stopped: %s\n", m.stop_reason.c_str()); told = true; }
+            }
+            if (audio) {
+                auto& a = m.audio();
+                if (SDL_GetQueuedAudioSize(audio) < (uint32_t)lx::AUDIO_RATE * 2) SDL_QueueAudio(audio, a.data(), a.size() * 2);
+                a.clear();
+            } else m.audio().clear();
         }
+
         if (dbg.paused() != was_paused) { was_paused = dbg.paused(); set_title(); }
         if (SDL_GetTicks() - last_flush > 3000) { m.fdc.flush_all(); last_flush = SDL_GetTicks(); }
         if (m.tape.loaded() && m.tape_motor() && (int)(SDL_GetTicks() / 1000) != last_title_s) {
             last_title_s = SDL_GetTicks() / 1000; set_title();      // posicion de la cinta
         }
-        if (audio) {
-            auto& a = m.audio();
-            if (SDL_GetQueuedAudioSize(audio) < (uint32_t)lx::AUDIO_RATE)   // menos de ~0,25 s en cola
-                SDL_QueueAudio(audio, a.data(), a.size() * 2);
-            a.clear();
-        } else m.audio().clear();
         m.render();
         fit_texture();
         SDL_UpdateTexture(tex, nullptr, m.framebuffer(), tex_w * 4);
         SDL_RenderClear(ren);
         SDL_RenderCopy(ren, tex, nullptr, nullptr);
         SDL_RenderPresent(ren);
-        // 60 cuadros por segundo
-        frames++;
-        double target = t0 + frames * 1000.0 / 60.0;
-        int32_t wait = (int32_t)(target - SDL_GetTicks());
-        if (wait > 0) SDL_Delay(wait);
-        else if (wait < -500) { t0 = SDL_GetTicks(); frames = 0; }
     }
     if (!shot.empty()) { m.render(); save_ppm(m, shot); }
     if (audio) SDL_CloseAudioDevice(audio);

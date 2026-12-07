@@ -80,11 +80,16 @@ typedef struct {
     uint16_t _pad;
 } GpuCopyPacket;
 
-static const int8_t sin32[32] = {
-      0,   6,  12,  18,  23,  27,  30,  31,
-     32,  31,  30,  27,  23,  18,  12,   6,
-      0,  -6, -12, -18, -23, -27, -30, -31,
-    -32, -31, -30, -27, -23, -18, -12,  -6
+/* Плавный синус на 128 шагов (амплитуда -32..+32, шаг <= 1-2 пикс) */
+static const int8_t sin128[128] = {
+      0,   2,   3,   5,   6,   8,   9,  11,  12,  14,  15,  16,  18,  19,  20,  21,
+     23,  24,  25,  26,  27,  27,  28,  29,  30,  30,  31,  31,  31,  32,  32,  32,
+     32,  32,  32,  32,  31,  31,  31,  30,  30,  29,  28,  27,  27,  26,  25,  24,
+     23,  21,  20,  19,  18,  16,  15,  14,  12,  11,   9,   8,   6,   5,   3,   2,
+      0,  -2,  -3,  -5,  -6,  -8,  -9, -11, -12, -14, -15, -16, -18, -19, -20, -21,
+    -23, -24, -25, -26, -27, -27, -28, -29, -30, -30, -31, -31, -31, -32, -32, -32,
+    -32, -32, -32, -32, -31, -31, -31, -30, -30, -29, -28, -27, -27, -26, -25, -24,
+    -23, -21, -20, -19, -18, -16, -15, -14, -12, -11,  -9,  -8,  -6,  -5,  -3,  -2
 };
 
 static uint8_t          pkt_pool[64];
@@ -137,59 +142,72 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
 }
 
 static int load_table_bank_file(const char* filename, uint8_t target_page) {
-    FILE* f = fopen(filename, "rb");
-    BankHeader* hdr;
-    TableDesc* dir;
+    struct fcb fc;
     uint16_t offset = 0;
     uint16_t dir_off = 0;
     uint8_t  dir_cnt = 0;
     uint8_t  old_bank = 0;
-    size_t   nread;
+    uint16_t hdr_loaded = 0;
     uint8_t  i;
 
-    if (!f) {
-        printf("Error: Cannot open bank file '%s'\n", filename);
+    (void)filename;
+    memset(&fc, 0, sizeof(fc));
+    fc.drive = 0;
+    memcpy(fc.name, "P3DSCENE", 8);
+    memcpy(fc.ext,  "BNK", 3);
+
+    p3d_port_out(PORT_MMIO_PAGE, 0);
+    if (bdos(15, (uint16_t)&fc) == 0xFF) {
+        printf("Error: Cannot open P3DSCENE.BNK\n");
         return 0;
     }
 
-    nread = fread(io_buf, 1, 512, f);
-    if (nread < sizeof(BankHeader)) {
-        fclose(f);
+    while (hdr_loaded < 512) {
+        bdos(26, (uint16_t)(io_buf + hdr_loaded));
+        if (bdos(20, (uint16_t)&fc) != 0) break;
+        hdr_loaded += 128;
+    }
+
+    if (hdr_loaded < sizeof(BankHeader)) {
+        printf("Error: File too short\n");
         return 0;
     }
 
-    hdr = (BankHeader*)io_buf;
-    if (hdr->signature != 0x5033) {
-        printf("Error: Invalid P3 signature (0x%04X)\n", hdr->signature);
-        fclose(f);
-        return 0;
+    {
+        BankHeader* hdr = (BankHeader*)io_buf;
+        TableDesc*  dir;
+        if (hdr->signature != 0x5033) {
+            printf("Error: Invalid P3 signature (0x%04X)\n", hdr->signature);
+            return 0;
+        }
+        old_bank = hdr->bank_id;
+        dir_cnt  = hdr->dir_count;
+        dir_off  = hdr->dir_offset;
+        hdr->bank_id = target_page;
+
+        dir     = (TableDesc*)(io_buf + dir_off);
+        lyr_off = dir[DIR_LAYERS].src_offset;
+        spr_off = dir[DIR_PLAYER_SHIP].src_offset;
+        txt_off = dir[DIR_HUD_BAR].src_offset;
+
+        for (i = 0; i < dir_cnt; i++) {
+            if (dir[i].src_bank == old_bank) dir[i].src_bank = target_page;
+            if (dir[i].dst_bank == old_bank) dir[i].dst_bank = target_page;
+        }
     }
 
-    old_bank = hdr->bank_id;
-    dir_cnt  = hdr->dir_count;
-    dir_off  = hdr->dir_offset;
-    hdr->bank_id = target_page;
+    p3d_dma_copy(p3d_phys(io_buf), target_page, 0, hdr_loaded / 2);
+    offset = hdr_loaded;
 
-    dir     = (TableDesc*)(io_buf + dir_off);
-    lyr_off = dir[DIR_LAYERS].src_offset;
-    spr_off = dir[DIR_PLAYER_SHIP].src_offset;
-    txt_off = dir[DIR_HUD_BAR].src_offset;
-
-    for (i = 0; i < dir_cnt; i++) {
-        if (dir[i].src_bank == old_bank) dir[i].src_bank = target_page;
-        if (dir[i].dst_bank == old_bank) dir[i].dst_bank = target_page;
+    while (1) {
+        bdos(26, (uint16_t)io_buf);
+        if (bdos(20, (uint16_t)&fc) != 0) break;
+        p3d_dma_copy(p3d_phys(io_buf), target_page, offset, 64);
+        offset += 128;
     }
 
-    p3d_dma_copy(p3d_phys(io_buf), target_page, offset, (uint16_t)((nread + 1) / 2));
-    offset += (uint16_t)nread;
-
-    while ((nread = fread(io_buf, 1, 512, f)) > 0) {
-        p3d_dma_copy(p3d_phys(io_buf), target_page, offset, (uint16_t)((nread + 1) / 2));
-        offset += (uint16_t)nread;
-    }
-    fclose(f);
-
-    printf("Loaded '%s' (%u bytes) into page 0x%02X\n", filename, offset, target_page);
+    bdos(16, (uint16_t)&fc);
+    printf("Loaded P3DSCENE.BNK (%u bytes) into page 0x%02X\n", offset, target_page);
     return 1;
 }
 
@@ -204,9 +222,32 @@ int main(void) {
     }
 
     printf("1. Loading GPU firmware...\n");
-    p3d_gpu_start(p3d_phys((const void*)pk_p3de));
-    st = p3d_gpu_wait();
-    if (st & 0x7F) return 1;
+    {
+        uint16_t total_words = pk_p3de[0];
+        uint16_t rom_addr    = pk_p3de[1];
+        uint16_t entry       = pk_p3de[2];
+        const uint16_t* code = &pk_p3de[3];
+        uint16_t sent = 0;
+
+        while (sent < total_words) {
+            uint16_t chunk = total_words - sent;
+            uint16_t* pkt  = (uint16_t*)io_buf;
+            if (chunk > 240) chunk = 240;
+
+            pkt[0] = chunk;
+            pkt[1] = rom_addr + (sent >> 1);
+            pkt[2] = (sent + chunk >= total_words) ? entry : 0xFFFF;
+            memcpy(&pkt[3], code + sent, chunk * 2);
+
+            p3d_gpu_start(p3d_phys(io_buf));
+            st = p3d_gpu_wait();
+            if (st & 0x7F) {
+                printf("FW chunk err: %u\n", st & 0x7F);
+                return 1;
+            }
+            sent += chunk;
+        }
+    }
 
     call_pkt = (GpuShaderPacket*)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
@@ -236,6 +277,8 @@ int main(void) {
     {
         uint16_t tick = 0;
         uint32_t score = 1200;
+        int16_t  bg_y = 0, fg_y = 0;
+        int16_t  sc[2];
         Sprite   ship;
         char     hud_str[28];
 
@@ -243,37 +286,31 @@ int main(void) {
         ship.arg    = 0;
 
         while (1) {
-            p3d_port_out(PORT_MMIO_PAGE, 0);
+            p3d_vblank_wait();
             if (bdos(6, 0xFF) != 0) break;
 
-            p3d_vblank_wait();
+            /* 1. Дальний слой BG: медленный скролл (1 пикс/кадр) + лёгкое покачивание */
+            bg_y += 1;
+            sc[0] = 64 + (sin128[(tick >> 1) & 127] >> 1);
+            sc[1] = bg_y;
+            memcpy(io_buf, sc, sizeof(sc));
+            p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 12, 2);
 
-            /* 1. Дальний слой BG (медленный: скорость 1) */
-            {
-                int16_t sc[2];
-                sc[0] = (64 + sin32[(tick >> 3) & 31]) & 0x1FF;
-                sc[1] = (tick) & 0xFF;
-                memcpy(io_buf, sc, sizeof(sc));
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 12, 2);
-            }
+            /* 2. Ближний слой FG: быстрый скролл (2 пикс/кадр) + глубокий параллакс по X */
+            fg_y += 2;
+            sc[0] = 64 + sin128[tick & 127];
+            sc[1] = fg_y;
+            memcpy(io_buf, sc, sizeof(sc));
+            p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 32 + 12, 2);
 
-            /* 2. Ближний слой FG (быстрый: скорость 3 — параллакс) */
-            {
-                int16_t sc[2];
-                sc[0] = (64 + sin32[(tick >> 2) & 31] * 2) & 0x1FF;
-                sc[1] = (tick * 3) & 0xFF;
-                memcpy(io_buf, sc, sizeof(sc));
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 32 + 12, 2);
-            }
-
-            /* 3. Движение корабля + анимация пламени сопла */
-            ship.x     = 160 + sin32[(tick >> 1) & 31] * 2;
-            ship.y     = 110 + sin32[((tick >> 1) + 8) & 31];
-            ship.frame = 1 + ((tick >> 1) & 3);
+            /* 3. Плавный полёт истребителя по восьмёрке + пульсация сопла */
+            ship.x     = 160 + (sin128[tick & 127] * 2);
+            ship.y     = 110 + (sin128[((tick << 1) + 32) & 127] >> 1);
+            ship.frame = 1 + ((tick >> 2) & 3);
             memcpy(io_buf, &ship, sizeof(ship));
             p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, spr_off, sizeof(ship) / 2);
 
-            /* 4. Счётчик очков в HUD */
+            /* 4. Обновляем счётчик очков в HUD каждые 4 кадра */
             if ((tick & 3) == 0) {
                 score += 10;
                 sprintf(hud_str, "ALESTE LX  SCORE %06lu ", score);
@@ -284,7 +321,7 @@ int main(void) {
                 p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 24);
             }
 
-            /* 5. Рендер кадра (2 слоя параллакса + спрайт + HUD) */
+            /* 5. Рендер всех слоёв на GPU */
             memset(&args, 0, sizeof(args));
             args.viewport = VP_MAIN;
             p3d_call(SH_CLEAR, &args);
@@ -295,7 +332,7 @@ int main(void) {
             args.first    = 0;
             args.count    = 2;
             p3d_call(SH_LAYERS, &args);
-
+            
             memset(&args, 0, sizeof(args));
             args.table    = DIR_PLAYER_SHIP;
             args.viewport = VP_MAIN;
@@ -309,7 +346,6 @@ int main(void) {
             args.count    = 24;
             args.param    = ((uint16_t)180 << 8) | 64;
             p3d_call(SH_TEXT, &args);
-
             tick++;
         }
     }
