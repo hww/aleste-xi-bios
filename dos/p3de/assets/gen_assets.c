@@ -149,6 +149,33 @@ static void make_ship(void) {
     free(img);
 }
 
+/* Новый спрайт-лист вражеского дрона (4 кадра 16x16 = 64x16) */
+static void make_enemy(void) {
+    const unsigned W = 64, H = 16;
+    uint8_t *img = calloc(W * H, 1);
+    static const uint8_t core_cols[4] = { 9, 10, 11, 14 };
+
+    for (unsigned f = 0; f < 4; f++) {
+        unsigned ox = f * 16;
+        for (int y = 2; y <= 13; y++) {
+            for (int x = 2; x <= 13; x++) {
+                int dx = x - 8, dy = y - 8;
+                int adx = dx < 0 ? -dx : dx;
+                int ady = dy < 0 ? -dy : dy;
+                if (adx + ady <= 6 && adx <= 5 && ady <= 5) {
+                    uint8_t c = 8; /* тёмно-красный корпус */
+                    if (adx + ady == 6 || adx == 5 || ady == 5) c = 5; /* металлическая кромка */
+                    else if (adx <= 2 && ady <= 2) c = core_cols[f];    /* пульсирующее ядро */
+                    img[y * W + ox + x] = c;
+                }
+            }
+        }
+    }
+
+    save_indexed_png("enemy/enemy_sheet.png", img, W, H);
+    free(img);
+}
+
 static void make_font(void) {
     const unsigned W = 128, H = 32;
     uint8_t *img = calloc(W * H, 1);
@@ -196,6 +223,7 @@ int main(void) {
     make_bg();
     make_fg();
     make_ship();
+    make_enemy();
     make_font();
     return 0;
 }

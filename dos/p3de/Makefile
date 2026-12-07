@@ -24,7 +24,7 @@ GENASS     := $(BUILD_DIR)/gen_assets
 ASSETS_DIR := assets
 ASSETS_OUT := $(ASSETS_DIR)/build
 SCENE_BNK  := $(ASSETS_OUT)/p3dscene.bnk
-SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png $(ASSETS_DIR)/fg/fg_art.png $(ASSETS_DIR)/ship/ship_sheet.png $(ASSETS_DIR)/hud/font8x8.png
+SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png $(ASSETS_DIR)/fg/fg_art.png $(ASSETS_DIR)/ship/ship_sheet.png $(ASSETS_DIR)/enemy/enemy_sheet.png $(ASSETS_DIR)/hud/font8x8.png
 .PHONY: all clean assets dump FORCE
 
 all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(SCENE_COM)
@@ -45,7 +45,7 @@ $(P3PACK): $(OUT_VECH) FORCE ; $(MAKE) -C $(P3PACK_DIR)
 
 $(GENASS): $(ASSETS_DIR)/gen_assets.c $(P3PACK_DIR)/depts/lodepng.c | $(BUILD_DIR) ; $(HOST_CC) -O2 -I$(P3PACK_DIR)/depts $^ -o $@
 
-$(SCENE_PNGS): $(GENASS) ; mkdir -p $(ASSETS_DIR)/fg && cd $(ASSETS_DIR) && ../$(GENASS)
+$(SCENE_PNGS): $(GENASS) ; mkdir -p $(ASSETS_DIR)/fg $(ASSETS_DIR)/enemy && cd $(ASSETS_DIR) && ../$(GENASS)
 
 assets: $(SCENE_BNK)
 

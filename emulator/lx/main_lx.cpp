@@ -462,6 +462,7 @@ int main(int argc, char** argv) {
     double emu_ms = 0;
     uint32_t last_flush = SDL_GetTicks();
     int last_title_s = 0;
+    uint64_t vblank_count = 0;
     while (!quit) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -558,9 +559,14 @@ POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) 
         if (gdb_port) { gdb.poll(); if (gdb.kill_requested()) break; }
         if (dbg.quit_requested()) break;
 
-        if (!dbg.paused()) {
+        SDL_DisplayMode dm{};
+        int disp_idx = SDL_GetWindowDisplayIndex(win);
+        int mon_hz = (disp_idx >= 0 && SDL_GetCurrentDisplayMode(disp_idx, &dm) == 0 && dm.refresh_rate > 0) ? dm.refresh_rate : 60;
+        int vsync_div = (mon_hz >= 90) ? ((mon_hz + 30) / 60) : 1;
+        double emu_hz = (double)mon_hz / vsync_div;
+        if (!dbg.paused() && (vblank_count % vsync_div == 0)) {
             do_typing(emu_ms);
-            emu_ms += 1000.0 / 60.0;
+            emu_ms += 1000.0 / emu_hz;
             if (run_ms > 0 && emu_ms >= run_ms) break;
             if (!m.run_frame()) {
                 static bool told = false;
@@ -572,6 +578,7 @@ POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) 
                 a.clear();
             } else m.audio().clear();
         }
+        vblank_count++;
 
         if (dbg.paused() != was_paused) { was_paused = dbg.paused(); set_title(); }
         if (SDL_GetTicks() - last_flush > 3000) { m.fdc.flush_all(); last_flush = SDL_GetTicks(); }

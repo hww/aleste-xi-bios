@@ -1,4 +1,4 @@
-/* p3dscene.c — Загрузка и рендеринг скомпилированного Table Bank (P3DSCENE.BNK) */
+/* p3dscene.c — Демонстрация P3D: 2 слоя параллакса + истребитель + 64 врага + HUD */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +12,7 @@
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE    0xC6
 #define FB_PAGE       0xC5
+#define ENEMY_COUNT   64
 
 typedef struct {
     uint16_t signature;
@@ -80,7 +81,6 @@ typedef struct {
     uint16_t _pad;
 } GpuCopyPacket;
 
-/* Плавный синус на 128 шагов (амплитуда -32..+32, шаг <= 1-2 пикс) */
 static const int8_t sin128[128] = {
       0,   2,   3,   5,   6,   8,   9,  11,  12,  14,  15,  16,  18,  19,  20,  21,
      23,  24,  25,  26,  27,  27,  28,  29,  30,  30,  31,  31,  31,  32,  32,  32,
@@ -101,7 +101,14 @@ static uint8_t* io_buf;
 
 static uint16_t lyr_off;
 static uint16_t spr_off;
+static uint16_t enm_off;
 static uint16_t txt_off;
+
+/* Состояния 64 врагов */
+static int16_t enm_base_x[ENEMY_COUNT];
+static int16_t enm_y[ENEMY_COUNT];
+static uint8_t enm_phase[ENEMY_COUNT];
+static uint8_t enm_speed[ENEMY_COUNT];
 
 static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
     uint8_t st;
@@ -188,6 +195,7 @@ static int load_table_bank_file(const char* filename, uint8_t target_page) {
         dir     = (TableDesc*)(io_buf + dir_off);
         lyr_off = dir[DIR_LAYERS].src_offset;
         spr_off = dir[DIR_PLAYER_SHIP].src_offset;
+        enm_off = dir[DIR_ENEMY_SWARM].src_offset;
         txt_off = dir[DIR_HUD_BAR].src_offset;
 
         for (i = 0; i < dir_cnt; i++) {
@@ -257,6 +265,14 @@ int main(void) {
         return 1;
     }
 
+    /* Инициализируем 64 врага с разными начальными координатами, фазами и скоростями */
+    for (i = 0; i < ENEMY_COUNT; i++) {
+        enm_base_x[i] = 36 + ((i * 43) % 248);
+        enm_y[i]      = -16 - (int16_t)((i * 19) % 220);
+        enm_phase[i]  = (uint8_t)(i * 11);
+        enm_speed[i]  = (uint8_t)(1 + (i % 3));
+    }
+
     printf("3. Switching video mode and rendering scene...\n");
     for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
     p3d_vblank_wait();
@@ -268,6 +284,7 @@ int main(void) {
     p3d_pal_set(3,  0x36B);
     p3d_pal_set(6,  0xEFF);
     p3d_pal_set(7,  0xEFF);
+    p3d_pal_set(8,  0x912);
     p3d_pal_set(9,  0xE32);
     p3d_pal_set(10, 0xF92);
     p3d_pal_set(11, 0xFE5);
@@ -287,73 +304,92 @@ int main(void) {
 
         while (1) {
             p3d_vblank_wait();
-            if (bdos(6, 0xFF) != 0) break;
 
-            /* 1. Дальний слой BG: медленный скролл (1 пикс/кадр) + лёгкое покачивание */
+            /* 1. Дальний слой BG */
             bg_y += 1;
             sc[0] = 64 + (sin128[(tick >> 1) & 127] >> 1);
             sc[1] = bg_y;
             memcpy(io_buf, sc, sizeof(sc));
             p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 12, 2);
 
-            /* 2. Ближний слой FG: быстрый скролл (2 пикс/кадр) + глубокий параллакс по X */
+            /* 2. Ближний слой FG */
             fg_y += 2;
             sc[0] = 64 + sin128[tick & 127];
             sc[1] = fg_y;
             memcpy(io_buf, sc, sizeof(sc));
             p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, lyr_off + 32 + 12, 2);
 
-            /* 3. Плавный полёт истребителя по восьмёрке + пульсация сопла */
+            /* 3. Истребитель игрока */
             ship.x     = 160 + (sin128[tick & 127] * 2);
-            ship.y     = 110 + (sin128[((tick << 1) + 32) & 127] >> 1);
+            ship.y     = 155 + (sin128[((tick << 1) + 32) & 127] >> 2);
             ship.frame = 1 + ((tick >> 2) & 3);
             memcpy(io_buf, &ship, sizeof(ship));
             p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, spr_off, sizeof(ship) / 2);
 
-            /* 4. Обновляем счётчик очков в HUD каждые 4 кадра */
-            if ((tick & 3) == 0) {
-                score += 10;
-                sprintf(hud_str, "ALESTE LX  SCORE %06lu ", score);
-                for (i = 0; i < 24; i++) {
-                    io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
-                    io_buf[i * 2 + 1] = 0xF0;
-                }
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 24);
-            }
+            /* 4. Обновляем 64 врага за один пакетный DMA (512 байт = 256 слов) */
+            {
+                Sprite* swarm = (Sprite*)io_buf;
+                for (i = 0; i < ENEMY_COUNT; i++) {
+                    uint8_t ph = (uint8_t)(enm_phase[i] + (tick << (i & 1)));
+                    enm_y[i] += enm_speed[i];
+                    if (enm_y[i] > 210) {
+                        enm_y[i] = -16;
 
-            /* 5. Рендер всех слоёв на GPU */
-            memset(&args, 0, sizeof(args));
-            args.viewport = VP_MAIN;
-            p3d_call(SH_CLEAR, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table    = DIR_LAYERS;
-            args.viewport = VP_MAIN;
-            args.first    = 0;
-            args.count    = 2;
-            p3d_call(SH_LAYERS, &args);
-            
-            memset(&args, 0, sizeof(args));
-            args.table    = DIR_PLAYER_SHIP;
-            args.viewport = VP_MAIN;
-            args.first    = 0;
-            args.count    = 1;
-            p3d_call(SH_SPRITES, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table    = DIR_HUD_BAR;
-            args.viewport = VP_MAIN;
-            args.count    = 24;
-            args.param    = ((uint16_t)180 << 8) | 64;
-            p3d_call(SH_TEXT, &args);
-            tick++;
-        }
-    }
-
-    p3d_port_out(PORT_MMIO_PAGE, 0);
-    p3d_vblank_wait();
-    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
-    return 0;
+enm_base_x[i] = 36 + (((uint16_t)tick * 13 + i * 37) % 248);
+}
+swarm[i].x      = enm_base_x[i] + sin128[ph & 127];
+swarm[i].y      = enm_y[i];
+swarm[i].frame  = 1 + (((tick >> 2) + i) & 3);
+swarm[i].shader = SH_SPRITES;
+swarm[i].arg    = 0;
+}
+p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, enm_off, (ENEMY_COUNT * sizeof(Sprite)) / 2);
+}
+/* 5. Счётчик очков в HUD */
+if ((tick & 3) == 0) {
+score += 10;
+sprintf(hud_str, "ALESTE LX  SCORE %06lu ", score);
+for (i = 0; i < 24; i++) {
+io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
+io_buf[i * 2 + 1] = 0xF0;
+}
+p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 24);
+}
+/* 6. Рендер кадра на GPU */
+memset(&args, 0, sizeof(args));
+args.viewport = VP_MAIN;
+p3d_call(SH_CLEAR, &args);
+memset(&args, 0, sizeof(args));
+args.table    = DIR_LAYERS;
+args.viewport = VP_MAIN;
+args.first    = 0;
+args.count    = 2;
+p3d_call(SH_LAYERS, &args);
+memset(&args, 0, sizeof(args));
+args.table    = DIR_ENEMY_SWARM;
+args.viewport = VP_MAIN;
+args.first    = 0;
+args.count    = ENEMY_COUNT;
+p3d_call(SH_SPRITES, &args);
+memset(&args, 0, sizeof(args));
+args.table    = DIR_PLAYER_SHIP;
+args.viewport = VP_MAIN;
+args.first    = 0;
+args.count    = 1;
+p3d_call(SH_SPRITES, &args);
+memset(&args, 0, sizeof(args));
+args.table    = DIR_HUD_BAR;
+args.viewport = VP_MAIN;
+args.count    = 24;
+args.param    = ((uint16_t)180 << 8) | 64;
+p3d_call(SH_TEXT, &args);
+tick++;
+}
+}
+p3d_port_out(PORT_MMIO_PAGE, 0);
+p3d_vblank_wait();
+for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
+p3d_port_out(PORT_MMIO_PAGE, 0);
+return 0;
 }

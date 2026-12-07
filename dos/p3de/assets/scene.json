@@ -13,7 +13,8 @@
     "bg/bg.json",
     "ship/ship.json",
     "hud/hud.json",
-    "fg/fg.json"
+    "fg/fg.json",
+    "enemy/enemy.json"
   ],
 
   "layers": [
