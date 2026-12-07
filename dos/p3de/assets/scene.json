@@ -12,10 +12,13 @@
   "include": [
     "bg/bg.json",
     "ship/ship.json",
-    "hud/hud.json"
+    "hud/hud.json",
+    "fg/fg.json"
   ],
 
   "layers": [
-    { "name": "BG", "viewport": "MAIN", "map": "LEVEL_BG", "shader": "TILEMAP" }
+    { "name": "BG", "viewport": "MAIN", "map": "LEVEL_BG", "shader": "TILEMAP", "wrap_x": true, "wrap_y": true },
+    { "name": "FG", "viewport": "MAIN", "map": "LEVEL_FG", "shader": "TILEMAP", "wrap_x": true, "wrap_y": true }
   ]
+
 }

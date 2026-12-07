@@ -1,0 +1,7 @@
+{
+  "type": "tilemap",
+  "name": "LEVEL_FG",
+  "source_image": "fg_art.png",
+  "tile_w": 16,
+  "tile_h": 16
+}
