@@ -1,39 +1,40 @@
 ; ============================================================================
-; vec_table.asm — Shader Vector Table (0x0000..0x001F)
+; vec_table.asm — Shader Vector Table (0x0020..0x003F)
 ; Direct jump-only target for loader packet {0, shader_id}
+; Exported symbols with '__' prefix are extracted automatically by geninc.
 ; ============================================================================
 .org 0x0020
 
 vec_table:
-        JMP     epilogue_done           ; ID 0: hardware reset / packet loader
-        JMP     sh_clear                ; ID 1: CLEAR
-        JMP     sh_copy                 ; ID 2: COPY
-        JMP     sh_blend_lut            ; ID 3: BUILD_BLEND_LUT
-        JMP     sh_layers               ; ID 4: LAYERS
-        JMP     sh_sprites              ; ID 5: SPRITES
-        JMP     sh_text                 ; ID 6: TEXT
-        JMP     sh_particles            ; ID 7: PARTICLES (extension)
-        JMP     epilogue_done           ; ID 8: CALC_PARALLAX (reserved)
-        JMP     epilogue_done           ; ID 9: CALC_SHIFT_TABLE (reserved)
-        JMP     epilogue_done           ; ID 10: CALC_CAMERA (reserved)
-        JMP     epilogue_done           ; ID 11: BUILD_DRAW_LIST (reserved)
-        JMP     epilogue_done           ; ID 12: reserved
-        JMP     epilogue_done           ; ID 13: reserved
-        JMP     epilogue_done           ; ID 14: reserved
-        JMP     epilogue_done           ; ID 15: reserved
-        JMP     sh_tilemap              ; ID 16: TILEMAP (layer shader, called by sh_layers)
-        JMP     sh_bitmap               ; ID 17: BITMAP (layer shader, called by sh_layers)
-        JMP     sh_floor                ; ID 18: FLOOR / Mode 7 (layer shader, called by sh_layers)
-        JMP     sh_dbg_line             ; ID 19
-        JMP     epilogue_done           ; ID 20
-        JMP     epilogue_done           ; ID 21
-        JMP     epilogue_done           ; ID 22
-        JMP     epilogue_done           ; ID 23
-        JMP     epilogue_done           ; ID 24
-        JMP     epilogue_done           ; ID 25
-        JMP     epilogue_done           ; ID 26
-        JMP     epilogue_done           ; ID 27
-        JMP     epilogue_done           ; ID 28
-        JMP     epilogue_done           ; ID 29
-        JMP     epilogue_done           ; ID 30
-        JMP     epilogue_done           ; ID 31
+__SH_NOP:               JMP     epilogue_done           ; 0x0020: hardware reset / packet loader
+__SH_CLEAR:             JMP     sh_clear                ; 0x0021: CLEAR
+__SH_COPY:              JMP     sh_copy                 ; 0x0022: COPY
+__SH_BLEND_LUT:         JMP     sh_blend_lut            ; 0x0023: BUILD_BLEND_LUT
+__SH_LAYERS:            JMP     sh_layers               ; 0x0024: LAYERS
+__SH_SPRITES:           JMP     sh_sprites              ; 0x0025: SPRITES
+__SH_TEXT:              JMP     sh_text                 ; 0x0026: TEXT
+__SH_PARTICLES:         JMP     sh_particles            ; 0x0027: PARTICLES (extension)
+__SH_CALC_PARALLAX:     JMP     epilogue_done           ; 0x0028: CALC_PARALLAX (reserved)
+__SH_CALC_SHIFT_TABLE:  JMP     epilogue_done           ; 0x0029: CALC_SHIFT_TABLE (reserved)
+__SH_CALC_CAMERA:       JMP     epilogue_done           ; 0x002A: CALC_CAMERA (reserved)
+__SH_BUILD_DRAW_LIST:   JMP     epilogue_done           ; 0x002B: BUILD_DRAW_LIST (reserved)
+                        JMP     epilogue_done           ; 0x002C: reserved
+                        JMP     epilogue_done           ; 0x002D: reserved
+                        JMP     epilogue_done           ; 0x002E: reserved
+                        JMP     epilogue_done           ; 0x002F: reserved
+__SH_TILEMAP:           JMP     sh_tilemap              ; 0x0030: TILEMAP (layer shader, called by sh_layers)
+__SH_BITMAP:            JMP     sh_bitmap               ; 0x0031: BITMAP (layer shader, called by sh_layers)
+__SH_FLOOR:             JMP     sh_floor                ; 0x0032: FLOOR / Mode 7 (layer shader, called by sh_layers)
+__SH_DBG_LINE:          JMP     sh_dbg_line             ; 0x0033: DBG_LINE
+                        JMP     epilogue_done           ; 0x0034
+                        JMP     epilogue_done           ; 0x0035
+                        JMP     epilogue_done           ; 0x0036
+                        JMP     epilogue_done           ; 0x0037
+                        JMP     epilogue_done           ; 0x0038
+                        JMP     epilogue_done           ; 0x0039
+                        JMP     epilogue_done           ; 0x003A
+                        JMP     epilogue_done           ; 0x003B
+                        JMP     epilogue_done           ; 0x003C
+                        JMP     epilogue_done           ; 0x003D
+                        JMP     epilogue_done           ; 0x003E
+                        JMP     epilogue_done           ; 0x003F

@@ -73,7 +73,7 @@ EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists
 # ------------------------------------------------------------------------------
 # Primary Phony Targets
 # ------------------------------------------------------------------------------
-.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess debug_vbuf
+.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess debug_vbuf p3pack
 
 all: rom dos
 
@@ -110,6 +110,9 @@ tools:
 
 inc: tools
 	$(MAKE) -C inc
+
+p3pack:
+	$(MAKE) -C tools/p3pack
 
 $(GPU_ASM_BIN): $(wildcard $(GPU_DEPS_DIR)/tools/*.cpp $(GPU_DEPS_DIR)/tools/*.h)
 	$(MAKE) -C $(GPU_DEPS_DIR) asm
@@ -153,3 +156,4 @@ clean:
 	$(MAKE) -C dos clean
 	$(MAKE) -C inc clean
 	$(MAKE) -C tools clean
+	$(MAKE) -C p3pack clean

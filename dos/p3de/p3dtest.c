@@ -3,23 +3,23 @@
 #include <string.h>
 #include <stdint.h>
 #include "p3d_hw.h"
-#include "build/pk_p3de.h"
+#include "p3d_shaders.h"
+#include "pk_p3de.h"
 
-#define VEC_BASE      0x0020
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE    0xC6
 #define FB_PAGE       0xC5
-
-#define SH_CLEAR      1
-#define SH_COPY       2
-#define SH_SPRITES    5
-#define SH_TEXT       6
 
 #define TBL_VIEWPORTS 1
 #define TBL_SPRITES   3
 #define TBL_FRAMES    4
 #define TBL_TEXT      8
 #define TBL_FONT      9
+
+#define DMA_UPLOAD(src, bank, off, bytes) do { \
+    memcpy(dma_buf, (src), (bytes)); \
+    p3d_dma_copy(p3d_phys(dma_buf), (bank), (off), ((bytes) + 1) / 2); \
+} while (0)
 
 typedef struct {
     uint16_t signature;
@@ -112,7 +112,7 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
     uint8_t st;
     call_pkt->load_words      = sizeof(GpuArgs) / 2;
     call_pkt->load_addr       = ARGS_ROM_ADDR;
-    call_pkt->entry_addr      = VEC_BASE + shader_id;
+    call_pkt->entry_addr      = shader_id;
     call_pkt->args            = *args;
     call_pkt->args.fb_page    = FB_PAGE;
     call_pkt->args.table_page = TABLE_PAGE;
@@ -130,7 +130,7 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
     GpuCopyPacket* cp = (GpuCopyPacket*)call_pkt;
     cp->load_words = 6;
     cp->load_addr  = ARGS_ROM_ADDR;
-    cp->entry_addr = VEC_BASE + SH_COPY;
+    cp->entry_addr = SH_COPY;
     cp->src_bank   = (uint8_t)(src_phys >> 16);
     cp->src_offset = (uint16_t)(src_phys & 0xFFFF);
     cp->dst_bank   = dst_bank;
@@ -151,6 +151,9 @@ int main(void) {
     uint8_t i, st;
     GpuArgs args;
 
+    static uint8_t dma_pool[2048];
+    uint8_t* dma_buf = (uint8_t*)(((uint16_t)dma_pool + 1) & ~1);
+
     static const uint8_t spr_gfx[64] = {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00,
         0x00,0x0F,0x0C,0x0C,0x0C,0x0C,0x0F,0x00,
@@ -161,6 +164,10 @@ int main(void) {
         0x00,0x0F,0x0C,0x0C,0x0C,0x0C,0x0F,0x00,
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00
     };
+
+    if (((uint16_t)dma_buf & 0x3FFF) + 1024 > 0x4000) {
+        dma_buf += 1024;
+    }
 
     printf("1. Loading firmware...\n");
     {
@@ -197,7 +204,7 @@ int main(void) {
         hdr.remap_tbl   = 0xFF;
         hdr.blend_tbl   = 0xFF;
         hdr.shaders_tbl = 0xFF;
-        p3d_dma_copy(p3d_phys(&hdr), TABLE_PAGE, 0x0000, sizeof(hdr) / 2);
+        DMA_UPLOAD(&hdr, TABLE_PAGE, 0x0000, sizeof(hdr));
 
         memset(dir, 0, sizeof(dir));
         /* 0: VIEWPORTS */
@@ -222,20 +229,20 @@ int main(void) {
         /* 4: FRAMES */
         dir[4].kind = TBL_FRAMES; dir[4].count = 2;
         dir[4].src_bank = TABLE_PAGE; dir[4].src_offset = 0x0620;
-        p3d_dma_copy(p3d_phys(dir), TABLE_PAGE, 0x0020, sizeof(dir) / 2);
+        DMA_UPLOAD(dir, TABLE_PAGE, 0x0020, sizeof(dir));
 
         memset(&vp, 0, sizeof(vp));
         vp.min_x = 0; vp.max_x = 319;
         vp.min_y = 0; vp.max_y = 199;
         vp.flags = 0x01;
         vp.bg_color = 0x01;
-        p3d_dma_copy(p3d_phys(&vp), TABLE_PAGE, 0x0200, sizeof(vp) / 2);
+        DMA_UPLOAD(&vp, TABLE_PAGE, 0x0200, sizeof(vp));
 
         /* TEXT Buffer: char + attr [fg:4 | bg:4] */
         txt[0]='A'; txt[1]=0xF0; txt[2]='L'; txt[3]=0xF0; txt[4]='E'; txt[5]=0xF0;
         txt[6]='S'; txt[7]=0xF0; txt[8]='T'; txt[9]=0xF0; txt[10]='E'; txt[11]=0xF0;
         txt[12]=' '; txt[13]=0x00; txt[14]='L'; txt[15]=0xE0; txt[16]='X'; txt[17]=0xE0;
-        p3d_dma_copy(p3d_phys(txt), TABLE_PAGE, 0x0300, sizeof(txt) / 2);
+        DMA_UPLOAD(txt, TABLE_PAGE, 0x0300, sizeof(txt));
 
         /* FONT 1bpp Glyphs (ASCII 0x20..0x5F) */
         memset(fnt, 0, sizeof(fnt));
@@ -245,18 +252,18 @@ int main(void) {
         memcpy(fnt + ('S' - 0x20)*8, "\x3C\x66\x60\x3C\x06\x66\x3C\x00", 8);
         memcpy(fnt + ('T' - 0x20)*8, "\x7E\x18\x18\x18\x18\x18\x18\x00", 8);
         memcpy(fnt + ('X' - 0x20)*8, "\x66\x66\x3C\x18\x3C\x66\x66\x00", 8);
-        p3d_dma_copy(p3d_phys(fnt), TABLE_PAGE, 0x0400, sizeof(fnt) / 2);
+        DMA_UPLOAD(fnt, TABLE_PAGE, 0x0400, sizeof(fnt));
 
         memset(&spr, 0, sizeof(spr));
         spr.x = 160; spr.y = 100; spr.frame = 1; spr.shader = SH_SPRITES;
-        p3d_dma_copy(p3d_phys(&spr), TABLE_PAGE, 0x0600, sizeof(spr) / 2);
+        DMA_UPLOAD(&spr, TABLE_PAGE, 0x0600, sizeof(spr));
 
         memset(frm, 0, sizeof(frm));
         frm[1].offset = 0x0700; frm[1].stride = 8;
         frm[1].w = 8; frm[1].h = 8; frm[1].ax = 4; frm[1].ay = 4;
-        p3d_dma_copy(p3d_phys(frm), TABLE_PAGE, 0x0620, sizeof(frm) / 2);
+        DMA_UPLOAD(frm, TABLE_PAGE, 0x0620, sizeof(frm));
 
-        p3d_dma_copy(p3d_phys(spr_gfx), TABLE_PAGE, 0x0700, sizeof(spr_gfx) / 2);
+        DMA_UPLOAD(spr_gfx, TABLE_PAGE, 0x0700, sizeof(spr_gfx));
     }
 
     printf("3. Switching video mode and rendering...\n");
@@ -269,7 +276,7 @@ int main(void) {
     memset(&args, 0, sizeof(args));
     args.viewport = 0;
     p3d_call(SH_CLEAR, &args);
-    p3d_call(19, &args);
+    p3d_call(SH_DBG_LINE, &args);
 
     args.table = 3;
     args.count = 1;
@@ -280,12 +287,14 @@ int main(void) {
     args.table    = 1;
     args.viewport = 0;
     args.count    = 9;
-    args.param    = (40 << 8) | 124;
+    args.param    = ((uint16_t)40 << 8) | 124;
     p3d_call(SH_TEXT, &args);
 
+    p3d_port_out(PORT_MMIO_PAGE, 0); /* возвращаем MMIO страницу на PIC/систему перед опросом клавиатуры */
     getchar();
     p3d_vblank_wait();
     for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
     p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
+    p3d_port_out(PORT_MMIO_PAGE, 0);
     return 0;
 }

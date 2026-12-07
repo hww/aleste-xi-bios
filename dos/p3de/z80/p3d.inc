@@ -1,6 +1,7 @@
 ; ============================================================================
 ; p3d.inc — LX-GPU Hardware Ports & P3D Engine Constants (Z80, Revision 7)
 ; ============================================================================
+        INCLUDE "p3de_vec.inc"              ; автосгенерированные __SH_* из gpu/main.asm
 
 ; --- GPU MMIO / I/O Port Offsets (base port is platform-defined, e.g. 0xF0) ---
 GPU_PORT_BASE   EQU     0xF0
@@ -19,18 +20,19 @@ GPU_CMD_RESET   EQU     0x02
 GPU_ST_HALT     EQU     0x80                ; bit 7: 1 when GPU is idle or halted on error
 GPU_ST_ERR_MASK EQU     0x7F                ; bits 6..0: 0=OK, 1=WRERR, 2=IDXOVF, 3=BADFMT, 5=WBWDT
 
-; --- Shader IDs (must match gpu/vec_table.asm) ---
-SH_NOP          EQU     0
-SH_CLEAR        EQU     1
-SH_COPY         EQU     2
-SH_BLEND_LUT    EQU     3
-SH_LAYERS       EQU     4
-SH_SPRITES      EQU     5
-SH_TEXT         EQU     6
-SH_PARTICLES    EQU     7
-SH_TILEMAP      EQU     16
-SH_BITMAP       EQU     17
-SH_FLOOR        EQU     18
+
+; --- Shader IDs (алиасы на автосгенерированные __SH_* из таблицы векторов) ---
+SH_NOP          EQU     __SH_NOP
+SH_CLEAR        EQU     __SH_CLEAR
+SH_COPY         EQU     __SH_COPY
+SH_BLEND_LUT    EQU     __SH_BLEND_LUT
+SH_LAYERS       EQU     __SH_LAYERS
+SH_SPRITES      EQU     __SH_SPRITES
+SH_TEXT         EQU     __SH_TEXT
+SH_PARTICLES    EQU     __SH_PARTICLES
+SH_TILEMAP      EQU     __SH_TILEMAP
+SH_BITMAP       EQU     __SH_BITMAP
+SH_FLOOR        EQU     __SH_FLOOR
 
 ; --- TableKind IDs ---
 TBL_VIEWPORTS   EQU     1

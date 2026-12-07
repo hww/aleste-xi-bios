@@ -43,7 +43,7 @@ DISK_A_EXEC = \
 	test/gpu/GPUSPR.COM test/gpu/GPUTEST.COM \
 	test/mag/MAG.COM \
 	demo/GPUDEMO.COM demo/GPUDEMO2.COM \
-	p3de/P3DTEST.COM \
+	p3de/P3DTEST.COM p3de/P3DSCENE.COM p3de/P3DSCENE.BNK \
 	$(SYS_COMS) \
 	test/sys/FDCINT.COM test/sys/SYSTEST.COM test/sys/TIMTEST.COM test/sys/VBTEST.COM \
 	test/zex/ZEXALL.COM test/zex/ZEXDOC.COM
@@ -132,6 +132,9 @@ demo: $(ABI) $(GPU_ASM)
 
 p3de: $(ABI) $(GPU_ASM)
 	$(MAKE) -C p3de
+
+p3de/P3DSCENE.BNK: p3de/assets/build/p3dscene.bnk
+	cp $< $@
 
 # ------------------------------------------------------------------------------
 # Floppy Disk Images (.DSK)

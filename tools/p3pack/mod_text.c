@@ -29,7 +29,7 @@ int mod_pack_text(PackContext *ctx, const cJSON *asset_json, const char *json_pa
             uint8_t row_bits = 0;
             for (int x = 0; x < 8; x++) {
                 if (pixels[(gy + y) * img_w + (gx + x)] != 0) {
-                    row_bits |= (uint8_t)(0x01 << x);
+                    row_bits |= (uint8_t)(0x80 >> x);
                 }
             }
             fnt_buf[g * 8 + y] = row_bits;
