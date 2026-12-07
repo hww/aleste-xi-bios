@@ -65,10 +65,9 @@ typedef struct {
 static desc_t d;
 static uint8_t seg[NSEG];          /* scratch segments: 0..7 source, 8..15 destination */
 static uint8_t nseg;
-/* The allocator hands out segments below 30h that are in use: the text
-   screen (C40000h = 10h), the 8-bit screen (14h..17h) and this program's own
-   pages 0..2 (24h..26h) are not in its reserve table (it has 20h..22h for
-   LX-DOS). Those are taken here and kept, never written. */
+/* Belt and braces: whatever the allocator hands out below 30h is taken and
+   kept, never written (before the reserve table had the screens and the TPA,
+   it handed out the text screen, the 8-bit screen and this program). */
 #define LOW_OK 0x30
 static uint8_t blk[64];
 static uint8_t nblk;
