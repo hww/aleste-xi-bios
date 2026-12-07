@@ -19,7 +19,8 @@ int mod_pack_text(PackContext *ctx, const cJSON *asset_json, const char *json_pa
     int sheet_cols = (int)(img_w / 8);
 
     /* Конвертация 8x8 в 1 bpp (по 8 байт на глиф) */
-    uint16_t fnt_off = pack_alloc_stat(ctx, (uint32_t)glyph_count * 8, 2);
+    /* FONT должен лежать в первых 8 КБ банка (0x0000..0x1FFF) из-за 16-битной битовой адресации 1bpp канала GPU */
+    uint16_t fnt_off = pack_alloc_ctrl(ctx, (uint32_t)glyph_count * 8, 2);
     uint8_t *fnt_buf = ctx->bank_mem + fnt_off;
 
     for (int g = 0; g < glyph_count; g++) {

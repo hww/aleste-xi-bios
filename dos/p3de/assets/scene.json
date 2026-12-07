@@ -16,6 +16,6 @@
   ],
 
   "layers": [
-    { "name": "BG", "viewport": "MAIN", "map": "LEVEL_BG", "shader": "TILEMAP", "wrap_x": true }
+    { "name": "BG", "viewport": "MAIN", "map": "LEVEL_BG", "shader": "TILEMAP" }
   ]
 }

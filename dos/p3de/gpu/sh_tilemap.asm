@@ -2,10 +2,11 @@
 ; sh_tilemap.asm — Shader ID 16: Full Tilemap Layer Renderer
 ; ============================================================================
 sh_tilemap:
-        CALL    prologue_args
+        MOV     R24, SHADOW             ; сохраняем адрес возврата в sh_layers
         MOV     R0, R5
         SHR     R0, #8
         CALL    seek_table_desc
+
 
         MOV     ZERO, DATA0             ; +0: kind
         MOV     ZERO, DATA0             ; +2: flags
@@ -60,6 +61,7 @@ tm_th_ok:
         SHR     R21, #1                 ; R21 = shifts word base
         JMP     tm_shifts_ok
 tm_no_shifts:
+        MOV     R31, R24                ; R31 не трогается в цикле тайлов
         LDI     R22, #0xFFFF
 tm_shifts_ok:
 
@@ -257,4 +259,5 @@ tm_next_row:
         JMP     tm_row_loop
 
 tm_exit:
+        MOV     SHADOW, R31
         RET

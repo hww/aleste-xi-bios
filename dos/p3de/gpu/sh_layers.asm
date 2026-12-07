@@ -3,6 +3,12 @@
 ; ============================================================================
 sh_layers:
         CALL    prologue_args
+
+layers_loop:
+        CMP     R23, #0
+        JMP.EQ  layers_exit
+
+        ; Перечитываем TableDesc[R21] на каждой итерации, чтобы не зависеть от регистров дочернего шейдера
         MOV     R0, R21
         CALL    seek_table_desc
 
@@ -12,18 +18,14 @@ sh_layers:
         MOV     R3, DATA0               ; +6: src_bank (layers table bank)
         MOV     R2, DATA0               ; +8: src_offset (Layer[] byte offset)
 
-        ; Start word offset = (R2 >> 1) + (R22 << 4)  [32 bytes = 16 words per Layer]
+        ; Word offset текущего слоя = (R2 >> 1) + (R22 << 4)
         SHR     R2, #1
         MOV     R0, R22
         ADD     R0, R0
         ADD     R0, R0
         ADD     R0, R0
         ADD     R0, R0
-        ADD     R2, R0                  ; R2 = current Layer word offset
-
-layers_loop:
-        CMP     R23, #0
-        JMP.EQ  layers_exit
+        ADD     R2, R0
 
         MOV     BANK, #4
         MOV     MODE_PAGE0, R3
@@ -44,31 +46,28 @@ layers_loop:
         TST     R4, #0x0001
         JMP.EQ  layers_next
         MOV     R16, R4
-        SHR     R16, #8                 ; R16 = Layer.shader ID (16..31)
+        SHR     R16, #8                 ; R16 = Layer.shader адрес (например 0x0030)
         CMP     R16, #0
         JMP.EQ  layers_next
 
         MOV     R20, R5
         AND     R20, #0x00FF
 
-        MOV     R18, SHADOW
-        MOV     R26, R2
-        MOV     R27, R3
-        MOV     R28, R23
-
         CALL    setup_viewport_ch1
-
-        AND     R16, #0x001F
         CALL    layer_trampoline
-
-        MOV     R23, R28
-        MOV     R3, R27
-        MOV     R2, R26
         MOV     SHADOW, R18
 
+        ; Восстанавливаем GpuArgs (R21, R22, R23, R31) из ROM 0x0FE0 после дочернего шейдера
+        CALL    prologue_args
+
 layers_next:
-        ADD     R2, #16                 ; advance 32 bytes (16 words) to next Layer
-        SUB     R23, #1
+        ADD     R22, #1                 ; first++
+        SUB     R23, #1                 ; count--
+        ; Записываем обновлённые first и count обратно в ROM 0x0FE0 на случай нескольких слоёв
+        LDI     R0, #0x0FE1
+        MOV     ROMA, R0
+        MOV     ROML, R22
+        MOV     ROMH, R23
         JMP     layers_loop
 
 layers_exit:

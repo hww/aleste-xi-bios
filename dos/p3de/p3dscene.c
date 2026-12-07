@@ -260,7 +260,7 @@ int main(void) {
     args.table    = DIR_HUD_BAR;
     args.viewport = VP_MAIN;
     args.count    = 24;
-    args.param    = ((uint16_t)180 << 8) | 64;
+    args.param = ((uint16_t)180 << 8) | 32;
     p3d_call(SH_TEXT, &args);
 
     p3d_port_out(PORT_MMIO_PAGE, 0);

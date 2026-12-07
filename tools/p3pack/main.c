@@ -119,7 +119,6 @@ uint8_t* pack_load_indexed_png(PackContext *ctx, const char *path, unsigned *w, 
     lodepng_state_init(&state);
     state.info_raw.colortype = LCT_PALETTE;
     state.info_raw.bitdepth  = 8;
-    state.decoder.color_convert = 0; /* сохранить сырые индексы палитры 0..255 */
 
     unsigned char *png = NULL;
     size_t pngsize = 0;
