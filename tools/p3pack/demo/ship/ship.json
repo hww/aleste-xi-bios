@@ -1,0 +1,12 @@
+{
+  "type": "sprite",
+  "name": "PLAYER_SHIP",
+  "file": "ship_sheet.png",
+  "frame_w": 32,
+  "frame_h": 32,
+  "count": 4,
+  "pivot_x": 16,
+  "pivot_y": 16,
+  "trim": true,
+  "slots": 16
+}

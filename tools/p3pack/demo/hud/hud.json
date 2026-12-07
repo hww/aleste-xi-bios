@@ -1,0 +1,10 @@
+{
+  "type": "text",
+  "name": "HUD_BAR",
+  "font_file": "font8x8.png",
+  "glyph_count": 64,
+  "first_char": 32,
+  "cols": 24,
+  "rows": 1,
+  "initial": "ALESTE LX  SCORE 001200"
+}
