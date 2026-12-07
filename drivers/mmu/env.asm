@@ -36,6 +36,10 @@ defc HFLAG_SYS              = 0x10
 defc HFLAG_SHARED           = 0x08
 defc HFLAG_PINNED           = 0x04
 defc HFLAG_VALID            = 0xFC
+defc HRIGHT_READ            = 0x01      ; low bits of the handle flags
+defc HRIGHT_WRITE           = 0x02
+defc SG_MAX_CHAIN           = 8         ; as in mmu_copy.asm
+defc SG_HDR                 = 9
 
 defc ENV_STATE_FREE         = 0
 defc ENV_STATE_READY        = 1
@@ -63,7 +67,7 @@ EXTERN __mmu_sbank_of, __mmu_seg_to_phys
 EXTERN __mmu_lock, __mmu_unlock
 EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
-EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg
+EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg, __mmu_seg_range_copy
 EXTERN __dmaq_submit, __dmaq_wait
 
 DEPENDS_ON:
@@ -74,7 +78,7 @@ DEPENDS_ON:
 PUBLIC __env_vtable
 PUBLIC __env_detect, __env_install, __env_get_info, __env_command, __env_uninstall
 PUBLIC __env_syscall, __env_enter_user, __env_create_sys
-PUBLIC __env_handle_to_phys, __env_cur_id
+PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy
 
 SECTION DRV_VTABLE
 align 32
@@ -90,6 +94,7 @@ __env_enter_user:     jp env_enter_user_impl  ; +18 enter_user
 __env_create_sys:     jp env_create_sys_impl  ; +21 create_sys
 __env_handle_to_phys: jp env_h2p_impl         ; +24 handle_to_phys
 __env_cur_id:         jp env_cur_id_impl      ; +27 cur_id
+__env_seg_copy:       jp env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
 __env_vtable_end:
 
 SECTION DRV_DATA
@@ -102,6 +107,7 @@ env_htabs:          ds MAX_ENVS * HTAB_BYTES
 env_req_tmp:        ds 16
 env_sv_slot:        db 0
 env_sv_bank:        db 0
+env_sg_desc:        ds SG_HDR + 2 * SG_MAX_CHAIN   ; SEG_RANGE_COPY descriptor, handles -> segments
 
 SECTION DRV_DATA
 
@@ -442,6 +448,8 @@ if ENV_ENABLE_PLANNED
     cp 0x17
     jp z, api_blit_wait
 endif
+    cp 0x15
+    jp z, api_seg_range_copy
     cp 0x31
     jp z, api_env_exit
     cp 0x32
@@ -474,6 +482,83 @@ api_seg_alloc:
     call htab_write_entry
     ld a, d
     and a
+    ret
+
+; -------------------------------------------------------------------
+; 0x15 SEG_RANGE_COPY: HL = user pointer to the descriptor of mmu_copy.asm,
+; with handles of the calling env instead of segments. The source handles
+; need read rights, the destination ones write rights. The handles become
+; segments in env_sg_desc and __mmu_seg_range_copy does the rest.
+; -> CF = 0, A = DMA requests | CF = 1, A = ERR_*
+; -------------------------------------------------------------------
+api_seg_range_copy:
+    ex de, hl                       ; DE = user descriptor
+    ld hl, env_sg_desc
+    ld bc, SG_HDR + 2 * SG_MAX_CHAIN    ; the largest one: the chains always fit
+    call copy_user_to_buf
+    jr sg_translate
+
+; +30 seg_copy: the same, with the descriptor in kernel memory. Keeps BC, DE, HL.
+env_seg_copy_impl:
+    push bc
+    push de
+    push hl
+    ld de, env_sg_desc
+    ld bc, SG_HDR + 2 * SG_MAX_CHAIN
+    ldir
+    call sg_translate
+    pop hl
+    pop de
+    pop bc
+    ret
+
+sg_translate:
+    ld hl, env_sg_desc + SG_HDR
+    ld a, (env_sg_desc + 0)
+    ld d, HRIGHT_READ
+    call sg_handles
+    ret c
+    ld a, (env_sg_desc + 1)
+    ld d, HRIGHT_WRITE
+    call sg_handles
+    ret c
+    ld hl, env_sg_desc
+    jp __mmu_seg_range_copy
+
+; HL -> A handles (1..SG_MAX_CHAIN), D = right needed: each handle -> its segment
+sg_handles:
+    ld b, a
+    dec a
+    cp SG_MAX_CHAIN
+    ld a, ERR_INVALID_PARAM
+    ccf
+    ret c
+@lp:
+    push bc
+    push de
+    ld a, (hl)
+    push hl
+    call htab_read_entry            ; -> E = segment, C = flags
+    pop hl
+    jr c, @x
+    ld (hl), e
+    pop de
+    ld a, c
+    and d
+    jr z, @prot
+    inc hl
+    pop bc
+    djnz @lp
+    and a
+    ret
+@prot:
+    pop bc
+    ld a, ERR_MEMORY_PROTECT
+    scf
+    ret
+@x:
+    pop de
+    pop bc
     ret
 
 
