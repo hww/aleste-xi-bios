@@ -13,8 +13,8 @@
 
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE 0xC6
-#define FB_PAGE_0 0xC4
-#define FB_PAGE_1 0xC5
+#define FB_PAGE_0 0xFA
+#define FB_PAGE_1 0xFB
 #define ENEMY_COUNT 64
 #define BULLET_COUNT 16
 #define EXP_COUNT    16
@@ -33,7 +33,7 @@ static uint8_t back_page = FB_PAGE_0;
 static uint8_t saved_win2;
 
 /* Стек в нижней памяти (окно 1), освобождаем окно 2 (0x8000..0xBFFF) */
-static uint8_t app_stack[1024];
+static uint8_t app_stack[1024] = {1};
 static uint16_t saved_sp;
 
 static uint16_t get_sp(void) __naked
@@ -130,7 +130,7 @@ static uint8_t pkt_pool[64];
 static GpuShaderPacket *call_pkt;
 static uint32_t call_pkt_phys;
 
-static uint8_t io_pool[1024];
+static uint8_t io_pool[1024] = {1};
 static uint8_t *io_buf;
 
 static uint16_t vp_off, spr_off, bul_off, enm_off, exp_off, txt_off;
@@ -248,9 +248,12 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
         if (bdos(20, (uint16_t)&fc) != 0)
             break;
 
+        __asm di __endasm;
+        saved_win2 = p3d_port_in(PORT_S3_WIN2);
         p3d_port_out(PORT_S3_WIN2, base_seg + seg_idx);
         memcpy((uint8_t *)(MAP_WIN_ADDR + win_off), io_buf, 128);
         p3d_port_out(PORT_S3_WIN2, saved_win2);
+        __asm ei __endasm;
 
         offset += 128;
     }
@@ -316,18 +319,12 @@ int real_main(void)
     memset(exp_timer, 0, sizeof(exp_timer));
 
     printf("3. Controls: WASD = move, Q / ESC = quit\n");
-    for (i = 0; i < 22; i++)
-        crtc_saved[i] = p3d_crtc_get(i);
+    (void)crtc_saved;
+    p3d_port_out(PORT_MMIO_PAGE, 0);
+    bdos(0xA3, 1);
     p3d_vblank_wait();
-    p3d_crtc_set(12, 0);
-    p3d_crtc_set(13, 0);
     p3d_crtc_set(19, back_page);
     back_page ^= 0x01;
-    p3d_crtc_set(6, 25);
-    p3d_crtc_set(20, 0x07);
-    p3d_crtc_set(21, 0x02);
-    p3d_crtc_set(18, 0x03);
-
     p3d_pal_set(0, 0x000);
     p3d_pal_set(1, 0x126);
     p3d_pal_set(3, 0x36B);
@@ -547,16 +544,13 @@ int real_main(void)
     }
     p3d_port_out(PORT_S3_WIN2, saved_win2);
     p3d_port_out(PORT_MMIO_PAGE, 0);
-    p3d_vblank_wait();
-    for (i = 0; i < 22; i++)
-        p3d_crtc_set(i, crtc_saved[i]);
-    p3d_pal_set(0, 0x000);
-    p3d_pal_set(1, 0xFFF);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
+    while (bdos(6, 0xFF)) ;
+    bdos(0xA3, 0);
 exit_prog:
-    switch_sp(saved_sp);
+    bdos(0, 0);
     return 0;
 }
+
 int main(void)
 {
     saved_sp = get_sp();

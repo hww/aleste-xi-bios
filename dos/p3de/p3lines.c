@@ -316,7 +316,13 @@ int real_main(void) {
             uint16_t n_lines = 0;
             uint8_t r, k;
 
-            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q)) break;
+            {
+                uint8_t quit;
+                p3d_port_out(PORT_S3_WIN2, saved_win2);
+                quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
+                p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
+                if (quit) break;
+            }
 
             /* 1. Вращающийся 3D гипертуннель (6 восьмиугольных колец = 48 линий) */
 for (r = 0; r < 6; r++) {
@@ -402,6 +408,7 @@ p3d_port_out(PORT_S3_WIN2, saved_win2);
 p3d_port_out(PORT_MMIO_PAGE, 0);
 p3d_vblank_wait();
 for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+    p3d_crtc_set(19, 0xFD);
 p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
 p3d_port_out(PORT_MMIO_PAGE, 0);
 exit_prog:

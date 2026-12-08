@@ -247,7 +247,13 @@ int real_main(void) {
             uint16_t n_tris = 0;
             uint8_t r, k;
 
-            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q)) break;
+            {
+                uint8_t quit;
+                p3d_port_out(PORT_S3_WIN2, saved_win2);
+                quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
+                p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
+                if (quit) break;
+            }
 
             /* 1. Задний план: вращающийся 3D-туннель (6 колец) + звёздные трассеры */
             for (r = 0; r < 6; r++) {
@@ -321,11 +327,11 @@ int real_main(void) {
                     int16_t dx1 = px[v1] - px[v0], dy1 = py[v1] - py[v0];
                     int16_t dx2 = px[v2] - px[v0], dy2 = py[v2] - py[v0];
                     int32_t cross = (int32_t)dx1 * dy2 - (int32_t)dy1 * dx2;
-                    if (cross > 0) {
+                    if (cross < 0) {
                         uint8_t c = tri_col[i];
                         if (c >= 2 && c <= 6) {
                             /* Динамический оттенок по площади/наклону грани (от 2 до 6) */
-                            int16_t shade = 3 + (int16_t)(cross >> 10);
+                            int16_t shade = 3 + (int16_t)((-cross) >> 10);
                             if (shade < 2) shade = 2;
                             if (shade > 6) shade = 6;
                             c = (uint8_t)shade;
@@ -389,6 +395,7 @@ int real_main(void) {
     p3d_port_out(PORT_MMIO_PAGE, 0);
     p3d_vblank_wait();
     for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+    p3d_crtc_set(19, 0xFD);
     p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
     p3d_port_out(PORT_MMIO_PAGE, 0);
 

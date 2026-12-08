@@ -16,7 +16,6 @@ OUT_INC   := $(BUILD_DIR)/p3de_vec.inc
 OUT_VECH  := $(BUILD_DIR)/p3de_vec.h
 OUT_COM   := P3DTEST.COM
 
-SINGLE_COM := P3SINGLE.COM
 DUAL_COM   := P3DUAL.COM
 LINES_COM  := P3LINES.COM
 TRIS_COM   := P3TRIS.COM
@@ -28,7 +27,6 @@ GENASS     := $(BUILD_DIR)/gen_assets
 ASSETS_DIR := assets
 ASSETS_OUT := $(ASSETS_DIR)/build
 
-SINGLE_BNK := $(ASSETS_OUT)/p3single.bnk
 DUAL_BNK   := $(ASSETS_OUT)/p3dual.bnk
 
 SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
@@ -40,7 +38,7 @@ SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
 
 .PHONY: all clean assets dump dump-dual FORCE
 
-all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM)
+all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM)
 
 $(BUILD_DIR): ; mkdir -p $(BUILD_DIR)
 
@@ -63,26 +61,20 @@ $(GENASS): $(ASSETS_DIR)/gen_assets.c $(P3PACK_DIR)/depts/lodepng.c | $(BUILD_DI
 $(SCENE_PNGS): $(GENASS)
 	mkdir -p $(ASSETS_DIR)/fg $(ASSETS_DIR)/enemy $(ASSETS_DIR)/bullet $(ASSETS_DIR)/explosion && cd $(ASSETS_DIR) && ../$(GENASS)
 
-assets: $(SINGLE_BNK) $(DUAL_BNK)
+assets: $(DUAL_BNK)
 
-$(SINGLE_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3single.json
-	$(P3PACK) $(ASSETS_DIR)/p3single.json
 
 $(DUAL_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3dual.json
 	$(P3PACK) $(ASSETS_DIR)/p3dual.json
 
-dump: $(SINGLE_BNK) ; $(P3PACK) --dump $(SINGLE_BNK)
 
 dump-dual: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
 
--include $(SINGLE_BNK).d
 -include $(DUAL_BNK).d
 
 $(LINES_COM): p3lines.c $(OUT_PKTH) $(OUT_VECH) ../../build/bios_abi.asm ../../src/drivers/kbd.c
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3lines.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(LINES_COM) -create-app
 
-$(SINGLE_COM): p3single.c $(OUT_PKTH) $(OUT_VECH) $(SINGLE_BNK) ../../build/bios_abi.asm ../../src/drivers/kbd.c
-	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) -I../../include p3single.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(SINGLE_COM) -create-app
 
 $(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK) ../../build/bios_abi.asm ../../src/drivers/kbd.c
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) -I../../include p3dual.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(DUAL_COM) -create-app
@@ -92,4 +84,4 @@ $(TRIS_COM): p3tris.c $(OUT_PKTH) $(OUT_VECH) ../../build/bios_abi.asm ../../src
 
 FORCE:
 
-clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM) *.def
+clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM) *.def
