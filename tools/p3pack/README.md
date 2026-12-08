@@ -47,8 +47,8 @@ Defines the target bank ID, output paths, viewports, included asset manifests, a
   "bank_id": "0xFD",
   "data_bank_id": "0xFD",
   "out_bin": "build/demo_scene.bnk",
-  "out_h": "build/demo_scene.h",
-  "out_inc": "build/demo_scene.inc",
+  "out_h": "build/p3single.h",
+  "out_inc": "build/p3single.inc",
 
   "viewports": [
     {

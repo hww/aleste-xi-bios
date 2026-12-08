@@ -15,7 +15,9 @@ OUT_PKTH  := $(BUILD_DIR)/pk_p3de.h
 OUT_INC   := $(BUILD_DIR)/p3de_vec.inc
 OUT_VECH  := $(BUILD_DIR)/p3de_vec.h
 OUT_COM   := P3DTEST.COM
-SCENE_COM := P3DSCENE.COM
+
+SINGLE_COM := P3SINGLE.COM
+DUAL_COM   := P3DUAL.COM
 
 P3PACK_DIR := ../../tools/p3pack
 P3PACK     := ../../build/p3pack
@@ -23,11 +25,20 @@ GENASS     := $(BUILD_DIR)/gen_assets
 
 ASSETS_DIR := assets
 ASSETS_OUT := $(ASSETS_DIR)/build
-SCENE_BNK  := $(ASSETS_OUT)/p3dscene.bnk
-SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png $(ASSETS_DIR)/fg/fg_art.png $(ASSETS_DIR)/ship/ship_sheet.png $(ASSETS_DIR)/enemy/enemy_sheet.png $(ASSETS_DIR)/hud/font8x8.png
-.PHONY: all clean assets dump FORCE
 
-all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(SCENE_COM)
+SINGLE_BNK := $(ASSETS_OUT)/p3single.bnk
+DUAL_BNK   := $(ASSETS_OUT)/p3dual.bnk
+
+SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
+              $(ASSETS_DIR)/fg/fg_art.png \
+              $(ASSETS_DIR)/ship/ship_sheet.png \
+              $(ASSETS_DIR)/enemy/enemy_sheet.png \
+              $(ASSETS_DIR)/bullet/bullet_sheet.png \
+              $(ASSETS_DIR)/hud/font8x8.png
+
+.PHONY: all clean assets dump dump-dual FORCE
+
+all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM)
 
 $(BUILD_DIR): ; mkdir -p $(BUILD_DIR)
 
@@ -39,24 +50,38 @@ $(OUT_INC): $(ALL_SRCS) $(GPU_ASM) | $(BUILD_DIR) ; $(GPU_ASM) $(MAIN_ASM) -sz $
 
 $(OUT_VECH): $(ALL_SRCS) $(GPU_ASM) | $(BUILD_DIR) ; $(GPU_ASM) $(MAIN_ASM) -sc $(OUT_VECH) -n p3de_vec
 
-$(OUT_COM): p3dtest.c $(OUT_PKTH) $(OUT_VECH) ../demo/hw.c ../demo/hw.h ../../build/bios_abi.asm ; $(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) p3dtest.c ../demo/hw.c ../../build/bios_abi.asm -o $(OUT_COM) -create-app
+$(OUT_COM): p3dtest.c $(OUT_PKTH) $(OUT_VECH) ../demo/hw.c ../demo/hw.h ../../build/bios_abi.asm
+	$(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) p3dtest.c ../demo/hw.c ../../build/bios_abi.asm -o $(OUT_COM) -create-app
 
 $(P3PACK): $(OUT_VECH) FORCE ; $(MAKE) -C $(P3PACK_DIR)
 
-$(GENASS): $(ASSETS_DIR)/gen_assets.c $(P3PACK_DIR)/depts/lodepng.c | $(BUILD_DIR) ; $(HOST_CC) -O2 -I$(P3PACK_DIR)/depts $^ -o $@
+$(GENASS): $(ASSETS_DIR)/gen_assets.c $(P3PACK_DIR)/depts/lodepng.c | $(BUILD_DIR)
+	$(HOST_CC) -O2 -I$(P3PACK_DIR)/depts $^ -o $@
 
-$(SCENE_PNGS): $(GENASS) ; mkdir -p $(ASSETS_DIR)/fg $(ASSETS_DIR)/enemy && cd $(ASSETS_DIR) && ../$(GENASS)
+$(SCENE_PNGS): $(GENASS)
+	mkdir -p $(ASSETS_DIR)/fg $(ASSETS_DIR)/enemy $(ASSETS_DIR)/bullet && cd $(ASSETS_DIR) && ../$(GENASS)
 
-assets: $(SCENE_BNK)
+assets: $(SINGLE_BNK) $(DUAL_BNK)
 
-$(SCENE_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/scene.json ; $(P3PACK) $(ASSETS_DIR)/scene.json
+$(SINGLE_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3single.json
+	$(P3PACK) $(ASSETS_DIR)/p3single.json
 
-dump: $(SCENE_BNK) ; $(P3PACK) --dump $(SCENE_BNK)
+$(DUAL_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3dual.json
+	$(P3PACK) $(ASSETS_DIR)/p3dual.json
 
--include $(SCENE_BNK).d
+dump: $(SINGLE_BNK) ; $(P3PACK) --dump $(SINGLE_BNK)
 
-$(SCENE_COM): p3dscene.c $(OUT_PKTH) $(OUT_VECH) $(SCENE_BNK) ; $(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3dscene.c -o $(SCENE_COM) -create-app
+dump-dual: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
+
+-include $(SINGLE_BNK).d
+-include $(DUAL_BNK).d
+
+$(SINGLE_COM): p3single.c $(OUT_PKTH) $(OUT_VECH) $(SINGLE_BNK)
+	$(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3single.c -o $(SINGLE_COM) -create-app
+
+$(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK)
+	$(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3dual.c -o $(DUAL_COM) -create-app
 
 FORCE:
 
-clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(SCENE_COM) *.def
+clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM) *.def

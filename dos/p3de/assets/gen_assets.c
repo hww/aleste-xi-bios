@@ -149,7 +149,6 @@ static void make_ship(void) {
     free(img);
 }
 
-/* Новый спрайт-лист вражеского дрона (4 кадра 16x16 = 64x16) */
 static void make_enemy(void) {
     const unsigned W = 64, H = 16;
     uint8_t *img = calloc(W * H, 1);
@@ -163,9 +162,9 @@ static void make_enemy(void) {
                 int adx = dx < 0 ? -dx : dx;
                 int ady = dy < 0 ? -dy : dy;
                 if (adx + ady <= 6 && adx <= 5 && ady <= 5) {
-                    uint8_t c = 8; /* тёмно-красный корпус */
-                    if (adx + ady == 6 || adx == 5 || ady == 5) c = 5; /* металлическая кромка */
-                    else if (adx <= 2 && ady <= 2) c = core_cols[f];    /* пульсирующее ядро */
+                    uint8_t c = 8;
+                    if (adx + ady == 6 || adx == 5 || ady == 5) c = 5;
+                    else if (adx <= 2 && ady <= 2) c = core_cols[f];
                     img[y * W + ox + x] = c;
                 }
             }
@@ -173,6 +172,28 @@ static void make_enemy(void) {
     }
 
     save_indexed_png("enemy/enemy_sheet.png", img, W, H);
+    free(img);
+}
+
+/* Двойной лазерный луч игрока (2 кадра 8x16 = 16x16) */
+static void make_bullet(void) {
+    const unsigned W = 16, H = 16;
+    uint8_t *img = calloc(W * H, 1);
+
+    for (unsigned f = 0; f < 2; f++) {
+        unsigned ox = f * 8;
+        uint8_t core = (f == 0) ? 15 : 11;
+        uint8_t glow = (f == 0) ? 14 : 10;
+        for (int y = 2; y < 14; y++) {
+            /* Левый и правый лучи */
+            img[y * W + ox + 1] = glow;
+            img[y * W + ox + 2] = core;
+            img[y * W + ox + 5] = core;
+            img[y * W + ox + 6] = glow;
+        }
+    }
+
+    save_indexed_png("bullet/bullet_sheet.png", img, W, H);
     free(img);
 }
 
@@ -199,7 +220,10 @@ static void make_font(void) {
         {'R', {0x7C,0x66,0x66,0x7C,0x6C,0x66,0x66,0x00}},
         {'S', {0x3C,0x66,0x60,0x3C,0x06,0x66,0x3C,0x00}},
         {'T', {0x7E,0x18,0x18,0x18,0x18,0x18,0x18,0x00}},
-        {'X', {0x66,0x66,0x3C,0x18,0x3C,0x66,0x66,0x00}}
+        {'X', {0x66,0x66,0x3C,0x18,0x3C,0x66,0x66,0x00}},
+    {'F', {0x7E,0x60,0x60,0x7C,0x60,0x60,0x60,0x00}},
+    {'I', {0x3C,0x18,0x18,0x18,0x18,0x18,0x3C,0x00}},
+    {'M', {0x66,0x7E,0x7E,0x66,0x66,0x66,0x66,0x00}},        
     };
 
     for (unsigned i = 0; i < sizeof(glyphs)/sizeof(glyphs[0]); i++) {
@@ -224,6 +248,7 @@ int main(void) {
     make_fg();
     make_ship();
     make_enemy();
+    make_bullet();
     make_font();
     return 0;
 }

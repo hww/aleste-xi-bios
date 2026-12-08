@@ -14,7 +14,7 @@ __SH_LAYERS:            JMP     sh_layers               ; 0x0024: LAYERS
 __SH_SPRITES:           JMP     sh_sprites              ; 0x0025: SPRITES
 __SH_TEXT:              JMP     sh_text                 ; 0x0026: TEXT
 __SH_PARTICLES:         JMP     sh_particles            ; 0x0027: PARTICLES (extension)
-__SH_CALC_PARALLAX:     JMP     epilogue_done           ; 0x0028: CALC_PARALLAX (reserved)
+__SH_CALC_PARALLAX:     JMP     sh_calc_parallax        ; 0x0028: CALC_PARALLAX (reserved)
 __SH_CALC_SHIFT_TABLE:  JMP     epilogue_done           ; 0x0029: CALC_SHIFT_TABLE (reserved)
 __SH_CALC_CAMERA:       JMP     epilogue_done           ; 0x002A: CALC_CAMERA (reserved)
 __SH_BUILD_DRAW_LIST:   JMP     epilogue_done           ; 0x002B: BUILD_DRAW_LIST (reserved)

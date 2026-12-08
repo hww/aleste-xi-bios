@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "p3pack.h"
-#include "p3de_vec.h"   /* автосгенерированные адреса шейдеров из gpu/main.asm */
+#include "p3de_vec.h"
 
 int mod_pack_layers(PackContext *ctx, const cJSON *layers_array) {
     int count = cJSON_GetArraySize(layers_array);
@@ -41,17 +41,24 @@ int mod_pack_layers(PackContext *ctx, const cJSON *layers_array) {
         if (cJSON_IsTrue(cJSON_GetObjectItem(jl, "wrap_x"))) flags |= 0x04;
         if (cJSON_IsTrue(cJSON_GetObjectItem(jl, "wrap_y"))) flags |= 0x08;
 
-        uint8_t shader_id = _SH_TILEMAP; /* по умолчанию SH_TILEMAP */
+        uint8_t shader_id = _SH_TILEMAP;
         if (sh_str) {
             if (strcmp(sh_str, "BITMAP") == 0) shader_id = _SH_BITMAP;
             else if (strcmp(sh_str, "FLOOR") == 0) shader_id = _SH_FLOOR;
         }
+
+        cJSON *j_px = cJSON_GetObjectItem(jl, "par_x");
+        cJSON *j_py = cJSON_GetObjectItem(jl, "par_y");
+        uint16_t par_x = j_px ? (uint16_t)(j_px->valuedouble * 256.0 + 0.5) : 0x0100;
+        uint16_t par_y = j_py ? (uint16_t)(j_py->valuedouble * 256.0 + 0.5) : 0x0100;
 
         layers[i].flags     = flags;
         layers[i].shader    = shader_id;
         layers[i].vp        = (uint8_t)vp_idx;
         layers[i].map       = (uint8_t)map_idx;
         layers[i].shift_tbl = 0xFF;
+        layers[i].par_x     = par_x;
+        layers[i].par_y     = par_y;
 
         if (name) {
             char sym[80];
