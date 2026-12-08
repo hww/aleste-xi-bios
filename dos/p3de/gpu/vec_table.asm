@@ -20,7 +20,7 @@ __SH_CALC_CAMERA:       JMP     epilogue_done           ; 0x002A: CALC_CAMERA (r
 __SH_BUILD_DRAW_LIST:   JMP     epilogue_done           ; 0x002B: BUILD_DRAW_LIST (reserved)
 __SH_LINES:             JMP     sh_lines                ; 0x002C: LINES (batch 2D lines)
                         JMP     epilogue_done           ; 0x002D: reserved
-                        JMP     epilogue_done           ; 0x002E: reserved
+__SH_TRIANGLES:         JMP     sh_triangles            ; 0x002E: TRIANGLES (batch filled 2D triangles)
                         JMP     epilogue_done           ; 0x002F: reserved
 __SH_TILEMAP:           JMP     sh_tilemap              ; 0x0030: TILEMAP (layer shader, called by sh_layers)
 __SH_BITMAP:            JMP     sh_bitmap               ; 0x0031: BITMAP (layer shader, called by sh_layers)

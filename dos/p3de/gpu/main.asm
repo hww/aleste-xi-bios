@@ -18,6 +18,7 @@
 .include "sh_layers.asm"
 .include "sh_sprites.asm"
 .include "sh_lines.asm"
+.include "sh_triangles.asm"
 
 .include "sh_text.asm"
 .include "sh_particles.asm"

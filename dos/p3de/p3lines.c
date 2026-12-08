@@ -157,6 +157,7 @@ static uint8_t io_pool[512];
 static uint8_t *io_buf;
 
 static int16_t star_x[32], star_y[32], star_z[32];
+#define inv_dist ((uint16_t *)0x8E00)
 
 static uint8_t p3d_call(uint8_t shader_id, const GpuArgs *args) {
     uint8_t st;
@@ -198,8 +199,8 @@ static void render_ship(Line2D *lines, uint16_t *n_lines,
 
         int16_t dist = 180 + cz_pos + z3;
         if (dist < 40) dist = 40;
-        px[i] = 160 + (int16_t)(((int32_t)(x2 + cx_pos) * 160) / dist);
-        py[i] = 100 - (int16_t)(((int32_t)(y3 + cy_pos) * 160) / dist);
+        px[i] = 160 + (int16_t)(((int32_t)(x2 + cx_pos) * inv_dist[dist >> 1]) >> 8);
+        py[i] = 100 - (int16_t)(((int32_t)(y3 + cy_pos) * inv_dist[dist >> 1]) >> 8);
     }
 
     for (i = 0; i < 18; i++) {
@@ -300,6 +301,11 @@ int real_main(void) {
         vp->min_x = 0; vp->max_x = 319;
         vp->min_y = 0; vp->max_y = 199;
         vp->bg_color = 1;
+        {
+            uint16_t d;
+            inv_dist[0] = 0x7FFF;
+            for (d = 1; d < 256; d++) inv_dist[d] = (uint16_t)((120UL << 8) / (d << 1));
+        }
     }
 
     {
@@ -323,8 +329,8 @@ for (k = 0; k < 8; k++) {
 uint8_t ang = (uint8_t)(twist + k * 32);
 int16_t vx = (int16_t)sin256[(uint8_t)(ang + 64)] * 2;
 int16_t vy = ((int16_t)sin256[ang] * 3) >> 1;
-rx[k] = 160 + (int16_t)(((int32_t)vx * 140) / dist);
-ry[k] = 100 - (int16_t)(((int32_t)vy * 140) / dist);
+rx[k] = 160 + (int16_t)(((int32_t)vx * inv_dist[dist >> 1]) >> 8);
+ry[k] = 100 - (int16_t)(((int32_t)vy * inv_dist[dist >> 1]) >> 8);
 }
 for (k = 0; k < 8; k++) {
 uint8_t kn = (k + 1) & 7;
@@ -350,10 +356,10 @@ star_z[i] = z_new;
 }
 d0 = 40 + z_old;
 d1 = 40 + z_new;
-lines[n_lines].x0    = 160 + (int16_t)(((int32_t)star_x[i] * 140) / d0);
-lines[n_lines].y0    = 100 - (int16_t)(((int32_t)star_y[i] * 140) / d0);
-lines[n_lines].x1    = 160 + (int16_t)(((int32_t)star_x[i] * 140) / d1);
-lines[n_lines].y1    = 100 - (int16_t)(((int32_t)star_y[i] * 140) / d1);
+lines[n_lines].x0    = 160 + (int16_t)(((int32_t)star_x[i] * inv_dist[d0 >> 1]) >> 8);
+lines[n_lines].y0    = 100 - (int16_t)(((int32_t)star_y[i] * inv_dist[d0 >> 1]) >> 8);
+lines[n_lines].x1    = 160 + (int16_t)(((int32_t)star_x[i] * inv_dist[d1 >> 1]) >> 8);
+lines[n_lines].y1    = 100 - (int16_t)(((int32_t)star_y[i] * inv_dist[d1 >> 1]) >> 8);
 lines[n_lines].color = (z_new < 120) ? 15 : 13;
 n_lines++;
 }
@@ -362,11 +368,11 @@ n_lines++;
 uint8_t roll = (uint8_t)(sin256[tick & 255] >> 2);
 uint8_t pitch = (uint8_t)(16 + (sin256[(uint8_t)(tick * 2)] >> 3));
 int16_t sway = sin256[tick & 255] >> 2;
-/* Лидер (в центре, крупнее) /
+/* Лидер (в центре, крупнее) */
 render_ship(lines, &n_lines, sway, -6, 10, (uint8_t)(tick * 2), pitch, roll, 0);
-/ Левый ведомый /
+/* Левый ведомый */
 render_ship(lines, &n_lines, sway - 85, 22, 65, (uint8_t)(tick * 2 + 16), pitch, (uint8_t)(roll + 12), 1);
-/ Правый ведомый */
+/* Правый ведомый */
 render_ship(lines, &n_lines, sway + 85, 22, 65, (uint8_t)(tick * 2 - 16), pitch, (uint8_t)(roll - 12), 1);
 }
 /* Клиппинг в границы экрана 0..319 x 0..199 */
