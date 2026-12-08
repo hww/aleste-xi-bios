@@ -3,8 +3,9 @@
 ; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer.
 ;
 ; Mapas de memoria (slot 3 del supervisor):
-;   LX-DOS     ventanas 0-2 = bancos 20h, 21h, 22h   ventana 3 = ROM (drivers)
-;   programa   ventanas 0-2 = bancos 24h, 25h, 26h   ventana 3 = ROM (drivers)
+;   LX-DOS     ventanas 0-2 = bancos C0h, C1h, C2h   ventana 3 = ROM (drivers)
+;   programa   ventanas 0-2 = bancos D0h, D1h, D2h   ventana 3 = ROM (drivers)
+; (MM_SYS_SEG y MM_TPA_SEG de inc/hardware/memmap.inc)
 ; La ventana 3 es la unica comun, asi que aqui (DRV_CODE) estan las puertas:
 ;
 ;   __dos_exec        (desde el LX-DOS) pone el mapa del programa y salta a
@@ -24,12 +25,14 @@
 
 module dosgate
 
-defc SYS_BANK0  = 0x20
-defc SYS_BANK1  = 0x21
-defc SYS_BANK2  = 0x22
-defc TPA_BANK0  = 0x24
-defc TPA_BANK1  = 0x25
-defc TPA_BANK2  = 0x26
+include "../inc/hardware/memmap.inc"
+
+defc SYS_BANK0  = MM_SYS_SEG
+defc SYS_BANK1  = MM_SYS_SEG + 1
+defc SYS_BANK2  = MM_SYS_SEG + 2
+defc TPA_BANK0  = MM_TPA_SEG
+defc TPA_BANK1  = MM_TPA_SEG + 1
+defc TPA_BANK2  = MM_TPA_SEG + 2
 defc TPA_TOP    = 0xBF00
 
 EXTERN __int_lx_dispatch
@@ -53,7 +56,7 @@ map_sys:
 ; Nota: entre el cambio de mapa y el de SP no se usa la pila (la de un mapa
 ; no se ve desde el otro).
 
-; ---- desde el LX-DOS: el programa ya esta en los bancos 24h-26h
+; ---- desde el LX-DOS: el programa ya esta en los bancos de la TPA
 __dos_exec:
     di
     ld (exec_sp), sp

@@ -82,8 +82,8 @@ sys_reserve_table:
     db MM_KERNEL_SEG, MM_KERNEL_SEG + 3     ; kernel image (LX.ROM)
     db 0x08, 0x0F               ; Music buffer (8..15 = 128 КБ sequential; old)
     db 0x10, 0x1B               ; P3D engine pages C4h-C6h (p3de, until it moves)
-    db 0x20, 0x22               ; LX-DOS (48 КБ; old place)
-    db 0x24, 0x27               ; TPA of LX-DOS programs, pages 0..2 (old place)
+    db MM_SYS_SEG, MM_SYS_SEG + 3           ; LX_DOS: LX-DOS (3 banks; the block)
+    db MM_TPA_SEG, MM_TPA_SEG + 3           ; USER_SPACE: TPA of LX-DOS programs (the block)
     db MM_GFX8_SEG, MM_GFX8_SEG + 7         ; VIDEO1 + VIDEO2: 8-bit screen, two buffers
     db MM_TABLES_SEG, MM_TABLES_SEG + 3     ; VIDEO_TABLES: text screen, fonts, sprites
     db 0xFC, 0xFF               ; MMIO / системный резерв (семантика уточняется)

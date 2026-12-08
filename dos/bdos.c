@@ -3,7 +3,8 @@
  * CP/M 2.2 (y lo comun de MSX-DOS 1)
  * Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer.
  *
- * El programa va en los bancos 24h-26h del slot 3 (fisica C90000-C9BFFF), que
+ * El programa va en los bancos D0h-D2h del slot 3 (fisica F40000-F4BFFF,
+ * MM_TPA de hardware/memmap.h), que
  * __dos_exec (bios/dosgate.asm, en la ventana 3 de la ROM) pone en las
  * ventanas 0-2; el LX-DOS lo ve solo por la DMA (fisica = TPA_PHYS + dir).
  *
@@ -40,7 +41,7 @@ static uint8_t music_play(uint16_t a);
 static uint16_t gfx_call(uint8_t fn, uint16_t de);
 static void    music_info(uint16_t a);
 
-#define TPA_PHYS  0xC90000UL
+#define TPA_PHYS  MM_TPA_PHYS
 #define TPA_TOP   0xBF00
 #define BIOS_TAB  0xBF03
 #define BIOS_STUB 0xBF40

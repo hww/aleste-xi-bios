@@ -362,10 +362,10 @@ static void cmd_520ex(void) {
 }
 
 /* ---- Arranque del sistema del disco (LXDOS.SYS)
-   Se carga en el slot 3, bancos 20h-22h (C80000, hasta 44 KB: la pila va arriba) y
+   Se carga en el slot 3, bancos C0h-C2h (F00000, MM_SYS de memmap.h; hasta 44 KB: la pila va arriba) y
    __boot_jump (bios/boot.asm, residente) lo pone en las ventanas 0 y 1 y
    salta a 0000h. Vuelve si no hay disco o no esta el fichero. */
-#define SYS_PHYS 0xC80000UL
+#define SYS_PHYS MM_SYS_PHYS
 #define SYS_MAX  0xB000UL
 static void boot_jump_asm(void) __naked {
     __asm

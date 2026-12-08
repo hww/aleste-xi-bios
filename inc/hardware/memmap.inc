@@ -11,8 +11,8 @@
 ;   C00000h  00-03  kernel image (LX.ROM): the core loads it here     (old)
 ;   C20000h  08-0F  music buffer (reserved; old)
 ;   C40000h  10-1B  P3D engine pages C4h-C6h (p3de, until it moves)    (old)
-;   C80000h  20-22  LX-DOS                                             (old)
-;   C90000h  24-27  TPA of LX-DOS programs, pages 0-2                  (old)
+;   F00000h  C0-C3  LX_DOS: LX-DOS, banks C0h-C2h
+;   F40000h  D0-D3  USER_SPACE: TPA of LX-DOS programs, pages 0-2
 ;   FA0000h  E8-EB  VIDEO1: 8-bit screen, front buffer
 ;   FB0000h  EC-EF  VIDEO2: 8-bit screen, back buffer
 ;   FD0000h  F4-F7  VIDEO_TABLES: text screen (first 16 KB), fonts, sprite table
@@ -21,6 +21,9 @@
 
 defc MM_KERNEL_PAGE   = 0xC0            ; kernel image (old place)
 defc MM_KERNEL_SEG    = 0x00
+
+defc MM_SYS_SEG       = 0xC0            ; LX-DOS: 3 banks (F00000h)
+defc MM_TPA_SEG       = 0xD0            ; TPA: 3 banks (F40000h)
 
 defc MM_TEXT_PAGE     = 0xFD            ; text screen: CRTC R19
 defc MM_TEXT_SEG      = 0xF4            ; the same, as a segment (FD0000h)

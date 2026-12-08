@@ -2,9 +2,10 @@
 ; BOOT.ASM - Arranque de un sistema cargado del disco (LXDOS.SYS)
 ; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer.
 ;
-; La ROM carga el sistema en el slot 3, bancos 20h-22h (C80000-C8AFFF) y
+; La ROM carga el sistema en el slot 3, bancos C0h-C2h (F00000-F0AFFF,
+; MM_SYS_SEG de memmap.inc) y
 ; llama a __boot_jump, que esta en la parte residente (ventana 3, C000-FFFF):
-; con las interrupciones cerradas, pone los bancos 20h-22h en las ventanas
+; con las interrupciones cerradas, pone esos bancos en las ventanas
 ; 0-2 y salta a 0000h. La ventana 3 sigue con los drivers, que el sistema usa
 ; por sus direcciones fijas (ABI). El video no ocupa ninguna ventana (la
 ; consola dibuja con la DMA).
@@ -12,9 +13,11 @@
 
 module boot
 
-defc SYS_BANK0 = 0x20
-defc SYS_BANK1 = 0x21
-defc SYS_BANK2 = 0x22
+include "../inc/hardware/memmap.inc"
+
+defc SYS_BANK0 = MM_SYS_SEG
+defc SYS_BANK1 = MM_SYS_SEG + 1
+defc SYS_BANK2 = MM_SYS_SEG + 2
 
 SECTION DRV_CODE
 
