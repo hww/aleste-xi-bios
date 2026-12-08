@@ -1,4 +1,4 @@
-/* p3dual.c -- Step 1: Stack relocation + Window 2 (0x8000) mapping */
+/* p3dual.c -- Step 2: Direct memory writes in main loop (no DMA copy per frame) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +17,7 @@
 #define ENEMY_COUNT   64
 #define BULLET_COUNT  16
 
+#define MAP_WIN_ADDR  0x8000U
 #define PORT_S3_WIN2  0xEE
 #define TABLE_SEG     ((TABLE_PAGE & 0x3F) << 2) /* 0x18 = 0xC60000 */
 
@@ -276,8 +277,6 @@ int real_main(void) {
     printf("2. Loading compiled Table Bank (P3DUAL.BNK)...\n");
     if (!load_table_bank_file("P3DUAL.BNK", TABLE_PAGE)) goto exit_prog;
 
-
-
     for (i = 0; i < ENEMY_COUNT; i++) {
         enm_base_x[i] = 36 + ((i * 43) % 248);
         enm_y[i] = -16 - (int16_t)((i * 19) % 220);
@@ -306,47 +305,52 @@ int real_main(void) {
     {
         uint16_t tick = 0, ftime = 0;
         uint32_t score = 1200;
-        int16_t cam_y = 0, cam[2];
-        Sprite ship;
+        int16_t cam_y = 0;
         char hud_str[40];
 
-        ship.shader = SH_SPRITES;  
-        ship.arg = 0;
-    /* 2. Подключаем страницу TABLE_PAGE (сегмент 0x18) в окно 2 (0x8000..0xBFFF) */
-    __asm di __endasm;
-    saved_win2 = p3d_port_in(PORT_S3_WIN2);
-    p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
-__asm ei __endasm;
+        /* Прямые указатели на буферы GPU в окне 0x8000..0xBFFF */
+        int16_t *cam_ptr  = (int16_t *)(MAP_WIN_ADDR + vp_off + 8);
+        Sprite  *ship_ptr = (Sprite  *)(MAP_WIN_ADDR + spr_off);
+        Sprite  *b_spr    = (Sprite  *)(MAP_WIN_ADDR + bul_off);
+        Sprite  *swarm    = (Sprite  *)(MAP_WIN_ADDR + enm_off);
+        uint8_t *hud_ptr  = (uint8_t *)(MAP_WIN_ADDR + txt_off);
+
+        /* Подключаем страницу TABLE_PAGE (сегмент 0x18) в окно 2 (0x8000..0xBFFF) */
+        __asm di __endasm;
+        saved_win2 = p3d_port_in(PORT_S3_WIN2);
+        p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
+        __asm ei __endasm;
+
+        ship_ptr->shader = SH_SPRITES;
+        ship_ptr->arg = 0;
+
         while (1) {
             time_start();
-            cam_y -= 2;
-            cam[0] = 64 + sin128[tick & 127];
-            cam[1] = cam_y;
-            memcpy(io_buf, cam, sizeof(cam));
-            p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, vp_off + 8, 2);
 
+            /* 1. Камера напрямую в 0x8000 */
+            cam_y -= 2;
+            cam_ptr[0] = 64 + sin128[tick & 127];
+            cam_ptr[1] = cam_y;
+
+            /* 2. Корабль игрока напрямую в 0x8000 */
             {
                 int16_t sx = sin128[tick & 127];
                 int16_t sy = sin128[((tick * 2) + 32) & 127];
-                ship.x = 160 + (sx * 2);
-                ship.y = 155 + (sy / 4);
-                ship.frame = 1 + ((tick >> 2) & 3);
-                memcpy(io_buf, &ship, sizeof(ship));
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, spr_off, sizeof(ship) / 2);
-            }
-
-            if ((tick % 6) == 0) {
-                for (b = 0; b < BULLET_COUNT; b++) {
-                    if (!bul_active[b]) {
-                        bul_active[b] = 1;
-                        bul_x[b] = ship.x;
-bul_y[b] = ship.y - 12;
+                ship_ptr->x = 160 + (sx * 2);
+                ship_ptr->y = 155 + (sy / 4);
+                ship_ptr->frame = 1 + ((tick >> 2) & 3);
+}
+/* 3. Пули игрока напрямую в 0x8000 */
+if ((tick % 6) == 0) {
+for (b = 0; b < BULLET_COUNT; b++) {
+if (!bul_active[b]) {
+bul_active[b] = 1;
+bul_x[b] = ship_ptr->x;
+bul_y[b] = ship_ptr->y - 12;
 break;
 }
 }
 }
-{
-Sprite *b_spr = (Sprite *)io_buf;
 for (b = 0; b < BULLET_COUNT; b++) {
 if (bul_active[b]) {
 bul_y[b] -= 6;
@@ -364,10 +368,7 @@ b_spr[b].arg = 0;
 b_spr[b].frame = 0;
 }
 }
-p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, bul_off, (BULLET_COUNT * sizeof(Sprite)) / 2);
-}
-{
-Sprite *swarm = (Sprite *)io_buf;
+/* 4. 64 врага напрямую в 0x8000 */
 for (i = 0; i < ENEMY_COUNT; i++) {
 uint8_t ph = (uint8_t)(enm_phase[i] + (tick << (i & 1)));
 int16_t ex = enm_base_x[i] + sin128[ph & 127];
@@ -397,15 +398,13 @@ swarm[i].frame = 1 + (((tick >> 2) + i) & 3);
 swarm[i].shader = SH_SPRITES;
 swarm[i].arg = 0;
 }
-p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, enm_off, (ENEMY_COUNT * sizeof(Sprite)) / 2);
-}
+/* 5. HUD напрямую в 0x8000 */
 if ((tick & 3) == 0) {
 sprintf(hud_str, "ALESTE LX  SCORE %06lu  FTIME %5u", score, ftime);
 for (i = 0; i < 36; i++) {
-io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
-io_buf[i * 2 + 1] = 0xF0;
+hud_ptr[i * 2 + 0] = (uint8_t)hud_str[i];
+hud_ptr[i * 2 + 1] = 0xF0;
 }
-p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 36);
 }
 memset(&args, 0, sizeof(args));
 args.table = DIR_LAYERS; args.viewport = VP_MAIN; args.first = 0; args.count = 2;
@@ -446,12 +445,10 @@ exit_prog:
 switch_sp(saved_sp);
 return 0;
 }
-
-
 int main(void) {
-    saved_sp = get_sp();
-    switch_sp((uint16_t)(app_stack + sizeof(app_stack) - 4));
-    real_main();
-    switch_sp(saved_sp);
-    return 0;
+saved_sp = get_sp();
+switch_sp((uint16_t)(app_stack + sizeof(app_stack) - 4));
+real_main();
+switch_sp(saved_sp);
+return 0;
 }
