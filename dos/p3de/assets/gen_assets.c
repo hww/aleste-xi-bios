@@ -197,6 +197,34 @@ static void make_bullet(void) {
     free(img);
 }
 
+static void make_explosion(void) {
+    const unsigned W = 64, H = 16;
+    uint8_t *img = calloc(W * H, 1);
+
+    for (unsigned f = 0; f < 4; f++) {
+        unsigned ox = f * 16;
+        int r_outer = 3 + (int)f * 2;
+        int r_inner = (f < 2) ? (3 - (int)f) : 0;
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                int dx = x - 8, dy = y - 8;
+                int d2 = dx * dx + dy * dy;
+                if (f == 3 && ((x ^ y) & 1)) continue; /* рассыпающиеся искры на 4-м кадре */
+                if (d2 <= r_inner * r_inner) {
+                    img[y * W + ox + x] = 15; /* белое ядро */
+                } else if (d2 <= (r_outer - 2) * (r_outer - 2)) {
+                    img[y * W + ox + x] = 11; /* жёлтый */
+                } else if (d2 <= r_outer * r_outer) {
+                    img[y * W + ox + x] = (f < 2) ? 10 : 9; /* оранжевый / красный */
+                }
+            }
+        }
+    }
+
+    save_indexed_png("explosion/explosion_sheet.png", img, W, H);
+    free(img);
+}
+
 static void make_font(void) {
     const unsigned W = 128, H = 32;
     uint8_t *img = calloc(W * H, 1);
@@ -249,6 +277,7 @@ int main(void) {
     make_ship();
     make_enemy();
     make_bullet();
+    make_explosion();
     make_font();
     return 0;
 }

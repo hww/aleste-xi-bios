@@ -33,7 +33,7 @@ SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
               $(ASSETS_DIR)/fg/fg_art.png \
               $(ASSETS_DIR)/ship/ship_sheet.png \
               $(ASSETS_DIR)/enemy/enemy_sheet.png \
-              $(ASSETS_DIR)/bullet/bullet_sheet.png \
+              $(ASSETS_DIR)/bullet/bullet_sheet.png $(ASSETS_DIR)/explosion/explosion_sheet.png \
               $(ASSETS_DIR)/hud/font8x8.png
 
 .PHONY: all clean assets dump dump-dual FORCE
@@ -59,7 +59,7 @@ $(GENASS): $(ASSETS_DIR)/gen_assets.c $(P3PACK_DIR)/depts/lodepng.c | $(BUILD_DI
 	$(HOST_CC) -O2 -I$(P3PACK_DIR)/depts $^ -o $@
 
 $(SCENE_PNGS): $(GENASS)
-	mkdir -p $(ASSETS_DIR)/fg $(ASSETS_DIR)/enemy $(ASSETS_DIR)/bullet && cd $(ASSETS_DIR) && ../$(GENASS)
+	mkdir -p $(ASSETS_DIR)/fg $(ASSETS_DIR)/enemy $(ASSETS_DIR)/bullet $(ASSETS_DIR)/explosion && cd $(ASSETS_DIR) && ../$(GENASS)
 
 assets: $(SINGLE_BNK) $(DUAL_BNK)
 

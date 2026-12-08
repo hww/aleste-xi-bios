@@ -13,6 +13,7 @@
     "ship/ship.json",
     "bullet/bullet.json",
     "enemy/enemy.json",
+    "explosion/explosion.json",
     "hud/hud.json"
   ],
   "layers": [

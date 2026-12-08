@@ -17,6 +17,7 @@
 #define FB_PAGE_1 0xC5
 #define ENEMY_COUNT 64
 #define BULLET_COUNT 16
+#define EXP_COUNT    16
 
 #define MAP_WIN_ADDR 0x8000U
 #define PORT_S3_WIN2 0xEE
@@ -132,7 +133,7 @@ static uint32_t call_pkt_phys;
 static uint8_t io_pool[1024];
 static uint8_t *io_buf;
 
-static uint16_t vp_off, spr_off, bul_off, enm_off, txt_off;
+static uint16_t vp_off, spr_off, bul_off, enm_off, exp_off, txt_off;
 
 static int16_t enm_base_x[ENEMY_COUNT];
 static int16_t enm_y[ENEMY_COUNT];
@@ -142,6 +143,9 @@ static uint8_t enm_speed[ENEMY_COUNT];
 static int16_t bul_x[BULLET_COUNT];
 static int16_t bul_y[BULLET_COUNT];
 static uint8_t bul_active[BULLET_COUNT];
+static int16_t exp_x[EXP_COUNT];
+static int16_t exp_y[EXP_COUNT];
+static uint8_t exp_timer[EXP_COUNT];
 
 /* Безопасный опрос клавиатуры CP/M с временным восстановлением окна 2 */
 static uint8_t poll_key(void)
@@ -216,6 +220,7 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
         spr_off = dir[DIR_PLAYER_SHIP].src_offset;
         bul_off = dir[DIR_PLAYER_BULLETS].src_offset;
         enm_off = dir[DIR_ENEMY_SWARM].src_offset;
+        exp_off = dir[DIR_EXPLOSIONS].src_offset;
         txt_off = dir[DIR_HUD_BAR].src_offset;
 
         for (i = 0; i < dir_cnt; i++)
@@ -308,6 +313,7 @@ int real_main(void)
         enm_speed[i] = (uint8_t)(1 + (i % 3));
     }
     memset(bul_active, 0, sizeof(bul_active));
+    memset(exp_timer, 0, sizeof(exp_timer));
 
     printf("3. Controls: WASD = move, Q / ESC = quit\n");
     for (i = 0; i < 22; i++)
@@ -346,6 +352,7 @@ int real_main(void)
         Sprite *ship_ptr = (Sprite *)(MAP_WIN_ADDR + spr_off);
         Sprite *b_spr = (Sprite *)(MAP_WIN_ADDR + bul_off);
         Sprite *swarm = (Sprite *)(MAP_WIN_ADDR + enm_off);
+        Sprite *e_spr = (Sprite *)(MAP_WIN_ADDR + exp_off);
         uint8_t *hud_ptr = (uint8_t *)(MAP_WIN_ADDR + txt_off);
 
         __asm di __endasm;
@@ -427,6 +434,17 @@ int real_main(void)
                             int16_t dy = enm_y[i] - bul_y[b];
                             if (dx > -10 && dx < 10 && dy > -12 && dy < 12)
                             {
+                                {
+                                    uint8_t k;
+                                    for (k = 0; k < EXP_COUNT; k++) {
+                                        if (exp_timer[k] == 0) {
+                                            exp_timer[k] = 12;
+                                            exp_x[k] = ex;
+                                            exp_y[k] = enm_y[i];
+                                            break;
+                                        }
+                                    }
+                                }
                                 bul_active[b] = 0;
                                 enm_y[i] = 220;
                                 score += 100;
@@ -446,6 +464,24 @@ int real_main(void)
                 swarm[i].frame = 1 + (((tick >> 2) + i) & 3);
                 swarm[i].shader = SH_SPRITES;
                 swarm[i].arg = 0;
+            }
+            /* 4b. Анимация взрывов напрямую в 0x8000 */
+            for (b = 0; b < EXP_COUNT; b++)
+            {
+                if (exp_timer[b] > 0)
+                {
+                    uint8_t age = 12 - exp_timer[b];
+                    e_spr[b].x = exp_x[b];
+                    e_spr[b].y = exp_y[b];
+                    e_spr[b].frame = 1 + (age / 3);
+                    e_spr[b].shader = SH_SPRITES;
+                    e_spr[b].arg = 0;
+                    exp_timer[b]--;
+                }
+                else
+                {
+                    e_spr[b].frame = 0;
+                }
             }
             /* 5. HUD напрямую в 0x8000 */
             if ((tick & 3) == 0)
@@ -483,6 +519,12 @@ int real_main(void)
             args.viewport = VP_SCREEN;
             args.first = 0;
             args.count = ENEMY_COUNT;
+            p3d_call(SH_SPRITES, &args);
+            memset(&args, 0, sizeof(args));
+            args.table = DIR_EXPLOSIONS;
+            args.viewport = VP_SCREEN;
+            args.first = 0;
+            args.count = EXP_COUNT;
             p3d_call(SH_SPRITES, &args);
             memset(&args, 0, sizeof(args));
             args.table = DIR_PLAYER_SHIP;
