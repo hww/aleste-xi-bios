@@ -26,6 +26,9 @@ Music and graphics:
 Supervisor and user mode (the syscall protocol):
   SYSTEST             OUT (F2h),A syscalls from user mode, exit on RET,
                       interrupt hold (press keys during its 1 s wait)
+  ENVSYS              the environment manager's syscalls from user mode
+                      (PUT_PAGE, SEG_*, SEG_RANGE_COPY, MEM_INFO, ENV_EXIT
+                      back to the caller): expects 0 failed
   MAPTEST, MAPTEST2   leaving the supervisor on a RET: which map the code
                       after it and the RET's stack come from (expects 2)
   VBTEST              VBlank interrupts with a program running

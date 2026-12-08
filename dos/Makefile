@@ -33,7 +33,7 @@ DOS_ASM  = sections.asm crt0_dos.asm
 DOS_DEPS = $(ABI) $(ABI_ID) $(DOS_ASM) $(DOS_C) $(DOS_HDR) $(addprefix $(ROOT_DIR)/,$(SHARED_C))
 
 GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
-SYS_COMS = test/sys/ENVTEST.COM test/sys/MMUTEST.COM test/sys/MEMTEST.COM test/sys/SEGCOPY.COM test/sys/DMAQTEST.COM test/sys/MAPTEST.COM test/sys/MAPTEST2.COM
+SYS_COMS = test/sys/ENVTEST.COM test/sys/MMUTEST.COM test/sys/MEMTEST.COM test/sys/SEGCOPY.COM test/sys/ENVSYS.COM test/sys/DMAQTEST.COM test/sys/MAPTEST.COM test/sys/MAPTEST2.COM
 
 # Floppy Disk A (Bootable LX-DOS)
 DISK_A_EXEC = \
@@ -105,6 +105,16 @@ tests: $(SYS_COMS)
 
 test/sys/SEGCOPY.COM: test/sys/segcopy.c test/sys/tlib.h $(ABI)
 	cd test/sys && $(CC) +cpm -compiler=sdcc -SO3 segcopy.c ../../../build/bios_abi.asm -o SEGCOPY.COM -create-app
+	rm -f test/sys/*.def
+
+# ENVSYS: the user-mode half (envsys_u.asm, org 0100h) is a binary that the
+# C half carries (envsys_b.asm, BINARY) and copies into the environment
+test/sys/envsys_u.bin: test/sys/envsys_u.asm $(ABI)
+	cd test/sys && $(Z80ASM) -b -oenvsys_u.bin envsys_u.asm ../../../build/bios_abi.asm
+	rm -f test/sys/envsys_u.o test/sys/bios_abi.o ../build/bios_abi.o
+
+test/sys/ENVSYS.COM: test/sys/envsys.c test/sys/envsys_b.asm test/sys/envsys_u.bin test/sys/tlib.h $(ABI)
+	cd test/sys && $(CC) +cpm -compiler=sdcc -SO3 envsys.c envsys_b.asm ../../../build/bios_abi.asm -o ENVSYS.COM -create-app
 	rm -f test/sys/*.def
 
 test/sys/ENVTEST.COM: test/sys/envtest.c test/sys/tlib.h $(ABI)

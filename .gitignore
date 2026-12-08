@@ -86,3 +86,5 @@ dos/test/gpu/outer.inc
 dos/test/gpu/sprite.inc
 dos/test/gpu/sprite_data.inc
 dos/test/mag/pal.inc
+dos/test/sys/envsys_u.bin
+
