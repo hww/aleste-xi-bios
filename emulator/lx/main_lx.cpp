@@ -26,7 +26,7 @@
 //     --headless --ms N          corre N ms de la maquina y sale
 //     --type MS:texto            teclea texto a los MS ms ('|' Enter, '~' Esc;
 //                                \t Tab, \b retroceso, \x Supr, \u \d \l \r flechas,
-//                                \h Inicio, \e Fin, \\ barra)
+//                                \h Inicio, \e Fin, \C Ctrl+C, \\ barra)
 //     --shot fichero.ppm         pantalla al final
 //     --pcm fichero              audio (estereo, 16 bits, 48 kHz)
 //     --save-a fichero           imagen del disco A al final
@@ -162,7 +162,7 @@ static bool sdl_to_ps2(SDL_Scancode s, Ps2& o) {
 }
 
 // ---- --type: \t Tab, \b retroceso, \x Supr, \u \d \l \r flechas, \h Inicio,
-// \e Fin, \\ barra (los codigos 1-7 los traduce ascii_to_ps2)
+// \e Fin, \C Ctrl+C, \\ barra (los codigos 1-7 los traduce ascii_to_ps2)
 static std::string type_escapes(const std::string& s) {
     std::string o;
     for (size_t i = 0; i < s.size(); i++) {
@@ -172,7 +172,8 @@ static std::string type_escapes(const std::string& s) {
         case 'u': o += '\1'; break;   case 'd': o += '\2'; break;
         case 'l': o += '\3'; break;   case 'r': o += '\4'; break;
         case 'h': o += '\5'; break;   case 'e': o += '\6'; break;
-        case 'x': o += '\7'; break;   default:  o += s[i];
+        case 'x': o += '\7'; break;   case 'C': o += '\x11'; break;
+        default:  o += s[i];
         }
     }
     return o;
@@ -346,6 +347,12 @@ int main(int argc, char** argv) {
         for (auto& j : jobs) {
             if (now_ms < j.ms || j.pos >= j.text.size() || now_ms < j.next) continue;
             uint8_t code; bool sh, ext;
+            if (j.text[j.pos] == '\x11') {             // \C: Ctrl+C
+                if (j.phase == 0) { m.key_event(0x14, true, false); m.key_event(0x21, true, false); j.phase = 1; }
+                else { m.key_event(0x21, false, false); m.key_event(0x14, false, false); j.phase = 0; j.pos++; }
+                j.next = now_ms + (m.legacy() ? 40 : 6);
+                continue;
+            }
             if (!ascii_to_ps2(j.text[j.pos], code, sh, ext)) { j.pos++; continue; }
             if (j.phase == 0) { if (sh) m.key_event(0x12, true, false); m.key_event(code, true, ext); j.phase = 1; }
             else { m.key_event(code, false, ext); if (sh) m.key_event(0x12, false, false); j.phase = 0; j.pos++; }
