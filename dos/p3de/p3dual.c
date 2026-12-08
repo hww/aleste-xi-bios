@@ -13,8 +13,8 @@
 
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE 0xC6
-#define FB_PAGE_0 0xFA
-#define FB_PAGE_1 0xFB
+#define FB_PAGE_0 0xC4
+#define FB_PAGE_1 0xC5
 #define ENEMY_COUNT 64
 #define BULLET_COUNT 16
 #define EXP_COUNT    16
@@ -174,6 +174,15 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs *args)
     return st;
 }
 
+static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_offset, uint16_t words)
+{
+    uint16_t *cp = (uint16_t *)call_pkt;
+    cp[0] = 6; cp[1] = ARGS_ROM_ADDR; cp[2] = SH_COPY;
+    cp[3] = (uint8_t)(src_phys >> 16); cp[4] = (uint16_t)(src_phys & 0xFFFF);
+    cp[5] = dst_bank; cp[6] = dst_offset; cp[7] = words; cp[8] = 0;
+    p3d_gpu_start(call_pkt_phys);
+    return p3d_gpu_wait();
+}
 static int load_table_bank_file(const char *filename, uint8_t target_page)
 {
     struct fcb fc;
@@ -232,32 +241,15 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
         }
     }
 
-    saved_win2 = p3d_port_in(PORT_S3_WIN2);
-
-    p3d_port_out(PORT_S3_WIN2, base_seg);
-    memcpy((uint8_t *)MAP_WIN_ADDR, io_buf, hdr_loaded);
-    p3d_port_out(PORT_S3_WIN2, saved_win2);
+    (void)base_seg;
+    p3d_dma_copy(p3d_phys(io_buf), target_page, 0, hdr_loaded / 2);
     offset = hdr_loaded;
-
-    while (1)
-    {
-        uint8_t seg_idx = (uint8_t)(offset >> 14);
-        uint16_t win_off = (uint16_t)(offset & 0x3FFF);
-
+    while (1) {
         bdos(26, (uint16_t)io_buf);
-        if (bdos(20, (uint16_t)&fc) != 0)
-            break;
-
-        __asm di __endasm;
-        saved_win2 = p3d_port_in(PORT_S3_WIN2);
-        p3d_port_out(PORT_S3_WIN2, base_seg + seg_idx);
-        memcpy((uint8_t *)(MAP_WIN_ADDR + win_off), io_buf, 128);
-        p3d_port_out(PORT_S3_WIN2, saved_win2);
-        __asm ei __endasm;
-
+        if (bdos(20, (uint16_t)&fc) != 0) break;
+        p3d_dma_copy(p3d_phys(io_buf), target_page, offset, 64);
         offset += 128;
     }
-
     bdos(16, (uint16_t)&fc);
     printf("Loaded P3DUAL.BNK (%u bytes) into page 0x%02X\n", offset, target_page);
     return 1;
@@ -301,9 +293,9 @@ int real_main(void)
         }
     }
 
+
     call_pkt = (GpuShaderPacket *)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
-
     printf("2. Loading compiled Table Bank (P3DUAL.BNK)...\n");
     if (!load_table_bank_file("P3DUAL.BNK", TABLE_PAGE))
         goto exit_prog;
@@ -319,12 +311,18 @@ int real_main(void)
     memset(exp_timer, 0, sizeof(exp_timer));
 
     printf("3. Controls: WASD = move, Q / ESC = quit\n");
-    (void)crtc_saved;
-    p3d_port_out(PORT_MMIO_PAGE, 0);
-    bdos(0xA3, 1);
+    for (i = 0; i < 22; i++)
+        crtc_saved[i] = p3d_crtc_get(i);
     p3d_vblank_wait();
+    p3d_crtc_set(12, 0);
+    p3d_crtc_set(13, 0);
     p3d_crtc_set(19, back_page);
     back_page ^= 0x01;
+    p3d_crtc_set(6, 25);
+    p3d_crtc_set(20, 0x07);
+    p3d_crtc_set(21, 0x02);
+    p3d_crtc_set(18, 0x03);
+
     p3d_pal_set(0, 0x000);
     p3d_pal_set(1, 0x126);
     p3d_pal_set(3, 0x36B);
@@ -544,13 +542,16 @@ int real_main(void)
     }
     p3d_port_out(PORT_S3_WIN2, saved_win2);
     p3d_port_out(PORT_MMIO_PAGE, 0);
-    while (bdos(6, 0xFF)) ;
-    bdos(0xA3, 0);
+    p3d_vblank_wait();
+    for (i = 0; i < 22; i++)
+        p3d_crtc_set(i, crtc_saved[i]);
+    p3d_pal_set(0, 0x000);
+    p3d_pal_set(1, 0xFFF);
+    p3d_port_out(PORT_MMIO_PAGE, 0);
 exit_prog:
     bdos(0, 0);
     return 0;
 }
-
 int main(void)
 {
     saved_sp = get_sp();

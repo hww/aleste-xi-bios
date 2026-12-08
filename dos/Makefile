@@ -45,8 +45,8 @@ DISK_A_EXEC = \
 	demo/GPUDEMO.COM demo/GPUDEMO2.COM \
 	p3de/P3DTEST.COM p3de/P3DUAL.COM p3de/P3LINES.COM p3de/P3TRIS.COM p3de/p3dual.bnk\
 	$(SYS_COMS) \
-	test/sys/FDCINT.COM test/sys/SYSTEST.COM test/sys/TIMTEST.COM test/sys/VBTEST.COM \
-	test/zex/ZEXALL.COM test/zex/ZEXDOC.COM
+	test/sys/FDCINT.COM test/sys/SYSTEST.COM test/sys/TIMTEST.COM test/sys/VBTEST.COM 
+
 
 DISK_A_MUSIC  = test/LXDEMO.MOD test/mag/songs/AXELF.STM
 DISK_A_IMAGES = test/gfx/img/EARTH.LXI test/gfx/img/MANDEL.LXI \
@@ -59,6 +59,10 @@ DISK_B_FILES = \
 	test/mag/songs/AXELF.STM test/mag/songs/CHRUSH.STM \
 	test/mag/songs/HEADACHE.STM test/mag/songs/SLL1.STM \
 	test/mag/songs/TECHNO1.STM
+
+# Floppy Disk B (Music Disk)
+DISK_С_FILES = \
+	test/zex/ZEXALL.COM test/zex/ZEXDOC.COM
 
 .PHONY: all dos tests demo p3de disk songs clean
 
@@ -137,10 +141,7 @@ demo: $(ABI) $(GPU_ASM)
 p3de: $(ABI) $(GPU_ASM)
 	$(MAKE) -C p3de
 
-p3de/p3single.bnk: p3de/assets/build/p3single.bnk
-	cp p3de/assets/build/p3single.bnk p3de/p3single.bnk
-
-p3de/p3dual.bnk: p3de/assets/build/p3single.bnk
+p3de/p3dual.bnk: p3de/assets/build/p3dual.bnk
 	cp p3de/assets/build/p3dual.bnk p3de/p3dual.bnk
 
 # ------------------------------------------------------------------------------

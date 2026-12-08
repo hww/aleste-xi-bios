@@ -193,6 +193,7 @@ tm_x_ok:
         AND     R6, R29
         CMP     R6, #0
         JMP.EQ  tm_next_col
+        SHR     R6, #1
 
         MOV     R14, R1
         AND     R14, #0x0004
