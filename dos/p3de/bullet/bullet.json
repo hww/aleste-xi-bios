@@ -1,0 +1,12 @@
+{
+  "type": "sprite",
+  "name": "PLAYER_BULLETS",
+  "file": "bullet_sheet.png",
+  "frame_w": 8,
+  "frame_h": 16,
+  "count": 2,
+  "pivot_x": 4,
+  "pivot_y": 8,
+  "trim": true,
+  "slots": 16
+}
