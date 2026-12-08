@@ -789,6 +789,10 @@ uint8_t dos_run(const char* name, const char* args) {
    ctrl_c_pressed  = 0;
     dma_addr = 0x80;
     exec_asm();
+    if (ctrl_c_pressed) {                       /* cortado con Ctrl+C: la musica que */
+        ctrl_c_pressed = 0;                     /* hubiera puesto (A0h) tambien se para */
+        music_play(0);
+    }
     gfx8_mode(0);                               /* si dejo el modo grafico, al texto */
     fat_sync();                                 /* lo que el programa dejo a medias */
     if (con_getx()) con_putc('\n');

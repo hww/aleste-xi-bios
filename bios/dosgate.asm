@@ -73,11 +73,9 @@ __dos_exec:
     ei
     jp 0x0100
 
-; ---- 0000h del programa
+; ---- 0000h del programa. Con Ctrl+C (dos_ctrl_c_abort) _ctrl_c_pressed se
+; queda a 1: el LX-DOS lo mira al volver (bdos.c) y lo pone a 0.
 dos_ctrl_c_abort:
-    xor a
-    ld (_ctrl_c_pressed), a
-
 __dos_wboot_gate:
     di
     ld a, SYS_BANK0
