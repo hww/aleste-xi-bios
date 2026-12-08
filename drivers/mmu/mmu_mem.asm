@@ -38,6 +38,8 @@ PUBLIC __mmu_mgr_get_info, __mmu_mgr_command
 PUBLIC __mmu_mgr_alloc, __mmu_mgr_free, __mmu_mgr_stats
 PUBLIC __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 PUBLIC __mmu_mgr_retain_seg, __mmu_mgr_release_seg
+PUBLIC __mmu_seg_range_copy
+EXTERN mmu_seg_copy_impl
 
 DEPENDS_ON:
     db "MMU", 0
@@ -59,6 +61,7 @@ __mmu_mgr_alloc_seg:    jp mgr_alloc_seg_impl   ; +24
 __mmu_mgr_alloc_block:  jp mgr_alloc_block_impl ; +27
 __mmu_mgr_retain_seg:   jp mgr_retain_seg_impl  ; +30
 __mmu_mgr_release_seg:  jp mgr_release_seg_impl ; +33
+__mmu_seg_range_copy:   jp mmu_seg_copy_impl    ; +36 HL -> descriptor with segments (mmu_copy.asm)
 __mmu_mgr_vtable_end:
 
 SECTION DRV_DATA

@@ -46,7 +46,7 @@ FONTS    = fonts/font_win1252.asm
 
 DRIVERS = \
 	bios/errors.asm bios/undefined_method.asm \
-	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/env.asm \
+	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
 	drivers/crtc/crtc.asm \
 	drivers/palette/palette.asm drivers/palette/palette_12b.asm \
 	drivers/vbuf/vbuf_16k1b.asm drivers/vbuf/vbuf_64k8b.asm drivers/vbuf/vbuf.asm \

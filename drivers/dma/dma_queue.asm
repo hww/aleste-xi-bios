@@ -39,13 +39,14 @@ __dmaq_wait:        jp dmaq_wait_impl       ; +18 A = ticket
 __dmaq_isr:         jp dmaq_isr_impl        ; +21 обработчик INT_LINE_DMA
 __dmaq_vtable_end:
 
-SECTION bss_compiler
+SECTION DRV_DATA
 
+; The queue state lives in page 3 (temporary home until the shared driver
+; page exists): the ISR also runs while a user program has its own segments
+; in pages 0..2, so the monitor's bss_compiler is not visible then.
 dma_q_buf:          ds DMA_Q_SIZE * 16
 dma_q_tickets:      ds DMA_Q_SIZE
-dma_ticket_done:    ds 256
-
-SECTION DRV_DATA
+dma_ticket_done:    ds 32               ; bitmap, 1 bit per ticket: 1 = done
 
 dma_q_head:         db 0
 dma_q_tail:         db 0
@@ -83,8 +84,8 @@ dmaq_install_impl:
 
     ld hl, dma_ticket_done
     ld de, dma_ticket_done + 1
-    ld (hl), 1
-    ld bc, 255
+    ld (hl), 0xFF
+    ld bc, 31
     ldir
 
     ld a, DMA_CMD_SET_IRQ
@@ -222,13 +223,10 @@ dmaq_wait_impl:
     jr z, @done
     push bc
     push hl
-    ld c, a
-    ld b, 0
-    ld hl, dma_ticket_done
-    add hl, bc
+    call ticket_bit             ; HL = bitmap byte, C = mask
 @lp:
     ld a, (hl)
-    or a
+    and c
     jr nz, @ok
     ; Проверяем, не завершился ли аппаратный DMA (на случай замаскированного IRQ в DOS)
     call __dma_busy
@@ -237,9 +235,11 @@ dmaq_wait_impl:
     ld a, (dma_q_active)
     or a
     jr z, @ok
+    push bc
     push hl
     call dmaq_isr_impl
     pop hl
+    pop bc
     jr @lp
 @wait_irq:
     ei
@@ -261,11 +261,10 @@ dmaq_isr_impl:
     ld a, (dma_q_cur_ticket)
     or a
     jr z, @next
-    ld c, a
-    ld b, 0
-    ld hl, dma_ticket_done
-    add hl, bc
-    ld (hl), 1
+    call ticket_bit
+    ld a, (hl)
+    or c
+    ld (hl), a
 
 @next:
     ld a, (dma_q_count)
@@ -318,10 +317,36 @@ alloc_ticket:
     inc a
 @sv:
     ld (dma_q_next_ticket), a
-    ld c, b
-    ld b, 0
-    ld hl, dma_ticket_done
-    add hl, bc
-    ld (hl), 0
+    ld a, b
+    push af
+    call ticket_bit
     ld a, c
+    cpl
+    and (hl)
+    ld (hl), a
+    pop af
+    ret
+
+; A = ticket -> HL = &dma_ticket_done[ticket >> 3], C = 1 << (ticket & 7)
+; Changes A, B. Keeps DE.
+ticket_bit:
+    ld c, a
+    rrca
+    rrca
+    rrca
+    and 0x1F
+    add a, dma_ticket_done % 256
+    ld l, a
+    adc a, dma_ticket_done / 256
+    sub l
+    ld h, a
+    ld a, c
+    and 7
+    ld b, a
+    inc b
+    ld a, 0x80
+@sh:
+    rlca
+    djnz @sh
+    ld c, a
     ret
