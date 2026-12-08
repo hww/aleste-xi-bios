@@ -16,7 +16,10 @@
 #define BLK_TYPE_RAW    0
 #define BLK_TYPE_SYS    1
 
-/* ---- Коды системных вызовов (Syscall F2h) ---- */
+/* ---- Коды системных вызовов (Syscall F2h) ----
+ * From user mode only: A = function, C = first argument, B, DE, HL; CALL
+ * __env_syscall (vtable +15). Result in A and F (CF = 1: error), and B, C,
+ * D, HL by function. BC, DE, HL are not kept; IX, IY are. */
 #define SYS_SEG_ALLOC       0x01
 #define SYS_SEG_ALLOC_N     0x02
 #define SYS_SEG_FREE        0x03
@@ -52,7 +55,7 @@ typedef struct {
 void     env_init(void);
 uint8_t  env_cur_id(void);
 uint8_t  env_create_sys(void);
-void     env_enter_user(void);
+uint8_t  env_enter_user(uint16_t entry);  /* -> exit code (ENV_EXIT) */
 uint32_t env_handle_to_phys(uint8_t handle, uint16_t offset);
 
 #endif /* ENV_H */

@@ -19,8 +19,12 @@ defc PORT_SYSCALL           = 0xF2
 defc PORT_SUP_PAGE_0        = 0xE0
 defc PORT_USR_PAGE_0        = 0xE8
 
-defc SYS_MODE_USER_RET      = 0x06
+defc SYS_MODE_USER_RET      = 0x06   ; native, traps; bit 0 = 0: arm the exit (and hold)
+defc SYS_MODE_SUPER         = 0x07   ; the same in supervisor; bit 3 = 0: no hold
 defc USER_SLOT_ALL_S3       = 0xFF
+defc PORT_S3_BANK0          = 0xEC   ; bank registers of slot 3, pages 0..2
+defc PORT_S3_BANK1          = 0xED
+defc PORT_S3_BANK2          = 0xEE
 
 defc MAX_ENVS               = 8
 defc ENV_ID_BASE            = 2
@@ -44,7 +48,6 @@ defc SG_HDR                 = 9
 defc ENV_STATE_FREE         = 0
 defc ENV_STATE_READY        = 1
 defc ENV_STATE_RUNNING      = 2
-defc ENV_STATE_ZOMBIE       = 4
 
 defc ENV_OFF_STATE          = 0
 defc ENV_OFF_PARENT         = 1
@@ -56,9 +59,12 @@ defc ENV_OFF_UMAP           = 7
 defc ENV_OFF_HMAP           = 11
 defc ENV_OFF_PINMASK        = 15
 defc ENV_OFF_SYSBLK         = 16
+defc ENV_OFF_PSP            = 17   ; the caller of enter_user: its SP ...
+defc ENV_OFF_PBANK          = 19   ; ... and its banks of pages 0..2 (3 bytes)
+defc ENV_OFF_HTAB           = 22   ; this env's handle table
 defc ENV_DESC_SIZE          = 24
 
-defc SYSCALL_FRAME_SIZE     = 24
+defc ENV_KSTACK_SIZE        = 192    ; kernel stack of the syscalls (DRV_KSTACK)
 
 defc MMU_MGR_CMD_INFO       = CMD_MMU_BASE + 2
 
@@ -78,7 +84,7 @@ DEPENDS_ON:
 PUBLIC __env_vtable
 PUBLIC __env_detect, __env_install, __env_get_info, __env_command, __env_uninstall
 PUBLIC __env_syscall, __env_enter_user, __env_create_sys
-PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy
+PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy, __env_uirq
 
 SECTION DRV_VTABLE
 align 32
@@ -105,16 +111,25 @@ SECTION DRV_DATA
 env_table:          ds MAX_ENVS * ENV_DESC_SIZE
 env_htabs:          ds MAX_ENVS * HTAB_BYTES
 env_req_tmp:        ds 16
-env_sv_slot:        db 0
-env_sv_bank:        db 0
 env_sg_desc:        ds SG_HDR + 2 * SG_MAX_CHAIN   ; SEG_RANGE_COPY descriptor, handles -> segments
 
 SECTION DRV_DATA
 
 env_current_id:     db 0
-env_kernel_sp:      dw 0
-env_user_ret_pc:    dw 0
-env_user_sp_tmp:    dw 0
+env_usp:            dw 0        ; the user's SP during a syscall
+env_ctx:            db 0        ; 1 = the CPU is in user mode (for the ISR)
+env_fn:             db 0        ; the function number during a syscall
+__env_uirq:         dw 0        ; interrupts taken in user mode (statistics)
+env_sys_isr:        dw 0        ; the caller's interrupt handler (its 0038h)
+
+; The kernel stack of the syscalls. One for now: there is no scheduler yet,
+; so a process only runs on top of its parent (LIFO). It sits in the free
+; space after the vtable, so no ABI address moves.
+SECTION DRV_KSTACK
+env_kstack:         ds ENV_KSTACK_SIZE
+env_kstack_top:
+
+SECTION DRV_DATA
 
 env_info_block:
     dw @name
@@ -212,261 +227,267 @@ env_cur_id_impl:
     ret
 
 ; -------------------------------------------------------------------
-; Syscall Gateway (OUT (0F2h), A)
+; Syscall gateway (OUT (F2h),A), as in SYSTEST and hww's sched.asm sketch.
+;
+; The user calls __env_syscall (vtable +15, page 3: the user map has the
+; drivers' page 3 too), which jumps here. OUT (F2h),A switches to the
+; supervisor and holds the interrupts; the next instruction is already read
+; with the supervisor map. Both maps put pages 0..2 in slot 3, and the bank
+; registers are per {slot, page}: during the syscall the kernel sees the
+; user's pages 0..2 as they are, so it reads and writes user memory directly.
+;
+; ABI: A = function; arguments in C (the first one), B, DE and HL.
+; Result: A and F (CF = 1: error, A = ERR_*), and B, C, D, HL where the
+; function says so. BC, DE and HL are not kept; IX, IY and the alternate
+; registers are. The user's interrupt state is kept (no DI, no EI).
+;
+; The way back arms the exit (OUT (F0h),A with bit 0 = 0, which also holds
+; the interrupts) and the MMU leaves on the M1 of the final RET, whose
+; return address is read from the user's stack with the user's map.
 ; -------------------------------------------------------------------
 env_syscall_impl:
-    di
-    ld (env_user_sp_tmp), sp
-    ld sp, (env_kernel_sp)
-
-    push af
-    push bc
-    push de
-    push hl
+    out (PORT_SYSCALL), a       ; user -> supervisor, interrupts held
+    ld (env_usp), sp
+    ld sp, env_kstack_top
+    ld (env_fn), a
+    xor a
+    ld (env_ctx), a             ; for the ISR: in the kernel now
+    ld a, SYS_MODE_SUPER
+    out (PORT_SYS_MODE), a      ; hold off: interrupts as the user had them
     push ix
     push iy
-    exx
+    push hl
+    push de
+    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
+    pop de
+    pop hl
+    jr c, @sc_back              ; no environment: A = ERR_INVALID_PARAM
+    ld a, (env_fn)
+    call syscall_dispatch
+@sc_back:
+    pop iy
+    pop ix
+    push af
+    ld a, SYS_MODE_USER_RET
+    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    ld a, 1
+    ld (env_ctx), a
+    pop af
+    ld sp, (env_usp)
+    ret                         ; the MMU leaves on the M1 of this RET
+
+; -------------------------------------------------------------------
+; +18 enter_user: runs the current environment (ENV_CMD_SELECT) in user
+; mode from HL, with the SP of its record (create_sys: C000h, the top of
+; its page 2). Returns when it calls ENV_EXIT: A = its exit code, CF = 0
+; (CF = 1: no environment). Keeps BC, DE, IX and IY, the caller's pages
+; 0..2 and its interrupt state; the program starts with that state too.
+;
+; The environment's 0038h gets JP env_isr; env_isr passes the interrupt
+; to the handler that the caller had at its 0038h (under LX-DOS,
+; __dos_isr_gate), which must be in page 3.
+; -------------------------------------------------------------------
+env_enter_user_impl:
+    push ix
+    push iy
     push bc
     push de
-    push hl
-    exx
-    ex af, af'
+    push hl                     ; the entry point
+    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
+    pop de                      ; DE = entry point
+    jr c, @eu_err
+    ld a, i                     ; P/V = IFF
+    di
     push af
-    ex af, af'
-
-    ld hl, (env_user_sp_tmp)
-    push hl
-    call get_cur_env_ptr
-    jr c, @no_env
-    pop de
-    ld (ix + ENV_OFF_SP), e
-    ld (ix + ENV_OFF_SP + 1), d
-
-    call peek_user_ret_pc
-    ld (env_user_ret_pc), hl
-
-    ; Разрешаем прерывания на время выполнения сисколла (критично для __dmaq_wait)
-    ei
-
-    ld hl, SYSCALL_FRAME_SIZE
+    pop bc
+    ld (ix + ENV_OFF_IFF), c
+    in a, (PORT_S3_BANK0)
+    ld (ix + ENV_OFF_PBANK), a
+    in a, (PORT_S3_BANK1)
+    ld (ix + ENV_OFF_PBANK + 1), a
+    in a, (PORT_S3_BANK2)
+    ld (ix + ENV_OFF_PBANK + 2), a
+    ld hl, (0x0039)             ; the caller's interrupt handler
+    ld (env_sys_isr), hl
+    ld hl, 0
     add hl, sp
-    ld e, (hl)
+    ld (ix + ENV_OFF_PSP), l
+    ld (ix + ENV_OFF_PSP + 1), h
+    ld (ix + ENV_OFF_STATE), ENV_STATE_RUNNING
+    ld sp, env_kstack_top       ; our stack is about to disappear with our pages
+    call apply_cur_env_hw_map   ; pages 0..2 are the env's now (we are in page 3)
+    ld a, 0xC3                  ; its 0038h: the trap reads this opcode with the
+    ld (0x0038), a              ; user's map and the operand with the supervisor's,
+    ld hl, env_isr              ; and both maps are the same page
+    ld (0x0039), hl
+    ld l, (ix + ENV_OFF_SP)
+    ld h, (ix + ENV_OFF_SP + 1)
+    ld sp, hl
+    push de                     ; the RET below jumps to the entry point
+    ld a, SYS_MODE_USER_RET
+    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    ld a, 1
+    ld (env_ctx), a
+    bit 2, (ix + ENV_OFF_IFF)
+    jr z, @eu_go
+    ei
+@eu_go:
+    ret                         ; -> user mode, at the entry point
+@eu_err:
+    pop de
+    pop bc
+    pop iy
+    pop ix
+    ret
+
+; Back from ENV_EXIT to the caller of enter_user (IX = env, A = exit code)
+env_return_to_parent:
+    ld c, a
+    ld a, (ix + ENV_OFF_PARENT)
+    ld (env_current_id), a
+    ld a, (ix + ENV_OFF_PBANK)
+    out (PORT_S3_BANK0), a
+    ld a, (ix + ENV_OFF_PBANK + 1)
+    out (PORT_S3_BANK1), a
+    ld a, (ix + ENV_OFF_PBANK + 2)
+    out (PORT_S3_BANK2), a
+    ld l, (ix + ENV_OFF_PSP)
+    ld h, (ix + ENV_OFF_PSP + 1)
+    ld sp, hl
+    ld a, c
+    and a                       ; CF = 0
+    bit 2, (ix + ENV_OFF_IFF)   ; the caller's IFF (keeps CF)
+    pop de
+    pop bc
+    pop iy
+    pop ix
+    ret z
+    ei
+    ret
+
+; -------------------------------------------------------------------
+; Interrupts. In user mode they trap at 0038h (JP env_isr, see above): the
+; handler runs in the supervisor, on the user's stack (the same pages), and
+; goes back with the exit armed, like the syscalls. In the kernel (a syscall
+; with interrupts on) they go straight to the system's handler.
+; -------------------------------------------------------------------
+env_isr:
+    push af
+    ld a, (env_ctx)
+    or a
+    jr z, @isr_k
+    xor a
+    ld (env_ctx), a
+    push hl
+    ld hl, (__env_uirq)
     inc hl
-    ld d, (hl)
+    ld (__env_uirq), hl
+    pop hl
+    pop af
+    call env_isr_sys            ; EI + RETI back here
+    push af
+    ld a, SYS_MODE_USER_RET
+    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    ld a, 1
+    ld (env_ctx), a
+    pop af
+    ret                         ; back to the user, interrupts on
+@isr_k:
+    pop af
+env_isr_sys:                    ; jumps to the system's handler
+    push hl
+    ld hl, (env_sys_isr)
+    ex (sp), hl
+    ret
+
+; IX = env: its pages 0..2 to the slot 3 bank registers (page 3 stays the
+; drivers'). Keeps BC, DE, HL.
+apply_cur_env_hw_map:
+    ld a, (ix + ENV_OFF_USLOT)
+    out (MMU_PORT_USER_SLOT), a
+    ld a, (ix + ENV_OFF_UMAP)
+    out (PORT_S3_BANK0), a
+    ld a, (ix + ENV_OFF_UMAP + 1)
+    out (PORT_S3_BANK1), a
+    ld a, (ix + ENV_OFF_UMAP + 2)
+    out (PORT_S3_BANK2), a
+    ret
+
+; A = function, C = first argument, IX = env. Jumps to the function with
+; A = C and BC, DE, HL as they came.
+syscall_dispatch:
+    push hl
+    ld hl, sys_tab
+@sd_lp:
+    cp (hl)
     inc hl
-    ld c, (hl)
+    jr z, @sd_hit
     inc hl
-    ld b, (hl)
     inc hl
-    push bc
-    ld c, (hl)
-    inc hl
-    ld b, (hl)
-    inc hl
-    push bc
-    ld c, (hl)
-    inc hl
-    ld b, (hl)
-    inc hl
+    bit 7, (hl)                 ; end of the table: FFh
+    jr z, @sd_lp
+    pop hl
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+@sd_hit:
     ld a, (hl)
     inc hl
     ld h, (hl)
     ld l, a
-    ld a, h
-    pop de
-    pop hl
-
-    call syscall_dispatch
-    jr @syscall_epilogue
-
-@no_env:
-    pop hl                      ; Снимаем env_user_sp_tmp, выравнивая стек до 12 слов (24 байта)
-    ld a, ERR_INVALID_PARAM
-    scf                         ; Выставляем флаг ошибки (CY=1)
-
-@syscall_epilogue:
-    di                          ; Запрещаем прерывания перед переключением стека и возвратом в User Mode
-
-    push hl
-    push bc
-    push af
-
-    ; Запись возвращаемых AF, BC, HL в кадр стека
-    ld hl, SYSCALL_FRAME_SIZE
-    add hl, sp
-    pop bc
-    ld (hl), c
-    inc hl
-    ld (hl), b
-
-    dec hl
-    dec hl
-    dec hl
-    pop bc
-    ld (hl), c
-    inc hl
-    ld (hl), b
-
-    dec hl
-    dec hl
-    dec hl
-    dec hl
-    dec hl
-    pop bc
-    ld (hl), c
-    inc hl
-    ld (hl), b
-
-    ; Применяем карту памяти только если окружение валидно (иначе оставляем текущую)
-    call apply_cur_env_hw_map
-
-    ex af, af'
-    pop af
-    ex af, af'
-    exx
-    pop hl
-    pop de
-    pop bc
-    exx
-    pop iy
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    pop af
-
-    ld (env_kernel_sp), sp
-    ld sp, (env_user_sp_tmp)
-
-    push af
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a
-    pop af
-    ret
-
-env_enter_user_impl:
-    di
-    call apply_cur_env_hw_map
-    ret c
-
-    call get_cur_env_ptr
-    ld (ix + ENV_OFF_STATE), ENV_STATE_RUNNING
-
-    ld l, (ix + ENV_OFF_SP)
-    ld h, (ix + ENV_OFF_SP + 1)
-    ld (env_user_sp_tmp), hl
-
-    ld (env_kernel_sp), sp
-    ld sp, (env_user_sp_tmp)
-
-    xor a
-    ld b, a
-    ld c, a
-    ld d, a
-    ld e, a
-    ld h, a
-    ld l, a
-
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a
-    xor a
-    ret
-
-apply_cur_env_hw_map:
-    call get_cur_env_ptr
-    ret c
-    ld a, (ix + ENV_OFF_USLOT)
-    out (MMU_PORT_USER_SLOT), a      ; карта слотов по страницам (0xFB)
-
-    ld b, 0                          ; B = page (0..3)
-@aw_loop:
-    ld a, (ix + ENV_OFF_USLOT)
-    ld c, b
-    inc c
-@aw_sh:                              ; A = USLOT >> (2*page)
-    dec c
-    jr z, @aw_slot
-    rrca
-    rrca
-    jr @aw_sh
-@aw_slot:
-    and 0x03                         ; slot = (USLOT >> (2*page)) & 3
-    add a, a
-    add a, a                         ; slot << 2
-    or b                             ; | page
-    or 0xE0                          ; 0xE0 | (slot<<2) | page
-    ld c, a                          ; C = порт банка
-    push ix
-    pop hl
-    ld a, ENV_OFF_UMAP
-    add a, b
-    ld e, a
-    ld d, 0
-    add hl, de
-    ld a, (hl)                       ; A = UMAP[page]
-    out (c), a
-    inc b
-    ld a, b
-    cp 4
-    jr c, @aw_loop
-    and a
-    ret
-
-syscall_dispatch:
+    ex (sp), hl                 ; the function on the stack, HL back
     ld a, c
-    cp 0x01
-    jp z, api_seg_alloc
-if ENV_ENABLE_PLANNED
-    cp 0x02
-    jp z, api_seg_alloc_n
-endif
-    cp 0x03
-    jp z, api_seg_free
-    cp 0x04
-    jp z, api_seg_query
-    cp 0x05
-    jp z, api_put_page
-    cp 0x06
-    jp z, api_unput_page
-    cp 0x07
-    jp z, api_get_page
-    cp 0x08
-    jp z, api_mem_info
-    cp 0x10
-    jp z, api_block_alloc
-if ENV_ENABLE_PLANNED
-    cp 0x11
-    jp z, api_block_write
-    cp 0x12
-    jp z, api_block_read
-    cp 0x13
-    jp z, api_block_fill
-    cp 0x14
-    jp z, api_block_copy
-    cp 0x16
-    jp z, api_blit
-    cp 0x17
-    jp z, api_blit_wait
-endif
-    cp 0x15
-    jp z, api_seg_range_copy
-    cp 0x31
-    jp z, api_env_exit
-    cp 0x32
-    jp z, env_cur_id_impl
-    cp 0x33
-    jp z, api_env_share
-
-    ld a, ERR_NOT_SUPPORTED
-    scf
     ret
+
+sys_tab:
+    db 0x01
+    dw api_seg_alloc
+if ENV_ENABLE_PLANNED
+    db 0x02
+    dw api_seg_alloc_n
+endif
+    db 0x03
+    dw api_seg_free
+    db 0x04
+    dw api_seg_query
+    db 0x05
+    dw api_put_page
+    db 0x06
+    dw api_unput_page
+    db 0x07
+    dw api_get_page
+    db 0x08
+    dw api_mem_info
+    db 0x10
+    dw api_block_alloc
+if ENV_ENABLE_PLANNED
+    db 0x11
+    dw api_block_write
+    db 0x12
+    dw api_block_read
+    db 0x13
+    dw api_block_fill
+    db 0x14
+    dw api_block_copy
+    db 0x16
+    dw api_blit
+    db 0x17
+    dw api_blit_wait
+endif
+    db 0x15
+    dw api_seg_range_copy
+    db 0x31
+    dw api_env_exit
+    db 0x32
+    dw env_cur_id_impl
+    db 0x33
+    dw api_env_share
+    db 0xFF
 
 ; -------------------------------------------------------------------
 ; API сегментов, страниц и блоков
 ; -------------------------------------------------------------------
 api_seg_alloc:
-    call get_cur_env_ptr
-    ret c
     call htab_find_free_1
     ret c
     ld d, a
@@ -503,10 +524,13 @@ env_seg_copy_impl:
     push bc
     push de
     push hl
+    push ix
     ld de, env_sg_desc
     ld bc, SG_HDR + 2 * SG_MAX_CHAIN
     ldir
-    call sg_translate
+    call get_cur_env_ptr
+    call nc, sg_translate
+    pop ix
     pop hl
     pop de
     pop bc
@@ -697,21 +721,14 @@ api_seg_query:
     ret
 
 api_put_page:
-    cp 4
+    cp 3                        ; page 3 is the system's
     jr nc, @bad
     ld d, a
     ld e, b
-    call get_cur_env_ptr
-    ret c
-    ld a, d
     call bit_mask_from_idx
     and (ix + ENV_OFF_PINMASK)
     jr nz, @pin
-    ld a, (env_user_ret_pc + 1)
-    rlca
-    rlca
-    and 0x03
-    cp d
+    call self_page
     jr z, @self
     ld a, e
     call htab_read_entry
@@ -731,6 +748,7 @@ api_put_page:
     add hl, bc
     pop bc
     ld (hl), b
+    call apply_cur_env_hw_map
     xor a
     ret
 @bad:
@@ -747,20 +765,13 @@ api_put_page:
     ret
 
 api_unput_page:
-    cp 4
+    cp 3
     jr nc, @bad
     ld d, a
-    call get_cur_env_ptr
-    ret c
-    ld a, d
     call bit_mask_from_idx
     and (ix + ENV_OFF_PINMASK)
     jr nz, @pin
-    ld a, (env_user_ret_pc + 1)
-    rlca
-    rlca
-    and 0x03
-    cp d
+    call self_page
     jr z, @self
 
     ld a, (ix + ENV_OFF_SYSBLK)
@@ -799,8 +810,6 @@ api_get_page:
     jr nc, @bad
     ld c, a
     ld b, 0
-    call get_cur_env_ptr
-    ret c
     push ix
     pop hl
     add hl, bc
@@ -822,14 +831,29 @@ api_mem_info:
     pop de
     ld hl, env_req_tmp
     ld bc, 10
-    jp copy_buf_to_user
+    ldir                        ; to the user (its pages are ours now)
+    xor a
+    ret
+
+; D = page -> Z if it holds the user's return address or stack (B4)
+self_page:
+    ld hl, (env_usp)
+    ld a, h
+    call @sp_pg
+    ret z
+    inc hl
+    ld a, (hl)                  ; high byte of the return address
+@sp_pg:
+    rlca
+    rlca
+    and 0x03
+    cp d
+    ret
 
 api_block_alloc:
     cp 2
     jr nc, @bad
     ld d, a
-    call get_cur_env_ptr
-    ret c
     call htab_find_free_block4
     ret c
     ld e, a
@@ -1064,22 +1088,21 @@ endif ;; ------------------------------------------------------------
 ; -------------------------------------------------------------------
 ; Окружения: ENV_SHARE / ENV_EXIT / create_sys / handle_to_phys
 ; -------------------------------------------------------------------
+; ENV_SHARE: C = handle, B = env id. The handle table is a parameter now
+; (IX), so this works on the receiver's table without touching the current
+; environment.
 api_env_share:
     ld d, b
     call htab_read_entry
     ret c
+    push de
     ld a, d
-    call get_env_ptr_by_id
+    call get_env_ptr_by_id      ; IX = receiver (clobbers DE, HL)
+    pop de
     ret c
     ld a, (ix + ENV_OFF_STATE)
-    cp ENV_STATE_FREE
+    or a                        ; ENV_STATE_FREE
     jr z, @inv
-    cp ENV_STATE_ZOMBIE
-    jr z, @inv
-    ld a, (env_current_id)
-    push af
-    ld a, d
-    ld (env_current_id), a
 
     ; C = флаги исходной записи, E = сегмент
     bit 6, c                         ; HFLAG_POOL_HEAD?
@@ -1127,15 +1150,11 @@ api_env_share:
     call __mmu_mgr_retain_seg
 
 @share_ok:
-    pop af
-    ld (env_current_id), a
     ld a, b
     and a
     ret
 
 @fail:
-    pop af
-    ld (env_current_id), a
     ld a, ERR_NO_HANDLE
     scf
     ret
@@ -1144,12 +1163,10 @@ api_env_share:
     scf
     ret
 
+; ENV_EXIT: C = exit code. Frees the environment's handles and its record
+; and goes back to the caller of enter_user, which gets the exit code in A.
 api_env_exit:
-    ld d, a
-    call get_cur_env_ptr
-    ret c
-    ld (ix + ENV_OFF_EXIT), d
-    ld (ix + ENV_OFF_STATE), ENV_STATE_ZOMBIE
+    ld (ix + ENV_OFF_EXIT), a
     ld b, 1
 @clp:
     ld a, b
@@ -1167,9 +1184,8 @@ api_env_exit:
     cp MAX_HANDLES
     jr c, @clp
     ld (ix + ENV_OFF_STATE), ENV_STATE_FREE
-    xor a
-    ld (env_current_id), a
-    ret
+    ld a, (ix + ENV_OFF_EXIT)
+    jp env_return_to_parent
 
 env_create_sys_impl:
     push bc
@@ -1207,6 +1223,20 @@ env_create_sys_impl:
     pop bc
     jp c, @afail
     ld d, a
+    ld l, b                     ; its handle table: env_htabs + index * 64
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, l
+    add a, env_htabs % 256
+    ld (ix + ENV_OFF_HTAB), a
+    ld a, h
+    adc a, env_htabs / 256
+    ld (ix + ENV_OFF_HTAB + 1), a
     ld (ix + ENV_OFF_STATE), ENV_STATE_READY
     ld a, (env_current_id)
     ld (ix + ENV_OFF_PARENT), a
@@ -1225,13 +1255,9 @@ env_create_sys_impl:
     dec d
     ld (ix + ENV_OFF_PINMASK), 0x01
     ld (ix + ENV_OFF_SYSBLK), 4
-    ld (ix + ENV_OFF_SP), 0xFE
-    ld (ix + ENV_OFF_SP + 1), 0xFE     ; было 0x3F
-    ld a, (env_current_id)
-    push af
+    ld (ix + ENV_OFF_SP), 0x00         ; C000h: the top of its page 2 (page 3
+    ld (ix + ENV_OFF_SP + 1), 0xC0     ; is the system's)
     push bc
-    ld a, c
-    ld (env_current_id), a
     ld a, 4
     ld e, d
     ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | HFLAG_SYS | HFLAG_PINNED | 0x03
@@ -1254,10 +1280,8 @@ env_create_sys_impl:
     ld (ix + ENV_OFF_HMAP + 0), 4
     ld (ix + ENV_OFF_HMAP + 1), 5
     ld (ix + ENV_OFF_HMAP + 2), 6
-    ld (ix + ENV_OFF_HMAP + 3), 7
+    ld (ix + ENV_OFF_HMAP + 3), 0      ; page 3: the drivers' (handle 7 stays unmapped)
     pop bc
-    pop af
-    ld (env_current_id), a
     ld a, c
     and a
     pop ix
@@ -1275,9 +1299,14 @@ env_create_sys_impl:
     ret
 
 env_h2p_impl:
+    push ix
     push bc
     push hl
     ld b, a
+    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
+    pop hl
+    push hl
+    jr c, @bad
     ld a, h
     rlca
     rlca
@@ -1303,11 +1332,13 @@ env_h2p_impl:
     ld a, e
     call __mmu_seg_to_phys
     pop bc
+    pop ix
     and a
     ret
 @bad:
     pop hl
     pop bc
+    pop ix
     ld a, ERR_INVALID_PARAM
     scf
     ret
@@ -1316,148 +1347,15 @@ env_h2p_impl:
 ; Внутренние хелперы
 ; -------------------------------------------------------------------
 ; -------------------------------------------------------------------
-; Access to user memory from a syscall. The user page that holds the
-; address is mapped into supervisor window 2 (8000..BFFF) through the
-; slot 3 register of that window (EEh), and put back afterwards.
+; User memory during a syscall: pages 0..2 of both maps are the same bank
+; registers (slot 3), so the kernel reads and writes it directly (the old
+; window 2 helpers, uwin_* and peek/poke_user_*, are gone).
+; DE = user source, HL = kernel buffer, BC = count (> 0)
 ; -------------------------------------------------------------------
-defc PORT_S3_WIN2 = 0xE0 | (3 << 2) | 2     ; EEh: slot 3, window 2
-
-; DE = user address, IX = env -> A = bank of the user page (keeps the rest)
-uptr_bank:
-    push bc
-    push hl
-    ld a, d
-    rlca
-    rlca
-    and 0x03
-    ld c, a
-    ld b, 0
-    push ix
-    pop hl
-    add hl, bc
-    ld bc, ENV_OFF_UMAP
-    add hl, bc
-    ld a, (hl)
-    pop hl
-    pop bc
-    ret
-
-; A = bank -> mapped at 8000..BFFF (call with the MMU locked)
-uwin_open:
-    push af
-    in a, (MMU_PORT_SUPER_SLOT)
-    ld (env_sv_slot), a
-    and 0xCF
-    or 0x30                     ; window 2 -> slot 3
-    out (MMU_PORT_SUPER_SLOT), a
-    in a, (PORT_S3_WIN2)
-    ld (env_sv_bank), a
-    pop af
-    out (PORT_S3_WIN2), a
-    ret
-
-uwin_close:
-    ld a, (env_sv_bank)
-    out (PORT_S3_WIN2), a
-    ld a, (env_sv_slot)
-    out (MMU_PORT_SUPER_SLOT), a
-    ret
-
-; DE = user address -> HL = window address (8000..BFFF)
-uwin_addr:
-    ld a, d
-    and 0x3F
-    or 0x80
-    ld h, a
-    ld l, e
-    ret
-
-; DE = user SP, IX = env -> HL = word at (SP) (the return PC)
-peek_user_ret_pc:
-    push bc
-    push de
-    call __mmu_lock
-    call uptr_bank
-    call uwin_open
-    call uwin_addr
-    ld c, (hl)
-    inc hl
-    ld b, (hl)
-    call uwin_close
-    call __mmu_unlock           ; clobbers HL
-    ld h, b
-    ld l, c
-    pop de
-    pop bc
-    ret
-
-; DE = user address -> A = byte (current env). Keeps BC, DE, HL, IX.
-peek_user_byte:
-    push bc
-    push hl
-    push ix
-    push de
-    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
-    pop de
-    call __mmu_lock
-    call uptr_bank
-    call uwin_open
-    call uwin_addr
-    ld b, (hl)
-    call uwin_close
-    call __mmu_unlock
-    ld a, b
-    pop ix
-    pop hl
-    pop bc
-    ret
-
-; DE = user address, A = byte (current env). Keeps BC, DE, HL, IX.
-poke_user_byte:
-    push bc
-    push hl
-    push ix
-    ld b, a
-    push de
-    push bc
-    call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
-    pop bc
-    pop de
-    call __mmu_lock
-    call uptr_bank
-    call uwin_open
-    call uwin_addr
-    ld (hl), b
-    call uwin_close
-    call __mmu_unlock
-    pop ix
-    pop hl
-    pop bc
-    ret
-
-; DE = user source, HL = kernel buffer, BC = count
 copy_user_to_buf:
-    ld a, b
-    or c
-    ret z
-    call peek_user_byte
-    ld (hl), a
-    inc hl
-    inc de
-    dec bc
-    jr copy_user_to_buf
-
-; HL = kernel buffer, DE = user destination, BC = count
-copy_buf_to_user:
-    ld a, b
-    or c
-    ret z
-    ld a, (hl)
-    call poke_user_byte
-    inc hl
-    inc de
-    dec bc
-    jr copy_buf_to_user
+    ex de, hl
+    ldir
+    ret
 
 get_cur_env_ptr:
     ld a, (env_current_id)
@@ -1486,7 +1384,7 @@ get_cur_env_ptr:
     scf
     ret
 
-; A = handle -> HL = &entry (current env). Keeps BC and DE: callers keep the
+; A = handle, IX = env -> HL = &entry. Keeps BC and DE: callers keep the
 ; segment in E and the page index in D across this call.
 htab_get_entry_ptr:
     or a
@@ -1494,23 +1392,8 @@ htab_get_entry_ptr:
     cp MAX_HANDLES
     jr nc, @inv
     push de
-    push af
-    ld a, (env_current_id)
-    sub ENV_ID_BASE
-    jr c, @invp
-    cp MAX_ENVS
-    jr nc, @invp
-    ld l, a
-    ld h, 0
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    ld de, env_htabs
-    add hl, de
-    pop af
+    ld l, (ix + ENV_OFF_HTAB)
+    ld h, (ix + ENV_OFF_HTAB + 1)
     ld e, a
     ld d, 0
     add hl, de
@@ -1518,9 +1401,6 @@ htab_get_entry_ptr:
     pop de
     and a
     ret
-@invp:
-    pop af
-    pop de
 @inv:
     ld a, ERR_INVALID_PARAM
     scf
@@ -1637,8 +1517,6 @@ unmap_handle_if_mapped:
     push de
     push hl
     ld d, a
-    call get_cur_env_ptr
-    jr c, @dn
     ld b, 0
 @lp:
     push ix
@@ -1670,11 +1548,13 @@ unmap_handle_if_mapped:
     pop bc
     ret
 
+; A = 0..3 -> A = 1 << A. (It used to test Z, which nobody had set: with
+; A = 0, DJNZ went round 256 times and gave 0, so page 0 was never pinned.)
 bit_mask_from_idx:
     ld b, a
-    ld a, 1
-    ret z
+    inc b
+    ld a, 0x80
 @sh:
-    add a, a
+    rlca
     djnz @sh
     ret

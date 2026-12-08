@@ -36,5 +36,12 @@ org 0xE900          ; 1.75 КБ (0xE900..0xEFFF)
 SECTION DRV_DATA
 org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)
 
+; The kernel stack of the syscalls (drivers/mmu/env.asm): it has to be in
+; page 3, the only page that stays the system's while a program runs.
+; Declared before DRV_VTABLE so that the library sections still follow the
+; vtable, as before.
+SECTION DRV_KSTACK
+org 0xFF40          ; 192 B (0xFF40..0xFFFF)
+
 SECTION DRV_VTABLE
-org 0xFC00          ; 768 Б (0xFC00..0xFFFF)
+org 0xFC00          ; 832 B (0xFC00..0xFF3F)

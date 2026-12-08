@@ -36,9 +36,21 @@ uint8_t env_create_sys(void) {
     return 0;
 }
 
-void env_enter_user(void) {
+/* Runs the current environment in user mode from entry; returns its exit
+   code (ENV_EXIT), or 0xFF if there is no current environment. */
+uint8_t env_enter_user(uint16_t entry) __naked {
+    entry;
     __asm
+        pop de
+        pop hl
+        push hl
+        push de
         call __env_enter_user
+        jr nc, env_eu_ok
+        ld a, #0xFF
+    env_eu_ok:
+        ld l, a
+        ret
     __endasm;
 }
 

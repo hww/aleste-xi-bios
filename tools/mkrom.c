@@ -18,7 +18,8 @@ static const Section SECTIONS[] = {
     { "DRV_CODE",   "_DRV_CODE.bin",       0xC000, 0xE900  },
     { "FONT_DATA",  "_FONT_DATA.bin",      0xE900, 0xF000  },
     { "DRV_DATA",   "_DRV_DATA.bin",       0xF000, 0xFC00  },
-    { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFC00, 0x10000 },
+    { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },
+    { "DRV_KSTACK", "_DRV_KSTACK.bin",     0xFF40, 0x10000 },
 };
 
 #define NUM_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))
@@ -44,6 +45,7 @@ static int is_resident_section(const char *sec) {
     return strcmp(sec, "DRV_CODE,") == 0 ||
            strcmp(sec, "DRV_DATA,") == 0 ||
            strcmp(sec, "DRV_VTABLE,") == 0 ||
+           strcmp(sec, "DRV_KSTACK,") == 0 ||
            strcmp(sec, "FONT_DATA,") == 0;
 }
 
