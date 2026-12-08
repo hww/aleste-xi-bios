@@ -80,7 +80,7 @@ $(SINGLE_COM): p3single.c $(OUT_PKTH) $(OUT_VECH) $(SINGLE_BNK)
 	$(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3single.c -o $(SINGLE_COM) -create-app
 
 $(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK)
-	$(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3dual.c -o $(DUAL_COM) -create-app
+	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3dual.c -o $(DUAL_COM) -create-app
 
 FORCE:
 

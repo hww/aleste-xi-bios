@@ -1,4 +1,4 @@
-/* p3dual.c -- Aleste LX Demo: VP_MAIN (Parallax) + VP_SCREEN (Ship + Bullets + 64 Enemies + HUD) */
+/* p3dual.c -- Step 1: Stack relocation + Window 2 (0x8000) mapping */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +17,33 @@
 #define ENEMY_COUNT   64
 #define BULLET_COUNT  16
 
+#define PORT_S3_WIN2  0xEE
+#define TABLE_SEG     ((TABLE_PAGE & 0x3F) << 2) /* 0x18 = 0xC60000 */
+
 static uint8_t back_page = FB_PAGE_0;
+static uint8_t saved_win2;
+
+/* Стек в нижней памяти (окно 1), освобождаем окно 2 (0x8000..0xBFFF) */
+static uint8_t app_stack[1024];
+static uint16_t saved_sp;
+
+static uint16_t get_sp(void) __naked {
+    __asm
+        ld hl, 0
+        add hl, sp
+        ret
+    __endasm;
+}
+
+static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked {
+    (void)new_sp;
+    __asm
+        pop de
+        ld sp, hl
+        push de
+        ret
+    __endasm;
+}
 
 typedef struct {
     uint16_t signature;
@@ -211,7 +237,7 @@ static int load_table_bank_file(const char *filename, uint8_t target_page) {
     return 1;
 }
 
-int main(void) {
+int real_main(void) {
     uint8_t crtc_saved[22];
     uint8_t i, b, st;
     GpuArgs args;
@@ -239,7 +265,7 @@ int main(void) {
 
             p3d_gpu_start(p3d_phys(io_buf));
             st = p3d_gpu_wait();
-            if (st & 0x7F) return 1;
+            if (st & 0x7F) goto exit_prog;
             sent += chunk;
         }
     }
@@ -248,7 +274,9 @@ int main(void) {
     call_pkt_phys = p3d_phys(call_pkt);
 
     printf("2. Loading compiled Table Bank (P3DUAL.BNK)...\n");
-    if (!load_table_bank_file("P3DUAL.BNK", TABLE_PAGE)) return 1;
+    if (!load_table_bank_file("P3DUAL.BNK", TABLE_PAGE)) goto exit_prog;
+
+
 
     for (i = 0; i < ENEMY_COUNT; i++) {
         enm_base_x[i] = 36 + ((i * 43) % 248);
@@ -282,9 +310,13 @@ int main(void) {
         Sprite ship;
         char hud_str[40];
 
-        ship.shader = SH_SPRITES;
+        ship.shader = SH_SPRITES;  
         ship.arg = 0;
-
+    /* 2. Подключаем страницу TABLE_PAGE (сегмент 0x18) в окно 2 (0x8000..0xBFFF) */
+    __asm di __endasm;
+    saved_win2 = p3d_port_in(PORT_S3_WIN2);
+    p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
+__asm ei __endasm;
         while (1) {
             time_start();
             cam_y -= 2;
@@ -308,118 +340,118 @@ int main(void) {
                     if (!bul_active[b]) {
                         bul_active[b] = 1;
                         bul_x[b] = ship.x;
-                        bul_y[b] = ship.y - 12;
-                        break;
-                    }
-                }
-            }
-            {
-                Sprite *b_spr = (Sprite *)io_buf;
-                for (b = 0; b < BULLET_COUNT; b++) {
-                    if (bul_active[b]) {
-                        bul_y[b] -= 6;
-                        if (bul_y[b] < -16) {
-                            bul_active[b] = 0;
-                            b_spr[b].frame = 0;
-                        } else {
-                            b_spr[b].x = bul_x[b];
-                            b_spr[b].y = bul_y[b];
-                            b_spr[b].frame = 1 + (tick & 1);
-                            b_spr[b].shader = SH_SPRITES;
-                            b_spr[b].arg = 0;
-                        }
-                    } else {
-                        b_spr[b].frame = 0;
-                    }
-                }
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, bul_off, (BULLET_COUNT * sizeof(Sprite)) / 2);
-            }
+bul_y[b] = ship.y - 12;
+break;
+}
+}
+}
+{
+Sprite *b_spr = (Sprite *)io_buf;
+for (b = 0; b < BULLET_COUNT; b++) {
+if (bul_active[b]) {
+bul_y[b] -= 6;
+if (bul_y[b] < -16) {
+bul_active[b] = 0;
+b_spr[b].frame = 0;
+} else {
+b_spr[b].x = bul_x[b];
+b_spr[b].y = bul_y[b];
+b_spr[b].frame = 1 + (tick & 1);
+b_spr[b].shader = SH_SPRITES;
+b_spr[b].arg = 0;
+}
+} else {
+b_spr[b].frame = 0;
+}
+}
+p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, bul_off, (BULLET_COUNT * sizeof(Sprite)) / 2);
+}
+{
+Sprite *swarm = (Sprite *)io_buf;
+for (i = 0; i < ENEMY_COUNT; i++) {
+uint8_t ph = (uint8_t)(enm_phase[i] + (tick << (i & 1)));
+int16_t ex = enm_base_x[i] + sin128[ph & 127];
+enm_y[i] += enm_speed[i];
+if (enm_y[i] > 0 && enm_y[i] < 190) {
+for (b = 0; b < BULLET_COUNT; b++) {
+if (bul_active[b]) {
+int16_t dx = ex - bul_x[b];
+int16_t dy = enm_y[i] - bul_y[b];
+if (dx > -10 && dx < 10 && dy > -12 && dy < 12) {
+bul_active[b] = 0;
+enm_y[i] = 220;
+score += 100;
+break;
+}
+}
+}
+}
+if (enm_y[i] > 210) {
+enm_y[i] = -16 - (int16_t)((i * 7) & 31);
+enm_base_x[i] = 36 + (((uint16_t)tick * 13 + i * 37) % 248);
+ex = enm_base_x[i];
+}
+swarm[i].x = ex;
+swarm[i].y = enm_y[i];
+swarm[i].frame = 1 + (((tick >> 2) + i) & 3);
+swarm[i].shader = SH_SPRITES;
+swarm[i].arg = 0;
+}
+p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, enm_off, (ENEMY_COUNT * sizeof(Sprite)) / 2);
+}
+if ((tick & 3) == 0) {
+sprintf(hud_str, "ALESTE LX  SCORE %06lu  FTIME %5u", score, ftime);
+for (i = 0; i < 36; i++) {
+io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
+io_buf[i * 2 + 1] = 0xF0;
+}
+p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 36);
+}
+memset(&args, 0, sizeof(args));
+args.table = DIR_LAYERS; args.viewport = VP_MAIN; args.first = 0; args.count = 2;
+p3d_call(SH_CALC_PARALLAX, &args);
+memset(&args, 0, sizeof(args));
+args.viewport = VP_MAIN;
+p3d_call(SH_CLEAR, &args);
+memset(&args, 0, sizeof(args));
+args.table = DIR_LAYERS; args.viewport = VP_MAIN; args.first = 0; args.count = 2;
+p3d_call(SH_LAYERS, &args);
+memset(&args, 0, sizeof(args));
+args.table = DIR_PLAYER_BULLETS; args.viewport = VP_SCREEN; args.first = 0; args.count = BULLET_COUNT;
+p3d_call(SH_SPRITES, &args);
+memset(&args, 0, sizeof(args));
+args.table = DIR_ENEMY_SWARM; args.viewport = VP_SCREEN; args.first = 0; args.count = ENEMY_COUNT;
+p3d_call(SH_SPRITES, &args);
+memset(&args, 0, sizeof(args));
+args.table = DIR_PLAYER_SHIP; args.viewport = VP_SCREEN; args.first = 0; args.count = 1;
+p3d_call(SH_SPRITES, &args);
+memset(&args, 0, sizeof(args));
+args.table = DIR_HUD_BAR; args.viewport = VP_SCREEN; args.count = 36;
+args.param = ((uint16_t)180 << 8) | 16;
+p3d_call(SH_TEXT, &args);
+ftime = time_get();
+p3d_vblank_wait();
+p3d_crtc_set(19, back_page);
+back_page ^= 0x01;
+tick++;
+}
+}
+p3d_port_out(PORT_S3_WIN2, saved_win2);
+p3d_port_out(PORT_MMIO_PAGE, 0);
+p3d_vblank_wait();
+for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
+p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
+p3d_port_out(PORT_MMIO_PAGE, 0);
+exit_prog:
+switch_sp(saved_sp);
+return 0;
+}
 
-            {
-                Sprite *swarm = (Sprite *)io_buf;
-                for (i = 0; i < ENEMY_COUNT; i++) {
-                    uint8_t ph = (uint8_t)(enm_phase[i] + (tick << (i & 1)));
-                    int16_t ex = enm_base_x[i] + sin128[ph & 127];
-                    enm_y[i] += enm_speed[i];
-                    if (enm_y[i] > 0 && enm_y[i] < 190) {
-                        for (b = 0; b < BULLET_COUNT; b++) {
-                            if (bul_active[b]) {
-                                int16_t dx = ex - bul_x[b];
-                                int16_t dy = enm_y[i] - bul_y[b];
-                                if (dx > -10 && dx < 10 && dy > -12 && dy < 12) {
-                                    bul_active[b] = 0;
-                                    enm_y[i] = 220;
-                                    score += 100;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    if (enm_y[i] > 210) {
-                        enm_y[i] = -16 - (int16_t)((i * 7) & 31);
-                        enm_base_x[i] = 36 + (((uint16_t)tick * 13 + i * 37) % 248);
-                        ex = enm_base_x[i];
-                    }
-                    swarm[i].x = ex;
-                    swarm[i].y = enm_y[i];
-                    swarm[i].frame = 1 + (((tick >> 2) + i) & 3);
-                    swarm[i].shader = SH_SPRITES;
-                    swarm[i].arg = 0;
-                }
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, enm_off, (ENEMY_COUNT * sizeof(Sprite)) / 2);
-            }
 
-            if ((tick & 3) == 0) {
-                sprintf(hud_str, "ALESTE LX  SCORE %06lu  FTIME %5u", score, ftime);
-                for (i = 0; i < 36; i++) {
-                    io_buf[i * 2 + 0] = (uint8_t)hud_str[i];
-                    io_buf[i * 2 + 1] = 0xF0;
-                }
-                p3d_dma_copy(p3d_phys(io_buf), TABLE_PAGE, txt_off, 36);
-            }
-
-            memset(&args, 0, sizeof(args));
-            args.table = DIR_LAYERS; args.viewport = VP_MAIN; args.first = 0; args.count = 2;
-            p3d_call(SH_CALC_PARALLAX, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.viewport = VP_MAIN;
-            p3d_call(SH_CLEAR, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table = DIR_LAYERS; args.viewport = VP_MAIN; args.first = 0; args.count = 2;
-            p3d_call(SH_LAYERS, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table = DIR_PLAYER_BULLETS; args.viewport = VP_SCREEN; args.first = 0; args.count = BULLET_COUNT;
-            p3d_call(SH_SPRITES, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table = DIR_ENEMY_SWARM; args.viewport = VP_SCREEN; args.first = 0; args.count = ENEMY_COUNT;
-            p3d_call(SH_SPRITES, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table = DIR_PLAYER_SHIP; args.viewport = VP_SCREEN; args.first = 0; args.count = 1;
-            p3d_call(SH_SPRITES, &args);
-
-            memset(&args, 0, sizeof(args));
-            args.table = DIR_HUD_BAR; args.viewport = VP_SCREEN; args.count = 36;
-            args.param = ((uint16_t)180 << 8) | 16;
-            p3d_call(SH_TEXT, &args);
-
-            ftime = time_get();
-
-            p3d_vblank_wait();
-            p3d_crtc_set(19, back_page);
-            back_page ^= 0x01;
-            tick++;
-        }
-    }
-
-    p3d_port_out(PORT_MMIO_PAGE, 0);
-    p3d_vblank_wait();
-    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
+int main(void) {
+    saved_sp = get_sp();
+    switch_sp((uint16_t)(app_stack + sizeof(app_stack) - 4));
+    real_main();
+    switch_sp(saved_sp);
     return 0;
 }
