@@ -18,7 +18,7 @@ __SH_CALC_PARALLAX:     JMP     sh_calc_parallax        ; 0x0028: CALC_PARALLAX 
 __SH_CALC_SHIFT_TABLE:  JMP     epilogue_done           ; 0x0029: CALC_SHIFT_TABLE (reserved)
 __SH_CALC_CAMERA:       JMP     epilogue_done           ; 0x002A: CALC_CAMERA (reserved)
 __SH_BUILD_DRAW_LIST:   JMP     epilogue_done           ; 0x002B: BUILD_DRAW_LIST (reserved)
-                        JMP     epilogue_done           ; 0x002C: reserved
+__SH_LINES:             JMP     sh_lines                ; 0x002C: LINES (batch 2D lines)
                         JMP     epilogue_done           ; 0x002D: reserved
                         JMP     epilogue_done           ; 0x002E: reserved
                         JMP     epilogue_done           ; 0x002F: reserved

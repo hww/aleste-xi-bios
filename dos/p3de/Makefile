@@ -18,6 +18,7 @@ OUT_COM   := P3DTEST.COM
 
 SINGLE_COM := P3SINGLE.COM
 DUAL_COM   := P3DUAL.COM
+LINES_COM  := P3LINES.COM
 
 P3PACK_DIR := ../../tools/p3pack
 P3PACK     := ../../build/p3pack
@@ -38,7 +39,7 @@ SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
 
 .PHONY: all clean assets dump dump-dual FORCE
 
-all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM)
+all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM) $(LINES_COM)
 
 $(BUILD_DIR): ; mkdir -p $(BUILD_DIR)
 
@@ -76,12 +77,13 @@ dump-dual: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
 -include $(SINGLE_BNK).d
 -include $(DUAL_BNK).d
 
-$(SINGLE_COM): p3single.c $(OUT_PKTH) $(OUT_VECH) $(SINGLE_BNK)
-	$(CC) +cpm -compiler=sdcc -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) p3single.c -o $(SINGLE_COM) -create-app
+$(LINES_COM): p3lines.c $(OUT_PKTH) $(OUT_VECH) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3lines.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(LINES_COM) -create-app
+
 
 $(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK) ../../build/bios_abi.asm ../../src/drivers/kbd.c
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) -I../../include p3dual.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(DUAL_COM) -create-app
 
 FORCE:
 
-clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM) *.def
+clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(SINGLE_COM) $(DUAL_COM) $(LINES_COM) *.def

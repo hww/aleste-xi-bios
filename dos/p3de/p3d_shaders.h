@@ -20,5 +20,7 @@
 #define SH_FLOOR            _SH_FLOOR
 #define SH_DBG_LINE         _SH_DBG_LINE
 #define SH_COPY_LIST        _SH_COPY_LIST
+#define SH_LINES            _SH_LINES
+#define SH_MATH             _SH_MATH
 
 #endif

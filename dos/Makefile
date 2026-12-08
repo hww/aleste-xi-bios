@@ -43,7 +43,7 @@ DISK_A_EXEC = \
 	test/gpu/GPUSPR.COM test/gpu/GPUTEST.COM \
 	test/mag/MAG.COM \
 	demo/GPUDEMO.COM demo/GPUDEMO2.COM \
-	p3de/P3DTEST.COM p3de/P3SINGLE.COM p3de/P3DUAL.COM p3de/p3single.bnk p3de/p3dual.bnk\
+	p3de/P3DTEST.COM p3de/P3DUAL.COM p3de/P3LINES.COM p3de/p3dual.bnk\
 	$(SYS_COMS) \
 	test/sys/FDCINT.COM test/sys/SYSTEST.COM test/sys/TIMTEST.COM test/sys/VBTEST.COM \
 	test/zex/ZEXALL.COM test/zex/ZEXDOC.COM
