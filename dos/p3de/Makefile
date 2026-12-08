@@ -81,6 +81,8 @@ dump-dual: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
 $(LINES_COM): p3lines.c $(OUT_PKTH) $(OUT_VECH) ../../build/bios_abi.asm ../../src/drivers/kbd.c
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3lines.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(LINES_COM) -create-app
 
+$(SINGLE_COM): p3single.c $(OUT_PKTH) $(OUT_VECH) $(SINGLE_BNK) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) -I../../include p3single.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(SINGLE_COM) -create-app
 
 $(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK) ../../build/bios_abi.asm ../../src/drivers/kbd.c
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) -I../../include p3dual.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(DUAL_COM) -create-app
