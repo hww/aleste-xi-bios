@@ -56,57 +56,7 @@ static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked
     __endasm;
 }
 
-typedef struct
-{
-    uint16_t signature;
-    uint8_t version;
-    uint8_t bank_id;
-    uint8_t dir_count;
-    uint8_t flags;
-    uint16_t dir_offset;
-    uint8_t remap_tbl;
-    uint8_t blend_tbl;
-    uint8_t shaders_tbl;
-    uint8_t _r[5];
-} BankHeader;
-
-typedef struct
-{
-    uint8_t table;
-    uint8_t viewport;
-    uint16_t first;
-    uint16_t count;
-    uint16_t param;
-    uint8_t flags;
-    uint8_t fb_page;
-    uint16_t table_page;
-    uint16_t _r[2];
-} GpuArgs;
-
-typedef struct
-{
-    uint16_t kind;
-    uint16_t flags;
-    uint16_t count;
-    uint16_t src_bank;
-    uint16_t src_offset;
-    uint16_t dst_bank;
-    uint16_t dst_offset;
-    uint16_t w;
-    uint16_t h;
-    uint16_t aux;
-    uint16_t param0;
-    uint16_t param1;
-    uint16_t _reserved[4];
-} TableDesc;
-
-typedef struct
-{
-    int16_t x, y;
-    uint16_t frame;
-    uint8_t shader;
-    uint8_t arg;
-} Sprite;
+#include "p3d_abi.h"
 
 typedef struct
 {
