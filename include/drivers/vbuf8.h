@@ -2,7 +2,7 @@
  * Shaeon (Carlos Palmero), para la BIOS del Aleste LX.
  *
  * vbuf8_activate pone el driver en la tabla vbuf de la BIOS y el modo en
- * pantalla (VRAM en C50000); vbuf8_text_mode vuelve al modo de texto de la
+ * pantalla (VRAM en FA0000, memmap.h); vbuf8_text_mode vuelve al modo de texto de la
  * BIOS (16k1b). Todo se dibuja con la DMA/blitter. Los colores son indices de
  * la paleta (palette_set_color_12b). */
 #ifndef __VBUF8_H__

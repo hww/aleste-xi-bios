@@ -4,10 +4,11 @@
  * Shaeon (Carlos Palmero).
  */
 #include "console.h"
+#include "hardware/memmap.h"
 #include "drivers/dma.h"
 #include "drivers/kbd.h"
 
-#define VRAM_PHYS   0xC40000UL      /* 16k1b: lineal, 80 bytes por linea */
+#define VRAM_PHYS   MM_TEXT_PHYS      /* 16k1b: lineal, 80 bytes por linea */
 #define LINE_BYTES  80
 #define ROW_BYTES   (LINE_BYTES * 8)
 

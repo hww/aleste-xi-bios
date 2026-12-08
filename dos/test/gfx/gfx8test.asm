@@ -1,7 +1,7 @@
 ; gfx8test.asm - Prueba del modo 320x200x256 del Aleste LX (8 bpp lineal)
 ; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer y el emulador alestelx.
 ; Programa del LX-DOS: solo usa los puertos (pagina MMIO 2: paleta 00-06,
-; CRTC 20/21). Carga una paleta 3-3-2, llena C50000-C5F9FF (64000 bytes) con
+; CRTC 20/21). Carga una paleta 3-3-2, llena FA0000-FAF9FF (64000 bytes) con
 ; un degradado diagonal (pixel = x + y) por la ventana 1, pone el modo
 ; (R18 = 03h 8 bpp, R19 = C5h, R20 = 07h lineal 8 bytes por caracter,
 ; R21 = 02h, R12/R13 = 0), espera una tecla y lo deja todo como estaba.
@@ -51,10 +51,10 @@ pl:     ld a, (hl)
         out (02h), a
         inc hl
         djnz pl
-        ; ---- la imagen: bancos 14h-17h (C50000) por la ventana 1
+        ; ---- la imagen: bancos E8h-EBh (FA0000, VIDEO1 de memmap.inc) por la ventana 1
         in a, (0FDh)
         ld (win1_save), a
-        ld a, 14h
+        ld a, 0E8h
         ld (bank), a
         out (0FDh), a
         ld hl, 4000h
@@ -140,7 +140,7 @@ rs:     ld a, b
 
 mode_regs:
         db 12, 0, 13, 0         ; inicio
-        db 13h, 0C5h            ; R19: C50000
+        db 13h, 0FAh            ; R19: FA0000
         db 14h, 07h             ; R20: lineal, paso 4, dos por caracter = 8 bytes
         db 15h, 02h             ; R21: 8 bytes por caracter
         db 12h, 03h             ; R18: 8 bpp

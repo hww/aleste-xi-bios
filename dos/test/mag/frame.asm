@@ -2,7 +2,7 @@
 ; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer y el emulador alestelx.
 ;
 ; MAG lo lanza 50 veces por segundo. Hace dos cosas en la pantalla de 8 bpp
-; (C50000h, 320 x 200):
+; (FA0000h, 320 x 200):
 ;
 ; 1. Mueve las estrellas del fondo hacia la izquierda. Cada estrella son
 ;    4 palabras: x (en 1/16 de pixel), y, velocidad y color (32-35). Se borra
@@ -28,7 +28,7 @@
         MOV     BANK, #0
         MOV     YI2, #0
         MOV     YI3, #0
-        LDI     R0, #0x01C5     ; 8 bpp, pagina C5h
+        LDI     R0, #0x01FA     ; 8 bpp, pagina FAh (VIDEO1, memmap.inc)
         MOV     BANK, #4
         MOV     MODE_PAGE0, R0       ; CH0: un pixel cada vez (lee y escribe)
         MOV     MODE_PAGE1, R0       ; CH1: filas de los medidores

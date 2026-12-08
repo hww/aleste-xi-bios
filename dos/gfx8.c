@@ -15,11 +15,10 @@ __sfr __at 0x05 io_pal_ctrl;
 __sfr __at 0x20 io_crtc_idx;
 __sfr __at 0x21 io_crtc_dat;
 
-#define FONT_PHYS 0xC0E000UL            /* fuente de la BIOS (ventana 3, banco 3) */
 #define LXI_TMP   0x0E0000UL            /* fisica libre para cargar la imagen */
 
 static uint8_t on, saved[22], pal_saved[4], pal_ctrl_saved;
-static const uint8_t mode_regs[] = { 12, 0, 13, 0, 0x13, 0xC5, 0x14, 0x07, 0x15, 0x02, 0x12, 0x03 };
+static const uint8_t mode_regs[] = { 12, 0, 13, 0, 0x13, MM_GFX8_PAGE0, 0x14, 0x07, 0x15, 0x02, 0x12, 0x03 };
 
 extern uint8_t _scr_font_data[];
 
@@ -104,7 +103,7 @@ void gfx8_scroll(int16_t lines, uint8_t fill) {
 
 void gfx8_text(int16_t x, int16_t y, const char* s, uint8_t fg, uint16_t bg) {
     static uint8_t glyph[8], cell[64];
-    uint32_t font_base = 0xC00000UL + (uint16_t)_scr_font_data;
+    uint32_t font_base = MM_KERNEL_PHYS + (uint16_t)_scr_font_data;
     uint8_t t = (bg == GFX8_TRANSPARENT);
     uint8_t key = t ? (uint8_t)(fg ^ 0xFF) : 0;          /* un color distinto de fg */
     for (; *s; s++, x += 8) {
