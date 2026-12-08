@@ -17,8 +17,8 @@ static const Section SECTIONS[] = {
     { "BIOS_CODE",  "_code_compiler.bin",  0x0200, 0xC000  },
     { "DRV_CODE",   "_DRV_CODE.bin",       0xC000, 0xE900  },
     { "FONT_DATA",  "_FONT_DATA.bin",      0xE900, 0xF000  },
-    { "DRV_DATA",   "_DRV_DATA.bin",       0xF000, 0xFD00  },
-    { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFD00, 0x10000 },
+    { "DRV_DATA",   "_DRV_DATA.bin",       0xF000, 0xFC00  },
+    { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFC00, 0x10000 },
 };
 
 #define NUM_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))

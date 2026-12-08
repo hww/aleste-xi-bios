@@ -37,5 +37,4 @@ SECTION DRV_DATA
 org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)
 
 SECTION DRV_VTABLE
-org 0xFD00          ; 768 Б (0xFD00..0xFFFF)
-
+org 0xFC00          ; 768 Б (0xFC00..0xFFFF)
