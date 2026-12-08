@@ -1,4 +1,4 @@
-/* p3dual.c -- Step 2: Direct memory writes in main loop (no DMA copy per frame) */
+/* p3dual.c -- Aleste LX Demo: Direct memory mapping (zero DMA) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,18 +101,6 @@ typedef struct {
     GpuArgs  args;
 } GpuShaderPacket;
 
-typedef struct {
-    uint16_t load_words;
-    uint16_t load_addr;
-    uint16_t entry_addr;
-    uint16_t src_bank;
-    uint16_t src_offset;
-    uint16_t dst_bank;
-    uint16_t dst_offset;
-    uint16_t word_count;
-    uint16_t _pad;
-} GpuCopyPacket;
-
 static const int8_t sin128[128] = {
     0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 16, 18, 19, 20, 21,
     23, 24, 25, 26, 27, 27, 28, 29, 30, 30, 31, 31, 31, 32, 32, 32,
@@ -157,29 +145,11 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs *args) {
     return st;
 }
 
-static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_offset, uint16_t words) {
-    uint8_t st;
-    GpuCopyPacket *cp = (GpuCopyPacket *)call_pkt;
-    cp->load_words = 6;
-    cp->load_addr = ARGS_ROM_ADDR;
-    cp->entry_addr = SH_COPY;
-    cp->src_bank = (uint8_t)(src_phys >> 16);
-    cp->src_offset = (uint16_t)(src_phys & 0xFFFF);
-    cp->dst_bank = dst_bank;
-    cp->dst_offset = dst_offset;
-    cp->word_count = words;
-    cp->_pad = 0;
-
-    p3d_gpu_start(call_pkt_phys);
-    st = p3d_gpu_wait();
-    if (st & 0x7F) printf("GPU SH_COPY error: %u\n", st & 0x7F);
-    return st;
-}
-
 static int load_table_bank_file(const char *filename, uint8_t target_page) {
     struct fcb fc;
     uint16_t offset = 0, dir_off = 0, hdr_loaded = 0;
     uint8_t dir_cnt = 0, old_bank = 0, i;
+    uint8_t base_seg = (target_page & 0x3F) << 2;
 
     (void)filename;
     memset(&fc, 0, sizeof(fc));
@@ -211,7 +181,7 @@ static int load_table_bank_file(const char *filename, uint8_t target_page) {
         hdr->bank_id = target_page;
 
         dir = (TableDesc *)(io_buf + dir_off);
-        vp_off = dir[0].src_offset;
+        vp_off  = dir[0].src_offset;
         spr_off = dir[DIR_PLAYER_SHIP].src_offset;
         bul_off = dir[DIR_PLAYER_BULLETS].src_offset;
         enm_off = dir[DIR_ENEMY_SWARM].src_offset;
@@ -223,13 +193,26 @@ static int load_table_bank_file(const char *filename, uint8_t target_page) {
         }
     }
 
-    p3d_dma_copy(p3d_phys(io_buf), target_page, 0, hdr_loaded / 2);
+    saved_win2 = p3d_port_in(PORT_S3_WIN2);
+
+    /* Копируем заголовок напрямую в целевой сегмент (0x18), возвращая окно для BDOS */
+    p3d_port_out(PORT_S3_WIN2, base_seg);
+    memcpy((uint8_t *)MAP_WIN_ADDR, io_buf, hdr_loaded);
+    p3d_port_out(PORT_S3_WIN2, saved_win2);
     offset = hdr_loaded;
 
+    /* Дочитываем весь файл напрямую по сегментам (16 КБ на сегмент) */
     while (1) {
+        uint8_t seg_idx = (uint8_t)(offset >> 14);
+        uint16_t win_off = (uint16_t)(offset & 0x3FFF);
+
         bdos(26, (uint16_t)io_buf);
         if (bdos(20, (uint16_t)&fc) != 0) break;
-        p3d_dma_copy(p3d_phys(io_buf), target_page, offset, 64);
+
+        p3d_port_out(PORT_S3_WIN2, base_seg + seg_idx);
+        memcpy((uint8_t *)(MAP_WIN_ADDR + win_off), io_buf, 128);
+        p3d_port_out(PORT_S3_WIN2, saved_win2);
+
         offset += 128;
     }
 
@@ -339,14 +322,15 @@ int real_main(void) {
                 ship_ptr->x = 160 + (sx * 2);
                 ship_ptr->y = 155 + (sy / 4);
                 ship_ptr->frame = 1 + ((tick >> 2) & 3);
-}
-/* 3. Пули игрока напрямую в 0x8000 */
-if ((tick % 6) == 0) {
-for (b = 0; b < BULLET_COUNT; b++) {
-if (!bul_active[b]) {
-bul_active[b] = 1;
-bul_x[b] = ship_ptr->x;
-bul_y[b] = ship_ptr->y - 12;
+            }
+
+            /* 3. Пули игрока напрямую в 0x8000 */
+            if ((tick % 6) == 0) {
+                for (b = 0; b < BULLET_COUNT; b++) {
+                    if (!bul_active[b]) {
+                        bul_active[b] = 1;
+                        bul_x[b] = ship_ptr->x;
+                        bul_y[b] = ship_ptr->y - 12;
 break;
 }
 }
