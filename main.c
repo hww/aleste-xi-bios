@@ -24,8 +24,9 @@
 #include "drivers/fdc.h"
 #include "fat.h"
 #include "console.h"
+#include "hardware/memmap.h"
 
-#define VRAM_PHYS   0xC40000UL
+#define VRAM_PHYS   MM_TEXT_PHYS
 #define VRAM_STRIDE 80
 
 /* ---- Pitido por la Magic Sound 2: onda cuadrada de 16 muestras (3 kHz) */

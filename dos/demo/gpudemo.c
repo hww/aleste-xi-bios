@@ -10,7 +10,7 @@
  * microprograma de la escena y el de la linea de estado, y mide con el
  * temporizador de 1 MHz. Los objetos (posiciones, velocidades) y los
  * graficos (sprites, tiles) los crea y los mueve la propia GPU. Doble bufer
- * en C50000h/C60000h, cambiando R19 en el VBlank. Las cifras solo valen en
+ * en FA0000h/FB0000h (memmap.h), cambiando R19 en el VBlank. Las cifras solo valen en
  * la MiSTer y en la simulacion del core: la GPU de alestelx no cuenta ciclos.
  *
  * Modos (--m, --s; sin ellos, 8 bpp y 4 bpp, 64 KB y 32 KB):
@@ -26,6 +26,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "hw.h"
+#include "../../include/hardware/memmap.h"
 #include "demo.h"
 #ifdef GPUDEMO2
 #define BENCH_FILE "BENCH2.TXT"
@@ -39,8 +40,8 @@ PK_FITS(pk_clear, PK_MISC_W);
 PK_FITS(pk_copy, PK_MISC_W);
 PK_FITS(pk_overlay, PK_OV_W);
 
-#define BUF0 0xC5
-#define BUF1 0xC6
+#define BUF0 MM_GFX8_PAGE0
+#define BUF1 MM_GFX8_PAGE1
 
 extern uint8_t _scr_font_data[];
 

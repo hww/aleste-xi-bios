@@ -7,11 +7,12 @@ module vbuf_16k1b
 EXTERN __crtc_set_mode
 
 include "../../inc/bios/errors.inc"
+include "../../inc/hardware/memmap.inc"
 
 ; ---- Константы драйвера ----
 defc VRAM_BASE      = 0x8000     ; Базовый адрес VRAM
 defc MMU_SLOT2_CTL  = 0xFE       ; MMU: banco de la ventana 2 (8000-BFFF)
-defc VRAM_PAGE      = 0x10       ; Номер страницы VRAM
+defc VRAM_PAGE      = MM_TEXT_SEG ; Номер страницы VRAM (FD0000h)
 defc SCREEN_WIDTH   = 640
 defc SCREEN_HEIGHT  = 200
 defc BYTES_PER_LINE = 80         ; 640/8

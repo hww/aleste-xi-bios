@@ -6,6 +6,7 @@ module mmu_mem_mgr
 
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
+include "../../inc/hardware/memmap.inc"
 
 defc SEG_COUNT          = 256
 defc BLOCK_COUNT        = 64
@@ -75,15 +76,16 @@ free_count:         dw 0
 alloc_count:        dw 0
 
 ; Таблица начального системного резерва [start_seg, end_seg], 0xFF = конец
-; What is really in use today (old layout). Each region moves to the map of
+; What is in use (inc/hardware/memmap.inc). Each region moves to the map of
 ; os.yaml / Appendix D in its own step, and this table follows it.
 sys_reserve_table:
-    db 0x00, 0x03               ; BIOS (0..3), loaded by the core at C00000h
-    db 0x08, 0x0F               ; Music buffer (8..15 = 128 КБ sequential)
-    db 0x10, 0x13               ; text screens, C40000h (CRTC 13h = C4h; up to 64 KB modes)
-    db 0x14, 0x17               ; 8-bit screen, C50000h (gfx8, vbuf_64k8b)
-    db 0x20, 0x22               ; LX-DOS (48 КБ, отдельное пространство)
-    db 0x24, 0x27               ; TPA of LX-DOS programs, pages 0..2 (dosgate), whole block
+    db MM_KERNEL_SEG, MM_KERNEL_SEG + 3     ; kernel image (LX.ROM)
+    db 0x08, 0x0F               ; Music buffer (8..15 = 128 КБ sequential; old)
+    db 0x10, 0x1B               ; P3D engine pages C4h-C6h (p3de, until it moves)
+    db 0x20, 0x22               ; LX-DOS (48 КБ; old place)
+    db 0x24, 0x27               ; TPA of LX-DOS programs, pages 0..2 (old place)
+    db MM_GFX8_SEG, MM_GFX8_SEG + 7         ; VIDEO1 + VIDEO2: 8-bit screen, two buffers
+    db MM_TABLES_SEG, MM_TABLES_SEG + 3     ; VIDEO_TABLES: text screen, fonts, sprites
     db 0xFC, 0xFF               ; MMIO / системный резерв (семантика уточняется)
     db 0xFF
 

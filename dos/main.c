@@ -19,9 +19,10 @@
 #include "fat.h"
 #include "bdos.h"
 #include "edit.h"
+#include "hardware/memmap.h"
 
 #define LXDOS_VERSION "0.5"
-#define VRAM_PHYS   0xC40000UL
+#define VRAM_PHYS   MM_TEXT_PHYS
 #define VRAM_STRIDE 80
 
 #define drive dos_drive         /* unidad actual (bdos.c) */

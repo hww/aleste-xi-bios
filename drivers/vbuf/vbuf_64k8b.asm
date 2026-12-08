@@ -3,9 +3,10 @@
 ;; Shaeon (Carlos Palmero), para la BIOS del Aleste LX (aleste-xi-bios, hww).
 ;;
 ;; Modo 10 de la tabla del CRTC (__mode_64k8b: R18 8 bpp, R20 lineal con 8
-;; bytes por caracter, R21) con la VRAM en C50000 (R19 = C5h): un byte por
-;; pixel, 320 por linea, 64000 bytes. Con doble bufer, la pagina de atras es
-;; C60000 y swap_buffers las intercambia cambiando R19.
+;; bytes por caracter, R21) con la VRAM en FA0000 (R19 = FAh, VIDEO1 de
+;; memmap.inc): un byte por pixel, 320 por linea, 64000 bytes. Con doble
+;; bufer, la pagina de atras es FB0000 (VIDEO2) y swap_buffers las
+;; intercambia cambiando R19.
 ;;
 ;; Todo se escribe con la DMA/blitter, por direcciones fisicas: no usa
 ;; ninguna ventana de la CPU (el LX-DOS tiene la suya en la ventana 2).
@@ -33,12 +34,14 @@
 ;; ============================================================
 module vbuf_64k8b
 
+include "../../inc/hardware/memmap.inc"
+
 EXTERN __crtc_set_mode
 EXTERN __dma_start, __dma_wait, __dma_phys
 
 defc SCR_W          = 320
 defc SCR_H          = 200
-defc VRAM_HI        = 0xC5          ; C50000
+defc VRAM_HI        = MM_GFX8_PAGE0 ; FA0000 (la de atras, MM_GFX8_PAGE1)
 defc CRTC_MODE      = 10            ; __mode_64k8b
 defc PORT_MMIO_PAGE = 0xF1
 defc CRTC_PAGE      = 2

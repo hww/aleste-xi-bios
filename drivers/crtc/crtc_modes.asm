@@ -3,6 +3,8 @@
 ; Format: db NumberOfRegisters, (db Register, db Value) * N
 ; ==============================================================================
 
+include "../../inc/hardware/memmap.inc"
+
 PUBLIC __crtc_mode_tables:
 PUBLIC __mode_cpc_mode2       ; 0
 PUBLIC __mode_cpc_mode1       ; 1
@@ -59,21 +61,21 @@ __mode_16k1b:
     db 0x00, 63, 0x01, 40, 0x02, 46, 0x03, 142, 0x04, 38
     db 0x05, 0,  0x06, 25, 0x07, 30, 0x08, 0,   0x09, 7
     db 0x0C, 0,  0x0D, 0
-    db 0x12, 0b00010000, 0x14, 0b00000001, 0x15, 0b00000000, 0x13, 0xC4
+    db 0x12, 0b00010000, 0x14, 0b00000001, 0x15, 0b00000000, 0x13, MM_TEXT_PAGE
 
 __mode_16k2b:
     db 16
     db 0x00, 63, 0x01, 40, 0x02, 46, 0x03, 142, 0x04, 38
     db 0x05, 0,  0x06, 25, 0x07, 30, 0x08, 0,   0x09, 7
     db 0x0C, 0,  0x0D, 0
-    db 0x12, 0b00010001, 0x14, 0b00000001, 0x15, 0b00000000, 0x13, 0xC4
+    db 0x12, 0b00010001, 0x14, 0b00000001, 0x15, 0b00000000, 0x13, MM_TEXT_PAGE
 
 __mode_16k4b:
     db 16
     db 0x00, 63, 0x01, 40, 0x02, 46, 0x03, 142, 0x04, 38
     db 0x05, 0,  0x06, 25, 0x07, 30, 0x08, 0,   0x09, 7
     db 0x0C, 0,  0x0D, 0
-    db 0x12, 0b00010010, 0x14, 0b00000001, 0x15, 0b00000000, 0x13, 0xC4
+    db 0x12, 0b00010010, 0x14, 0b00000001, 0x15, 0b00000000, 0x13, MM_TEXT_PAGE
 
 ; --- 32 KB LX Modes ---
 

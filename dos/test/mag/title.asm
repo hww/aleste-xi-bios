@@ -5,9 +5,9 @@
 ; pantalla (y = 192, x = 88, 72 pixeles) y la GPU lo copia al doble de ancho
 ; y de alto en y = 4 (16 filas, x = 88, 144 pixeles). Cada fila de destino
 ; tiene su color (16-31), que MAG va rotando en la paleta: un degradado que se
-; mueve. La pantalla es de 8 bpp en C50000h (pagina C5h, 320 x 200).
+; mueve. La pantalla es de 8 bpp en FA0000h (pagina FAh, 320 x 200).
 .org 0x20
-        LDI     R0, #0x01C5     ; 8 bpp, pagina C5h
+        LDI     R0, #0x01FA     ; 8 bpp, pagina FAh (VIDEO1, memmap.inc)
         MOV     BANK, #4
         MOV     MODE_PAGE0, R0       ; CH0 lee el texto
         MOV     MODE_PAGE1, R0       ; CH1 escribe el titulo

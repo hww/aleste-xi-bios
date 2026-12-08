@@ -1,8 +1,8 @@
 /* gfx8.h - Modo 320x200 con 256 colores (8 bpp lineal) del Aleste LX
  * Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer.
  *
- * VRAM en C50000-C5F9FF (64000 bytes, un byte por pixel, linea a linea).
- * CRTC: R18 = 03h (8 bpp), R19 = C5h, R20 = 07h (lineal, 8 bytes por
+ * VRAM en FA0000-FAF9FF (64000 bytes, un byte por pixel, linea a linea).
+ * CRTC: R18 = 03h (8 bpp), R19 = FAh (VIDEO1, memmap.h), R20 = 07h (lineal, 8 bytes por
  * caracter), R21 = 02h, con la geometria del modo de texto (R1 40, R6 25,
  * R9 7). Paleta de 256 colores de 12 bits (0RGB). Lo que mueve memoria lo hace
  * la DMA.
@@ -15,10 +15,11 @@
 #define __GFX8_H__
 
 #include <stdint.h>
+#include "hardware/memmap.h"
 
 #define GFX8_W      320
 #define GFX8_H      200
-#define GFX8_VRAM   0xC50000UL
+#define GFX8_VRAM   MM_GFX8_PHYS
 #define GFX8_TRANSPARENT 0xFF00         /* fondo del texto: no se pinta */
 
 uint8_t gfx8_active(void);
