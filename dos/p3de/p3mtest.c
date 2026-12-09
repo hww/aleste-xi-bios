@@ -9,6 +9,7 @@
 #include <cpm.h>
 #include "p3d_hw.h"
 #include "p3d_shaders.h"
+#include "p3d_math.h"
 #include "pk_p3de.h"
 #include "p3d_math.h"
 
@@ -24,21 +25,15 @@ static uint8_t *work_buf;
 static uint16_t pass_cnt = 0;
 static uint16_t fail_cnt = 0;
 
-typedef struct {
-    uint16_t load_words;
-    uint16_t load_addr;
-    uint16_t entry_addr;
-    uint8_t  payload[16];
-} GenericGpuPacket;
 
-static GenericGpuPacket *call_pkt;
+static MathGpuPacket *call_pkt;
 static uint32_t call_pkt_phys;
 
 static uint8_t gpu_run_direct(uint16_t shader_id, const void *args16) {
     call_pkt->load_words = 8;
     call_pkt->load_addr  = ARGS_ROM_ADDR;
     call_pkt->entry_addr = shader_id;
-    memcpy(call_pkt->payload, args16, 16);
+    memcpy(&call_pkt->args, args16, 16);
     p3d_gpu_start(call_pkt_phys);
     return p3d_gpu_wait();
 }
@@ -410,7 +405,7 @@ int main(void)
     work_buf = (uint8_t *)(((uint16_t)work_pool + 1) & ~1);
     if (((uint16_t)work_buf & 0x3FFF) + 512 > 0x4000)
         work_buf += 256;
-    call_pkt = (GenericGpuPacket *)(((uint16_t)pkt_pool + 1) & ~1);
+    call_pkt = (MathGpuPacket *)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
     printf("Loading GPU firmware...\n");
     total_words = pk_p3de[0];

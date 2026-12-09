@@ -108,6 +108,18 @@ typedef struct {
     uint16_t _pad[6];
 } StreamMathArgs;
 
+/* Универсальный пакет запуска математических шейдеров (6 байт заголовок + 16 байт args -> 0x0FE0) */
+typedef struct {
+    uint16_t load_words; /* всегда 8 слов (16 байт) */
+    uint16_t load_addr;  /* всегда 0x0FE0 */
+    uint16_t entry_addr; /* SH_MATH_SCALAR / SH_MATH_VEC3 / SH_MATH_STREAM */
+    union {
+        ScalarMathArgs scalar;
+        Vec3MathArgs   vec3;
+        StreamMathArgs stream;
+    } args;
+} MathGpuPacket;
+
 #pragma pack(pop)
 
 #endif /* P3D_MATH_H */

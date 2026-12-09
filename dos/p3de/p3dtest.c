@@ -1,8 +1,9 @@
-/* p3dtest.c — Интеграционный тест LX-GPU P3D Engine (Clear + Line + Sprite + Text) */
+// === FILE: p3dtest.c ===
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include "p3d_hw.h"
+#include "p3d_abi.h"
 #include "p3d_shaders.h"
 #include "pk_p3de.h"
 
@@ -12,7 +13,6 @@
 
 #define TBL_VIEWPORTS 1
 #define TBL_SPRITES   3
-#define TBL_FRAMES    4
 #define TBL_TEXT      8
 #define TBL_FONT      9
 
@@ -20,70 +20,6 @@
     memcpy(dma_buf, (src), (bytes)); \
     p3d_dma_copy(p3d_phys(dma_buf), (bank), (off), ((bytes) + 1) / 2); \
 } while (0)
-
-typedef struct {
-    uint16_t signature;
-    uint8_t  version;
-    uint8_t  bank_id;
-    uint8_t  dir_count;
-    uint8_t  flags;
-    uint16_t dir_offset;
-    uint8_t  remap_tbl;
-    uint8_t  blend_tbl;
-    uint8_t  shaders_tbl;
-    uint8_t  _r[5];
-} BankHeader;
-
-typedef struct {
-    uint8_t  table;
-    uint8_t  viewport;
-    uint16_t first;
-    uint16_t count;
-    uint16_t param;
-    uint8_t  flags;
-    uint8_t  fb_page;
-    uint16_t table_page;
-    uint16_t _r[2];
-} GpuArgs;
-
-typedef struct {
-    uint16_t kind;
-    uint16_t flags;
-    uint16_t count;
-    uint16_t src_bank;
-    uint16_t src_offset;
-    uint16_t dst_bank;
-    uint16_t dst_offset;
-    uint16_t w;
-    uint16_t h;
-    uint16_t aux;
-    uint16_t param0;
-    uint16_t param1;
-    uint16_t _reserved[4];
-} TableDesc;
-
-typedef struct {
-    int16_t  min_x, max_x;
-    int16_t  min_y, max_y;
-    int16_t  cam_x, cam_y;
-    uint8_t  cam_fx, cam_fy;
-    uint8_t  flags;
-    uint8_t  bg_color;
-} Viewport;
-
-typedef struct {
-    int16_t  x, y;
-    uint16_t frame;
-    uint8_t  shader;
-    uint8_t  arg;
-} Sprite;
-
-typedef struct {
-    uint16_t offset;
-    uint16_t stride;
-    uint8_t  w, h;
-    uint8_t  ax, ay;
-} FrameDesc;
 
 typedef struct {
     uint16_t load_words;
@@ -116,7 +52,6 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
     call_pkt->args            = *args;
     call_pkt->args.fb_page    = FB_PAGE;
     call_pkt->args.table_page = TABLE_PAGE;
-
     p3d_gpu_start(call_pkt_phys);
     st = p3d_gpu_wait();
     if (st & 0x7F) {
@@ -137,7 +72,6 @@ static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_of
     cp->dst_offset = dst_offset;
     cp->word_count = words;
     cp->_pad       = 0;
-
     p3d_gpu_start(call_pkt_phys);
     st = p3d_gpu_wait();
     if (st & 0x7F) {
@@ -150,10 +84,8 @@ int main(void) {
     uint8_t crtc_saved[22];
     uint8_t i, st;
     GpuArgs args;
-
     static uint8_t dma_pool[2048];
     uint8_t* dma_buf = (uint8_t*)(((uint16_t)dma_pool + 1) & ~1);
-
     static const uint8_t spr_gfx[64] = {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00,
         0x00,0x0F,0x0C,0x0C,0x0C,0x0C,0x0F,0x00,
@@ -188,10 +120,10 @@ int main(void) {
     printf("2. Uploading tables to 0x%02X via SH_COPY...\n", TABLE_PAGE);
     {
         static BankHeader hdr;
-        static TableDesc  dir[5];
+        static TableDesc  dir[4];
         static Viewport   vp;
         static Sprite     spr;
-        static FrameDesc  frm[2];
+        static FrameDesc  frm;
         static uint8_t    txt[18];
         static uint8_t    fnt[512];
 
@@ -199,7 +131,7 @@ int main(void) {
         hdr.signature   = 0x5033;
         hdr.version     = 7;
         hdr.bank_id     = TABLE_PAGE;
-        hdr.dir_count   = 5;
+        hdr.dir_count   = 4;
         hdr.dir_offset  = 0x0020;
         hdr.remap_tbl   = 0xFF;
         hdr.blend_tbl   = 0xFF;
@@ -207,28 +139,20 @@ int main(void) {
         DMA_UPLOAD(&hdr, TABLE_PAGE, 0x0000, sizeof(hdr));
 
         memset(dir, 0, sizeof(dir));
-        /* 0: VIEWPORTS */
         dir[0].kind = TBL_VIEWPORTS; dir[0].count = 1;
         dir[0].src_bank = TABLE_PAGE; dir[0].src_offset = 0x0200;
 
-        /* 1: TEXT ("ALESTE LX") */
         dir[1].kind = TBL_TEXT; dir[1].flags = 0x01; dir[1].count = 9;
         dir[1].src_bank = TABLE_PAGE; dir[1].src_offset = 0x0300;
         dir[1].w = 9; dir[1].h = 1; dir[1].aux = 2;
 
-        /* 2: FONT (64 glyphs 8x8) */
         dir[2].kind = TBL_FONT; dir[2].count = 64;
         dir[2].src_bank = TABLE_PAGE; dir[2].src_offset = 0x0400;
         dir[2].w = 8; dir[2].h = 8; dir[2].param0 = 0x20;
 
-        /* 3: SPRITES */
         dir[3].kind = TBL_SPRITES; dir[3].count = 1;
         dir[3].src_bank = TABLE_PAGE; dir[3].src_offset = 0x0600;
-        dir[3].dst_bank = TABLE_PAGE; dir[3].aux = 4;
-
-        /* 4: FRAMES */
-        dir[4].kind = TBL_FRAMES; dir[4].count = 2;
-        dir[4].src_bank = TABLE_PAGE; dir[4].src_offset = 0x0620;
+        dir[3].dst_bank = TABLE_PAGE;
         DMA_UPLOAD(dir, TABLE_PAGE, 0x0020, sizeof(dir));
 
         memset(&vp, 0, sizeof(vp));
@@ -238,13 +162,11 @@ int main(void) {
         vp.bg_color = 0x01;
         DMA_UPLOAD(&vp, TABLE_PAGE, 0x0200, sizeof(vp));
 
-        /* TEXT Buffer: char + attr [fg:4 | bg:4] */
         txt[0]='A'; txt[1]=0xF0; txt[2]='L'; txt[3]=0xF0; txt[4]='E'; txt[5]=0xF0;
         txt[6]='S'; txt[7]=0xF0; txt[8]='T'; txt[9]=0xF0; txt[10]='E'; txt[11]=0xF0;
         txt[12]=' '; txt[13]=0x00; txt[14]='L'; txt[15]=0xE0; txt[16]='X'; txt[17]=0xE0;
         DMA_UPLOAD(txt, TABLE_PAGE, 0x0300, sizeof(txt));
 
-        /* FONT 1bpp Glyphs (ASCII 0x20..0x5F) */
         memset(fnt, 0, sizeof(fnt));
         memcpy(fnt + ('A' - 0x20)*8, "\x18\x3C\x66\x66\x7E\x66\x66\x00", 8);
         memcpy(fnt + ('E' - 0x20)*8, "\x7E\x60\x60\x7C\x60\x60\x7E\x00", 8);
@@ -255,13 +177,21 @@ int main(void) {
         DMA_UPLOAD(fnt, TABLE_PAGE, 0x0400, sizeof(fnt));
 
         memset(&spr, 0, sizeof(spr));
-        spr.x = 160; spr.y = 100; spr.frame = 1; spr.shader = SH_SPRITES;
+        spr.x          = 160;
+        spr.y          = 100;
+        spr.frame_addr = 0x0620 >> 1;
+        spr.shader     = SH_SPRITES_KEY;
+        spr.arg        = 0;
         DMA_UPLOAD(&spr, TABLE_PAGE, 0x0600, sizeof(spr));
 
-        memset(frm, 0, sizeof(frm));
-        frm[1].offset = 0x0700; frm[1].stride = 8;
-        frm[1].w = 8; frm[1].h = 8; frm[1].ax = 4; frm[1].ay = 4;
-        DMA_UPLOAD(frm, TABLE_PAGE, 0x0620, sizeof(frm));
+        memset(&frm, 0, sizeof(frm));
+        frm.offset = 0x0700;
+        frm.stride = 8;
+        frm.w      = 8;
+        frm.h      = 8;
+        frm.ax     = 4;
+        frm.ay     = 4;
+        DMA_UPLOAD(&frm, TABLE_PAGE, 0x0620, sizeof(frm));
 
         DMA_UPLOAD(spr_gfx, TABLE_PAGE, 0x0700, sizeof(spr_gfx));
     }
@@ -282,7 +212,6 @@ int main(void) {
     args.count = 1;
     p3d_call(SH_SPRITES, &args);
 
-    /* Вывод текста "ALESTE LX" на X=124, Y=40 */
     memset(&args, 0, sizeof(args));
     args.table    = 1;
     args.viewport = 0;
@@ -290,8 +219,9 @@ int main(void) {
     args.param    = ((uint16_t)40 << 8) | 124;
     p3d_call(SH_TEXT, &args);
 
-    p3d_port_out(PORT_MMIO_PAGE, 0); /* возвращаем MMIO страницу на PIC/систему перед опросом клавиатуры */
+    p3d_port_out(PORT_MMIO_PAGE, 0);
     getchar();
+
     p3d_vblank_wait();
     for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
     p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
