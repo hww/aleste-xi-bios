@@ -94,7 +94,8 @@ public:
     uint8_t  mmio_pg() const { return mmu_page; }
     uint8_t  super_slots() const { return slot_super; }
     uint8_t  user_slots() const { return slot_user; }
-    const uint8_t* banks() const { return bank; }
+    const uint8_t* banks() const { return bank; }      // [0..3] supervisor, [4..7] user (mapper v3)
+    uint16_t gate() const { return mmu_gate; }
     uint16_t pic_pend() const { return pic_pending; }
     uint16_t pic_msk() const { return pic_enable; }
 
@@ -109,7 +110,11 @@ private:
     // ---- MMU nativa
     uint8_t mmu_control = 0x13, mmu_page = 0, mmu_clock = 2;
     uint8_t slot_super = 0xFF, slot_user = 0xFF;
-    uint8_t bank[16] = {};
+    // Mapper v3 (hww, 9-12-2026), como mmu_native.sv: un juego por modo.
+    // EBh/ECh-EFh supervisor, FBh/FCh-FFh usuario, GATE en E8h-E9h.
+    uint8_t bank[8] = {};         // [0..3] supervisor, [4..7] usuario
+    uint16_t mmu_gate = 0, last_m1 = 0;
+    bool    int_ack = false;      // INTA en modo usuario: el M1 del vector, ya en supervisor
     bool    supervisor = true, exit_pending = false;
     bool    int_hold = false;     // bloqueo de interrupciones (bit 3 del control, como mmu_native.sv)
     uint8_t cur_slot(int page) const;

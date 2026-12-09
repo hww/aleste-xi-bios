@@ -168,7 +168,7 @@ void Debugger::show_regs() {
     const uint8_t* b = m.banks();
     printf("MMU: %s ctrl=%02X mmio page=%02X slots S=%02X U=%02X  banks", m.is_supervisor() ? "supervisor" : "user",
            m.mmu_ctrl(), m.mmio_pg(), m.super_slots(), m.user_slots());
-    for (int s = 0; s < 4; s++) printf(" [%d:%02X %02X %02X %02X]", s, b[s * 4], b[s * 4 + 1], b[s * 4 + 2], b[s * 4 + 3]);
+    printf(" S[%02X %02X %02X %02X] U[%02X %02X %02X %02X] gate=%04X", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], m.gate());
     printf("\nPIC: pending=%04X mask=%04X   cycles=%llu (%.3f s)\n", m.pic_pend(), m.pic_msk(),
            (unsigned long long)m.cycles, m.cycles / m.cpu_hz());
 }
