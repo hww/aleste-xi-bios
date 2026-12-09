@@ -73,7 +73,7 @@ static const int8_t sin128[128] = {
     23, 21, 20, 19, 18, 16, 15, 14, 12, 11, 9, 8, 6, 5, 3, 2,
     0, -2, -3, -5, -6, -8, -9, -11, -12, -14, -15, -16, -18, -19, -20, -21,
     -23, -24, -25, -26, -27, -27, -28, -29, -30, -30, -31, -31, -31, -32, -32, -32,
-    -32, -32, -32, -32, -31, -31, -31, -30, -30, -29, -28, -27, -27, -26, -25, -24,
+    -32, -32, -32, -32, -31, -31, -31, -30, -30, -29, 28, 27, 27, 26, 25, 24,
     -23, -21, -20, -19, -18, -16, -15, -14, -12, -11, -9, -8, -6, -5, -3, -2};
 
 static uint8_t pkt_pool[64];
@@ -97,16 +97,6 @@ static int16_t exp_x[EXP_COUNT];
 static int16_t exp_y[EXP_COUNT];
 static uint8_t exp_timer[EXP_COUNT];
 
-/* Безопасный опрос клавиатуры CP/M с временным восстановлением окна 2 */
-static uint8_t poll_key(void)
-{
-    uint8_t ch;
-    p3d_port_out(PORT_S3_WIN2, saved_win2);
-    ch = (uint8_t)bdos(6, 0xFF);
-    p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
-    return ch;
-}
-
 static uint8_t p3d_call(uint8_t shader_id, const GpuArgs *args)
 {
     uint8_t st;
@@ -124,21 +114,37 @@ static uint8_t p3d_call(uint8_t shader_id, const GpuArgs *args)
     return st;
 }
 
-static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_offset, uint16_t words)
+/* Прямая запись данных в страницу памяти через окно 2 (0x8000..0xBFFF) без DMA */
+static void direct_mem_write(uint8_t target_page, uint16_t dst_offset, const uint8_t *src, uint16_t len)
 {
-    uint16_t *cp = (uint16_t *)call_pkt;
-    cp[0] = 6; cp[1] = ARGS_ROM_ADDR; cp[2] = SH_COPY;
-    cp[3] = (uint8_t)(src_phys >> 16); cp[4] = (uint16_t)(src_phys & 0xFFFF);
-    cp[5] = dst_bank; cp[6] = dst_offset; cp[7] = words; cp[8] = 0;
-    p3d_gpu_start(call_pkt_phys);
-    return p3d_gpu_wait();
+    uint8_t base_seg = (target_page & 0x3F) << 2;
+    uint8_t win2_bak;
+
+    __asm di __endasm;
+    win2_bak = p3d_port_in(PORT_S3_WIN2);
+    while (len > 0)
+    {
+        uint16_t win_off = dst_offset & 0x3FFFU;
+        uint16_t chunk = 0x4000U - win_off;
+        if (chunk > len)
+            chunk = len;
+
+        p3d_port_out(PORT_S3_WIN2, base_seg + (dst_offset >> 14));
+        memcpy((uint8_t *)(MAP_WIN_ADDR + win_off), src, chunk);
+
+        dst_offset += chunk;
+        src += chunk;
+        len -= chunk;
+    }
+    p3d_port_out(PORT_S3_WIN2, win2_bak);
+    __asm ei __endasm;
 }
+
 static int load_table_bank_file(const char *filename, uint8_t target_page)
 {
     struct fcb fc;
     uint16_t offset = 0, dir_off = 0, hdr_loaded = 0;
     uint8_t dir_cnt = 0, old_bank = 0, i;
-    uint8_t base_seg = (target_page & 0x3F) << 2;
 
     (void)filename;
     memset(&fc, 0, sizeof(fc));
@@ -191,17 +197,20 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
         }
     }
 
-    (void)base_seg;
-    p3d_dma_copy(p3d_phys(io_buf), target_page, 0, hdr_loaded / 2);
+    /* Запись заголовка и таблиц напрямую в target_page (zero DMA) */
+    direct_mem_write(target_page, 0, io_buf, hdr_loaded);
     offset = hdr_loaded;
-    while (1) {
+
+    while (1)
+    {
         bdos(26, (uint16_t)io_buf);
-        if (bdos(20, (uint16_t)&fc) != 0) break;
-        p3d_dma_copy(p3d_phys(io_buf), target_page, offset, 64);
+        if (bdos(20, (uint16_t)&fc) != 0)
+            break;
+        direct_mem_write(target_page, offset, io_buf, 128);
         offset += 128;
     }
     bdos(16, (uint16_t)&fc);
-    printf("Loaded P3DUAL.BNK (%u bytes) into page 0x%02X\n", offset, target_page);
+    printf("Loaded P3DUAL.BNK (%u bytes) directly into page 0x%02X\n", offset, target_page);
     return 1;
 }
 
@@ -242,7 +251,6 @@ int real_main(void)
             sent += chunk;
         }
     }
-
 
     call_pkt = (GpuShaderPacket *)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
@@ -310,11 +318,16 @@ int real_main(void)
 
         while (1)
         {
-            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q)) break;
-            if (kbd_key_state(KEY_LEFT) || kbd_key_state(KEY_A))  player_x -= 3;
-            if (kbd_key_state(KEY_RIGHT) || kbd_key_state(KEY_D)) player_x += 3;
-            if (kbd_key_state(KEY_UP) || kbd_key_state(KEY_W))    player_y -= 3;
-            if (kbd_key_state(KEY_DOWN) || kbd_key_state(KEY_S))  player_y += 3;
+            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q))
+                break;
+            if (kbd_key_state(KEY_LEFT) || kbd_key_state(KEY_A))
+                player_x -= 3;
+            if (kbd_key_state(KEY_RIGHT) || kbd_key_state(KEY_D))
+                player_x += 3;
+            if (kbd_key_state(KEY_UP) || kbd_key_state(KEY_W))
+                player_y -= 3;
+            if (kbd_key_state(KEY_DOWN) || kbd_key_state(KEY_S))
+                player_y += 3;
 
             time_start();
             /* 1. Камера напрямую в 0x8000 */
@@ -331,6 +344,7 @@ int real_main(void)
                 for (b = 0; b < BULLET_COUNT; b++)
                 {
                     if (!bul_active[b])
+
                     {
                         bul_active[b] = 1;
                         bul_x[b] = ship_ptr->x;
@@ -381,8 +395,10 @@ int real_main(void)
                             {
                                 {
                                     uint8_t k;
-                                    for (k = 0; k < EXP_COUNT; k++) {
-                                        if (exp_timer[k] == 0) {
+                                    for (k = 0; k < EXP_COUNT; k++)
+                                    {
+                                        if (exp_timer[k] == 0)
+                                        {
                                             exp_timer[k] = 12;
                                             exp_x[k] = ex;
                                             exp_y[k] = enm_y[i];
@@ -411,7 +427,7 @@ int real_main(void)
                 swarm[i].arg = 0;
             }
             /* 4b. Анимация взрывов напрямую в 0x8000 */
-            for (b = 0; b < EXP_COUNT; b++)
+                for (b = 0; b < EXP_COUNT; b++)
             {
                 if (exp_timer[b] > 0)
                 {
@@ -429,7 +445,7 @@ int real_main(void)
                 }
             }
             /* 5. HUD напрямую в 0x8000 */
-            if ((tick & 3) == 0)
+                if ((tick & 3) == 0)
             {
                 sprintf(hud_str, "ALESTE LX  SCORE %06lu  FTIME %5u", score, ftime);
                 for (i = 0; i < 36; i++)

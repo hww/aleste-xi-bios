@@ -1,4 +1,4 @@
-/* p3lines.c -- Aleste LX Demo: Filled 3D Polygon Ship (SH_TRIANGLES) + Warp Tunnel (SH_LINES) */
+/* p3tris.c -- Aleste LX Demo: Filled 3D Polygon Ship (SH_TRIANGLES) + Warp Tunnel (SH_LINES) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,12 +8,13 @@
 #include "p3d_hw.h"
 #include "p3d_shaders.h"
 #include "pk_p3de.h"
+#include "p3d_abi.h"   /* канонический ABI вместо локальных структур */
 
 #define ARGS_ROM_ADDR 0x0FE0
 #define TABLE_PAGE    0xC6
 #define FB_PAGE_0     0xC4
 #define FB_PAGE_1     0xC5
-#define MAX_LINES     96
+#define MAX_LINES     128
 #define MAX_TRIS      32
 
 #define MAP_WIN_ADDR  0x8000U
@@ -44,41 +45,6 @@ static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked {
         ret
     __endasm;
 }
-
-typedef struct {
-    uint16_t signature;
-    uint8_t  version, bank_id, dir_count, flags;
-    uint16_t dir_offset;
-    uint8_t  remap_tbl, blend_tbl, shaders_tbl, _r[5];
-} BankHeader;
-
-typedef struct {
-    uint8_t  table, viewport;
-    uint16_t first, count, param;
-    uint8_t  flags, fb_page;
-    uint16_t table_page, _r[2];
-} GpuArgs;
-
-typedef struct {
-    uint16_t kind, flags, count, src_bank, src_offset;
-    uint16_t dst_bank, dst_offset, w, h, aux, param0, param1, _reserved[4];
-} TableDesc;
-
-typedef struct {
-    int16_t  min_x, max_x, min_y, max_y, cam_x, cam_y;
-    uint16_t cam_f;
-    uint8_t  flags, bg_color;
-} Viewport;
-
-typedef struct {
-    int16_t  x0, y0, x1, y1;
-    uint16_t color, _pad;
-} Line2D;
-
-typedef struct {
-    int16_t  x0, y0, x1, y1, x2, y2;
-    uint16_t color, _pad;
-} Tri2D;
 
 typedef struct {
     uint16_t load_words, load_addr, entry_addr;
@@ -227,6 +193,9 @@ int real_main(void) {
 
         vp->min_x = 0; vp->max_x = 319;
         vp->min_y = 0; vp->max_y = 199;
+        vp->cam_x = 0; vp->cam_y = 0;
+        vp->cam_fx = 0; vp->cam_fy = 0;
+        vp->flags = 0;
         vp->bg_color = 1;
 
         {
@@ -299,6 +268,7 @@ int real_main(void) {
 
             /* 2. Проекция 10 вершин объёмного 3D-корабля */
             {
+                uint16_t bg_lines = n_lines;
                 uint8_t ay = (uint8_t)(tick * 2);
                 uint8_t ax = (uint8_t)(20 + (sin256[(uint8_t)(tick * 2)] >> 3));
                 uint8_t az = (uint8_t)(sin256[tick & 255] >> 2);
@@ -321,68 +291,52 @@ int real_main(void) {
                     py[i] = 100 - (int16_t)(((int32_t)y3 * inv) >> 8);
                 }
 
-                /* Формируем 16 треугольных граней с динамическим освещением и чётким контуром рёбер */
                 for (i = 0; i < 16; i++) {
                     uint8_t v0 = tri_v0[i], v1 = tri_v1[i], v2 = tri_v2[i];
-                    int16_t dx1 = px[v1] - px[v0], dy1 = py[v1] - py[v0];
-                    int16_t dx2 = px[v2] - px[v0], dy2 = py[v2] - py[v0];
-                    int32_t cross = (int32_t)dx1 * dy2 - (int32_t)dy1 * dx2;
-                    if (cross < 0) {
-                        uint8_t c = tri_col[i];
-                        if (c >= 2 && c <= 6) {
-                            /* Динамический оттенок по площади/наклону грани (от 2 до 6) */
-                            int16_t shade = 3 + (int16_t)((-cross) >> 10);
-                            if (shade < 2) shade = 2;
-                            if (shade > 6) shade = 6;
-                            c = (uint8_t)shade;
-                        } else if ((i == 10 || i == 11) && (tick & 2)) {
-                            c = 11; /* пульсация сопел */
-                        }
-                        tris[n_tris].x0 = px[v0]; tris[n_tris].y0 = py[v0];
-                        tris[n_tris].x1 = px[v1]; tris[n_tris].y1 = py[v1];
-                        tris[n_tris].x2 = px[v2]; tris[n_tris].y2 = py[v2];
-                        tris[n_tris].color = c;
-                        n_tris++;
+                    uint8_t c = tri_col[i];
 
-                        /* Добавляем светлый контур видимой грани в SH_LINES для чёткой читаемости */
-                        if (n_lines + 3 < MAX_LINES) {
-                            lines[n_lines].x0 = px[v0]; lines[n_lines].y0 = py[v0];
-                            lines[n_lines].x1 = px[v1]; lines[n_lines].y1 = py[v1];
-                            lines[n_lines].color = 14; n_lines++;
+                    tris[n_tris].x0 = px[v0]; tris[n_tris].y0 = py[v0];
+                    tris[n_tris].x1 = px[v1]; tris[n_tris].y1 = py[v1];
+                    tris[n_tris].x2 = px[v2]; tris[n_tris].y2 = py[v2];
+                    tris[n_tris].color = c;
+                    n_tris++;
 
-                            lines[n_lines].x0 = px[v1]; lines[n_lines].y0 = py[v1];
-                            lines[n_lines].x1 = px[v2]; lines[n_lines].y1 = py[v2];
-                            lines[n_lines].color = 14; n_lines++;
+                    if (n_lines + 3 <= MAX_LINES) {
+                        lines[n_lines].x0 = px[v0]; lines[n_lines].y0 = py[v0];
+                        lines[n_lines].x1 = px[v1]; lines[n_lines].y1 = py[v1];
+                        lines[n_lines].color = 14; n_lines++;
 
-                            lines[n_lines].x0 = px[v2]; lines[n_lines].y0 = py[v2];
-                            lines[n_lines].x1 = px[v0]; lines[n_lines].y1 = py[v0];
-                            lines[n_lines].color = 14; n_lines++;
-                        }
+                        lines[n_lines].x0 = px[v1]; lines[n_lines].y0 = py[v1];
+                        lines[n_lines].x1 = px[v2]; lines[n_lines].y1 = py[v2];
+                        lines[n_lines].color = 14; n_lines++;
+
+                        lines[n_lines].x0 = px[v2]; lines[n_lines].y0 = py[v2];
+                        lines[n_lines].x1 = px[v0]; lines[n_lines].y1 = py[v0];
+                        lines[n_lines].color = 14; n_lines++;
                     }
                 }
-            }
 
-            for (i = 0; i < (uint8_t)n_lines; i++) {
-                if (lines[i].x0 < -100 || lines[i].x0 > 420 || lines[i].x1 < -100 || lines[i].x1 > 420 ||
-                    lines[i].y0 < -100 || lines[i].y0 > 300 || lines[i].y1 < -100 || lines[i].y1 > 300) {
-                    lines[i].color = 0x8000;
+                /* 3. Очистка -> фон (SH_LINES) -> корпус (SH_TRIANGLES) -> контуры корпуса (SH_LINES) */
+                memset(&args, 0, sizeof(args));
+                args.viewport = 0;
+                p3d_call(SH_CLEAR, &args);
+
+                memset(&args, 0, sizeof(args));
+                args.table = 1; args.viewport = 0; args.first = 0; args.count = bg_lines;
+                p3d_call(SH_LINES, &args);
+
+                if (n_tris > 0) {
+                    memset(&args, 0, sizeof(args));
+                    args.table = 2; args.viewport = 0; args.first = 0; args.count = n_tris;
+                    p3d_call(SH_TRIANGLES, &args);
+                }
+
+                if (n_lines > bg_lines) {
+                    memset(&args, 0, sizeof(args));
+                    args.table = 1; args.viewport = 0; args.first = bg_lines; args.count = n_lines - bg_lines;
+                    p3d_call(SH_LINES, &args);
                 }
             }
-
-            /* 3. Очистка -> туннель/звёзды (SH_LINES) -> твёрдый 3D-корабль (SH_TRIANGLES) */
-            memset(&args, 0, sizeof(args));
-            args.viewport = 0;
-            p3d_call(SH_CLEAR, &args);
-
-            if (n_tris > 0) {
-                memset(&args, 0, sizeof(args));
-                args.table = 2; args.viewport = 0; args.first = 0; args.count = n_tris;
-                p3d_call(SH_TRIANGLES, &args);
-            }
-
-            memset(&args, 0, sizeof(args));
-            args.table = 1; args.viewport = 0; args.first = 0; args.count = n_lines;
-            p3d_call(SH_LINES, &args);
 
             p3d_vblank_wait();
             p3d_crtc_set(19, back_page);
@@ -395,19 +349,18 @@ int real_main(void) {
     p3d_port_out(PORT_MMIO_PAGE, 0);
     p3d_vblank_wait();
     for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-    p3d_crtc_set(19, 0xFD);
     p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
     p3d_port_out(PORT_MMIO_PAGE, 0);
 
 exit_prog:
-    switch_sp(saved_sp);
-
-return 0;
+    bdos(0, 0);
+    return 0;
 }
+
 int main(void) {
-saved_sp = get_sp();
-switch_sp((uint16_t)(app_stack + sizeof(app_stack) - 4));
-real_main();
-switch_sp(saved_sp);
-return 0;
+    saved_sp = get_sp();
+    switch_sp((uint16_t)(app_stack + sizeof(app_stack) - 4));
+    real_main();
+    switch_sp(saved_sp);
+    return 0;
 }

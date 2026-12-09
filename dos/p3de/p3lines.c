@@ -6,6 +6,7 @@
 #include <cpm.h>
 #include "drivers/kbd.h"
 #include "p3d_hw.h"
+#include "p3d_abi.h"
 #include "p3d_shaders.h"
 #include "pk_p3de.h"
 #include "p3d_time.h"
@@ -45,67 +46,6 @@ static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked
     ret
     __endasm;
 }
-
-typedef struct
-{
-    uint16_t signature;
-    uint8_t version;
-    uint8_t bank_id;
-    uint8_t dir_count;
-    uint8_t flags;
-    uint16_t dir_offset;
-    uint8_t remap_tbl;
-    uint8_t blend_tbl;
-    uint8_t shaders_tbl;
-    uint8_t _r[5];
-} BankHeader;
-
-typedef struct
-{
-    uint8_t table;
-    uint8_t viewport;
-    uint16_t first;
-    uint16_t count;
-    uint16_t param;
-    uint8_t flags;
-    uint8_t fb_page;
-    uint16_t table_page;
-    uint16_t _r[2];
-} GpuArgs;
-
-typedef struct
-{
-    uint16_t kind;
-    uint16_t flags;
-    uint16_t count;
-    uint16_t src_bank;
-    uint16_t src_offset;
-    uint16_t dst_bank;
-    uint16_t dst_offset;
-    uint16_t w;
-    uint16_t h;
-    uint16_t aux;
-    uint16_t param0;
-    uint16_t param1;
-    uint16_t _reserved[4];
-} TableDesc;
-
-typedef struct
-{
-    int16_t min_x, max_x, min_y, max_y;
-    int16_t cam_x, cam_y;
-    uint16_t cam_f;
-    uint8_t flags;
-    uint8_t bg_color;
-} Viewport;
-
-typedef struct
-{
-    int16_t x0, y0;
-    int16_t x1, y1;
-    uint16_t color;
-    uint16_t _pad;
-} Line2D;
 
 typedef struct
 {
@@ -366,6 +306,7 @@ int real_main(void)
                     ry[k] = 100 - (int16_t)(((int32_t)vy * inv_dist[dist >> 1]) >> 8);
                 }
                 for (k = 0; k < 8; k++)
+
                 {
                     uint8_t kn = (k + 1) & 7;
                     lines[n_lines].x0 = rx[k];
@@ -453,14 +394,12 @@ int real_main(void)
     p3d_port_out(PORT_S3_WIN2, saved_win2);
     p3d_port_out(PORT_MMIO_PAGE, 0);
     __asm ei __endasm;
-
     p3d_vblank_wait();
-    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-    // УДАЛЕНА строка: p3d_crtc_set(19, 0xFD); — она ломала возврат видеостраницы консоли!
+    for (i = 0; i < 22; i++)
+        p3d_crtc_set(i, crtc_saved[i]);
     p3d_pal_set(0, 0x000);
     p3d_pal_set(1, 0xFFF);
     p3d_port_out(PORT_MMIO_PAGE, 0);
-
 exit_prog:
     bdos(0, 0);
     return 0;
