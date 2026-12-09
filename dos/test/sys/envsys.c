@@ -3,16 +3,18 @@
  *
  * Makes an environment (__env_create_sys), copies envsys_u.asm to 0100h of
  * its page 0 and runs it with __env_enter_user. That program calls the
- * kernel with CALL __env_syscall (OUT (F2h),A and the exit on RET) and logs
+ * kernel with CALL ENV_GATE (FFFBh: OUT (F2h),A, accepted only there by the
+ * GATE register, mapper v3) and the exit on RET, and logs
  * A, F, B, C, D, E, H, L after each call in its own memory; ENV_EXIT brings
  * it back here with the exit code. Then this side checks:
  *
- *   1. enter_user / ENV_EXIT: exit code, CF, cur_id back to 0, our pages
- *      0..2 and our interrupt state back, all the env's memory released
+ *   1. enter_user / ENV_EXIT: exit code, CF, cur_id back to 0, our map,
+ *      GATE, our 0038h and our interrupt state back, all the env's memory
+ *      released
  *   2. the log: ENV_CUR, unknown function, SEG_ALLOC, SEG_QUERY, PUT_PAGE,
  *      GET_PAGE, SEG_RANGE_COPY (0x15) between a handle and the pool,
- *      UNPUT_PAGE, the refusals (page 0 pinned, page 2 holds the stack,
- *      page 3 is the system's), MEM_INFO, SEG_FREE and its refusals
+ *      UNPUT_PAGE, the refusals (pages 0 and 3 pinned: code, gate and
+ *      stack; page 4), MEM_INFO, SEG_FREE and its refusals
  *   3. 50000 null calls with interrupts on (the VBlank line on during the
  *      run): none fails, IX and IY kept, interrupts still on, and
  *      interrupts were taken in user mode
@@ -75,7 +77,8 @@ static uint8_t h2seg(uint8_t h) {
 typedef struct { uint8_t a, f, b, c, d, e, h, l; } logent_t;
 static logent_t lg[NLOG + 1];
 static uint8_t minfo[10];
-static uint8_t id, seg[4], ex_a, ex_cy, bank0[3], bank1[3], iff1, mmio, vbl;
+static uint8_t id, seg[4], ex_a, ex_cy, bank0[4], bank1[4], iff1, mmio, vbl;
+static uint16_t gate0, gate1, vec0, vec1;
 static uint16_t free0, free1, irq0, irq1, plen;
 
 #define CF(n) (lg[n].f & 1)
@@ -101,7 +104,9 @@ static void t_run(void) {
     memset((void *)0x7000, 0xEE, (NLOG + 1) * 8);
     memset((void *)0x7800, 0xEE, 10);
     set_page(1, prev);
-    for (i = 0; i < 3; i++) bank0[i] = inp(0xEC + i);
+    for (i = 0; i < 4; i++) bank0[i] = inp(0xEC + i);
+    gate0 = inp(0xE8) | (inp(0xE9) << 8);
+    vec0 = *(volatile uint16_t *)0x0039;
     irq0 = _env_uirq;
     /* the VBlank line of the PIC on, so that interrupts come often (as
        SYSTEST with VBLANK = 1); LX-DOS only has the keyboard line on */
@@ -117,13 +122,16 @@ static void t_run(void) {
     if (!vbl) outp(0x00, 0x32);
     outp(0xF1, mmio);
     iff1 = iff_on();
-    for (i = 0; i < 3; i++) bank1[i] = inp(0xEC + i);
+    for (i = 0; i < 4; i++) bank1[i] = inp(0xEC + i);
+    gate1 = inp(0xE8) | (inp(0xE9) << 8);
+    vec1 = *(volatile uint16_t *)0x0039;
     irq1 = _env_uirq;
     free1 = free_segs();
     check(!ex_cy && ex_a == EXIT_CODE, "exit code 5Ah, CF = 0");
     check_eq(cur_id(), 0, "cur_id back to 0 (the parent)");
-    check(bank1[0] == bank0[0] && bank1[1] == bank0[1] && bank1[2] == bank0[2],
-          "our pages 0..2 back");
+    check(bank1[0] == bank0[0] && bank1[1] == bank0[1] && bank1[2] == bank0[2] &&
+          bank1[3] == bank0[3], "our map untouched");
+    check(gate1 == gate0 && vec1 == vec0, "GATE and our 0038h back");
     check(iff1, "our interrupts on again");
     check_eq(free1, free0, "all its memory released");
     /* the log and MEM_INFO's buffer, from its page 0 (released, not reused) */
@@ -154,8 +162,8 @@ static void t_log(void) {
     check(!CF(9), "9 UNPUT_PAGE 1");
     check(!CF(10) && lg[10].b == 5, "10 GET_PAGE 1 = pool handle 5 again");
     check(CF(11) && lg[11].a == ERR_PINNED, "11 PUT_PAGE 0: pinned");
-    check(CF(12) && lg[12].a == ERR_SELF_UNMAP, "12 PUT_PAGE 2 (its stack): refused");
-    check(CF(13) && lg[13].a == ERR_INVALID_PARAM, "13 PUT_PAGE 3 (the system's): refused");
+    check(CF(12) && lg[12].a == ERR_PINNED, "12 PUT_PAGE 3 (gate and stack): pinned");
+    check(CF(13) && lg[13].a == ERR_INVALID_PARAM, "13 PUT_PAGE 4: refused");
     check(!CF(14) && (minfo[0] | minfo[1]) != 0 && minfo[0] != 0xEE, "14 MEM_INFO: filled in");
     check(!CF(15), "15 SEG_FREE handle 1");
     check(CF(16) && lg[16].a == ERR_NOT_OWNER, "16 SEG_FREE handle 1 again: refused");

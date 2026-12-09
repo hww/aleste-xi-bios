@@ -137,12 +137,16 @@ PORT_GLOBAL_CTRL   equ 0xF0        ; Главный регистр управл�
 PORT_MMIO_PAGE     equ 0xF1        ; Выбор страницы MMIO
 PORT_SYSCALL       equ 0xF2        ; Системный вызов
 PORT_CLOCK_CTRL    equ 0xF3        ; Управление частотой CPU
-PORT_SUPER_SLOT    equ 0xFA        ; Активный слот для Supervisor
-PORT_USER_SLOT     equ 0xFB        ; Активный слот для User
-PORT_BANK_0        equ 0xFC        ; Банк для окна 0
-PORT_BANK_1        equ 0xFD        ; Банк для окна 1
-PORT_BANK_2        equ 0xFE        ; Банк для окна 2
-PORT_BANK_3        equ 0xFF        ; Банк для окна 3
+PORT_SUPER_SLOT    equ 0xEB        ; SLOT_SUPER (mapper v3)
+PORT_USER_SLOT     equ 0xFB        ; SLOT_USER
+PORT_BANK_0        equ 0xEC        ; SUPER_MAPPER_0..3: the BIOS's own map
+PORT_BANK_1        equ 0xED
+PORT_BANK_2        equ 0xEE
+PORT_BANK_3        equ 0xEF
+PORT_USER_BANK_0   equ 0xFC        ; USER_MAPPER_0..3
+PORT_USER_BANK_1   equ 0xFD
+PORT_USER_BANK_2   equ 0xFE
+PORT_USER_BANK_3   equ 0xFF
 
 ; Регистры Legacy Mode
 PORT_LEGACY_RMR    equ 0x7F00      ; RMR регистр CPC

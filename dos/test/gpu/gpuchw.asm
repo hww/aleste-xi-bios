@@ -14,7 +14,7 @@
         call pstr
         call map_in
         xor a
-        out (0E9h), a
+        out (0EDh), a
         ld hl, 4000h
         ld de, 4001h
         ld bc, 0FFh
@@ -30,7 +30,7 @@
         call gpu_run
         ld (st), a
         xor a
-        out (0E9h), a
+        out (0EDh), a
         ld hl, 4000h
         ld de, buf
         ld bc, 90h

@@ -15,12 +15,21 @@ MMU_PORT_CTRL           equ 0xF0    ; Регистр управления реж
 MMU_PORT_MMIO_PAGE      equ 0xF1    ; Выбор страницы MMIO
 MMU_PORT_SYSCALL        equ 0xF2    ; Системный вызов
 MMU_PORT_CLOCK_CTRL     equ 0xF3    ; Управление частотой CPU
-MMU_PORT_SUPER_SLOT     equ 0xFA    ; Активный слот для Supervisor
-MMU_PORT_USER_SLOT      equ 0xFB    ; Активный слот для User
-MMU_PORT_BANK_0         equ 0xFC    ; Банк для окна 0 (0000-3FFF)
-MMU_PORT_BANK_1         equ 0xFD    ; Банк для окна 1 (4000-7FFF)
-MMU_PORT_BANK_2         equ 0xFE    ; Банк для окна 2 (8000-BFFF)
-MMU_PORT_BANK_3         equ 0xFF    ; Банк для окна 3 (C000-FFFF)
+; Mapper v3 (hww, 9-12-2026): one set per mode, A4 picks the set.
+; The BIOS runs in supervisor mode, so MMU_PORT_BANK_n is ITS set (ECh-EFh);
+; the user's set is MMU_PORT_USER_BANK_n (FCh-FFh).
+MMU_PORT_GATE_LO        equ 0xE8    ; GATE: OUT (F2h),A only counts from here
+MMU_PORT_GATE_HI        equ 0xE9    ; (0000h: from anywhere)
+MMU_PORT_SUPER_SLOT     equ 0xEB    ; SLOT_SUPER
+MMU_PORT_BANK_0         equ 0xEC    ; SUPER_MAPPER_0 (0000-3FFF)
+MMU_PORT_BANK_1         equ 0xED    ; SUPER_MAPPER_1 (4000-7FFF)
+MMU_PORT_BANK_2         equ 0xEE    ; SUPER_MAPPER_2 (8000-BFFF)
+MMU_PORT_BANK_3         equ 0xEF    ; SUPER_MAPPER_3 (C000-FFFF)
+MMU_PORT_USER_SLOT      equ 0xFB    ; SLOT_USER
+MMU_PORT_USER_BANK_0    equ 0xFC    ; USER_MAPPER_0..3 (MSX-compatible)
+MMU_PORT_USER_BANK_1    equ 0xFD
+MMU_PORT_USER_BANK_2    equ 0xFE
+MMU_PORT_USER_BANK_3    equ 0xFF
 
 ; ==================== ЗНАЧЕНИЯ ДЛЯ MMU_PORT_CTRL ====================
 

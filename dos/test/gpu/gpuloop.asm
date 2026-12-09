@@ -12,7 +12,7 @@
         call pstr
         call map_in
         xor a                  ; las dos palabras a FFFFh
-        out (0E9h), a
+        out (0EDh), a
         ld hl, 0FFFFh
         ld (4000h), hl
         ld (4002h), hl
@@ -27,7 +27,7 @@
         call gpu_run
         ld (st2), a
         xor a
-        out (0E9h), a
+        out (0EDh), a
         ld hl, (4000h)
         ld (r1), hl
         ld hl, (4002h)

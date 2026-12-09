@@ -41,7 +41,12 @@ org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)
 ; Declared before DRV_VTABLE so that the library sections still follow the
 ; vtable, as before.
 SECTION DRV_KSTACK
-org 0xFF40          ; 192 B (0xFF40..0xFFFF)
+org 0xFF40          ; 189 B (0xFF40..0xFFFC): kernel and interrupt stacks
+
+; FFFDh: the kernel's half of the syscall gate (mapper v3): the user's
+; OUT (F2h),A at FFFBh carries on here with the supervisor's map
+SECTION DRV_GATE
+org 0xFFFD          ; 3 B: JP env_syscall_impl
 
 SECTION DRV_VTABLE
 org 0xFC00          ; 832 B (0xFC00..0xFF3F)

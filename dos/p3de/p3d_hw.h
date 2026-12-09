@@ -5,7 +5,7 @@
 
 /* Системные порты Aleste LX */
 #define PORT_MMIO_PAGE   0xF1
-#define PORT_SUPER_SLOT  0xFA
+#define PORT_SUPER_SLOT  0xEB   /* mapper v3: SLOT_SUPER; SUPER_MAPPER_0..3 at ECh-EFh */
 
 /* MMIO страница 0: PIC v2 */
 #define PORT_PIC_CMD     0x00
@@ -52,7 +52,7 @@ static uint32_t p3d_phys(const void* p) {
     uint16_t a = (uint16_t)p;
     uint8_t win = (uint8_t)(a >> 14);
     uint8_t slot = (uint8_t)(p3d_port_in(PORT_SUPER_SLOT) >> (win * 2)) & 3;
-    uint8_t bank = p3d_port_in((uint8_t)(0xE0 + slot * 4 + win));
+    uint8_t bank = p3d_port_in((uint8_t)(0xEC + win));
     return ((uint32_t)slot << 22) | ((uint32_t)bank << 14) | (a & 0x3FFF);
 }
 

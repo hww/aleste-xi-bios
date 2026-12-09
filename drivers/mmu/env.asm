@@ -16,15 +16,17 @@ defc ENV_ENABLE_PLANNED = 0
 
 defc PORT_SYS_MODE          = 0xF0
 defc PORT_SYSCALL           = 0xF2
-defc PORT_SUP_PAGE_0        = 0xE0
-defc PORT_USR_PAGE_0        = 0xE8
 
 defc SYS_MODE_USER_RET      = 0x06   ; native, traps; bit 0 = 0: arm the exit (and hold)
 defc SYS_MODE_SUPER         = 0x07   ; the same in supervisor; bit 3 = 0: no hold
 defc USER_SLOT_ALL_S3       = 0xFF
-defc PORT_S3_BANK0          = 0xEC   ; bank registers of slot 3, pages 0..2
-defc PORT_S3_BANK1          = 0xED
-defc PORT_S3_BANK2          = 0xEE
+; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
+defc PORT_WIN               = 0xED   ; SUPER_MAPPER_1: the kernel's window onto user memory
+defc PORT_UBANK0            = 0xFC   ; USER_MAPPER_0..3
+defc PORT_GATE_LO           = 0xE8
+defc PORT_GATE_HI           = 0xE9
+defc ENV_GATE               = 0xFFFB ; in user memory: OUT (F2h),A (2 bytes, by enter_user);
+                                     ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
 defc MAX_ENVS               = 8
 defc ENV_ID_BASE            = 2
@@ -60,11 +62,12 @@ defc ENV_OFF_HMAP           = 11
 defc ENV_OFF_PINMASK        = 15
 defc ENV_OFF_SYSBLK         = 16
 defc ENV_OFF_PSP            = 17   ; the caller of enter_user: its SP ...
-defc ENV_OFF_PBANK          = 19   ; ... and its banks of pages 0..2 (3 bytes)
+defc ENV_OFF_PGATE          = 19   ; ... and its GATE register (2 bytes; byte 21 free)
 defc ENV_OFF_HTAB           = 22   ; this env's handle table
 defc ENV_DESC_SIZE          = 24
 
-defc ENV_KSTACK_SIZE        = 192    ; kernel stack of the syscalls (DRV_KSTACK)
+defc ENV_KSTACK_SIZE        = 128    ; kernel stack of the syscalls (DRV_KSTACK)
+defc ENV_ISTACK_SIZE        = 48     ; stack of the interrupts taken in user mode
 
 defc MMU_MGR_CMD_INFO       = CMD_MMU_BASE + 2
 
@@ -121,6 +124,9 @@ env_ctx:            db 0        ; 1 = the CPU is in user mode (for the ISR)
 env_fn:             db 0        ; the function number during a syscall
 __env_uirq:         dw 0        ; interrupts taken in user mode (statistics)
 env_sys_isr:        dw 0        ; the caller's interrupt handler (its 0038h)
+env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN)
+env_isr_sp:         dw 0        ; SP when env_isr came in
+env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
 
 ; The kernel stack of the syscalls. One for now: there is no scheduler yet,
 ; so a process only runs on top of its parent (LIFO). It sits in the free
@@ -128,6 +134,16 @@ env_sys_isr:        dw 0        ; the caller's interrupt handler (its 0038h)
 SECTION DRV_KSTACK
 env_kstack:         ds ENV_KSTACK_SIZE
 env_kstack_top:
+env_istack:         ds ENV_ISTACK_SIZE
+env_istack_top:
+env_isr_tmp:        ds 2        ; env_isr's first PUSH AF, before it knows the mode
+env_isr_tmp_top:
+
+; The other half of the gate: the user's OUT (F2h),A at FFFBh switches to
+; the supervisor, which carries on here, in the kernel's page 3.
+SECTION DRV_GATE
+env_gate_k:
+    jp env_syscall_impl
 
 SECTION DRV_DATA
 
@@ -227,14 +243,15 @@ env_cur_id_impl:
     ret
 
 ; -------------------------------------------------------------------
-; Syscall gateway (OUT (F2h),A), as in SYSTEST and hww's sched.asm sketch.
+; Syscall gateway, mapper v3 (hww, 9-12-2026).
 ;
-; The user calls __env_syscall (vtable +15, page 3: the user map has the
-; drivers' page 3 too), which jumps here. OUT (F2h),A switches to the
-; supervisor and holds the interrupts; the next instruction is already read
-; with the supervisor map. Both maps put pages 0..2 in slot 3, and the bank
-; registers are per {slot, page}: during the syscall the kernel sees the
-; user's pages 0..2 as they are, so it reads and writes user memory directly.
+; The supervisor and the user have a map each (EBh/ECh-EFh, FBh/FCh-FFh), so
+; the user's 64 KB are all its own and the kernel's map is never touched by
+; it. A program calls the kernel with CALL ENV_GATE (FFFBh): there, in its own
+; memory, enter_user has written OUT (F2h),A, and the GATE register only
+; accepts that OUT. The supervisor carries on at FFFDh of the kernel's page 3
+; (DRV_GATE: JP here). The kernel reaches user memory through its page 1
+; (PORT_WIN, put back before going back to the user).
 ;
 ; ABI: A = function; arguments in C (the first one), B, DE and HL.
 ; Result: A and F (CF = 1: error, A = ERR_*), and B, C, D, HL where the
@@ -246,12 +263,13 @@ env_cur_id_impl:
 ; return address is read from the user's stack with the user's map.
 ; -------------------------------------------------------------------
 env_syscall_impl:
-    out (PORT_SYSCALL), a       ; user -> supervisor, interrupts held
-    ld (env_usp), sp
+    ld (env_usp), sp            ; supervisor already, interrupts held
     ld sp, env_kstack_top
     ld (env_fn), a
     xor a
     ld (env_ctx), a             ; for the ISR: in the kernel now
+    in a, (PORT_WIN)
+    ld (env_sv_bank), a
     ld a, SYS_MODE_SUPER
     out (PORT_SYS_MODE), a      ; hold off: interrupts as the user had them
     push ix
@@ -268,6 +286,8 @@ env_syscall_impl:
     pop iy
     pop ix
     push af
+    ld a, (env_sv_bank)
+    out (PORT_WIN), a
     ld a, SYS_MODE_USER_RET
     out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
     ld a, 1
@@ -278,14 +298,14 @@ env_syscall_impl:
 
 ; -------------------------------------------------------------------
 ; +18 enter_user: runs the current environment (ENV_CMD_SELECT) in user
-; mode from HL, with the SP of its record (create_sys: C000h, the top of
-; its page 2). Returns when it calls ENV_EXIT: A = its exit code, CF = 0
-; (CF = 1: no environment). Keeps BC, DE, IX and IY, the caller's pages
-; 0..2 and its interrupt state; the program starts with that state too.
+; mode from HL, with the SP of its record (create_sys: FFFBh, under the
+; gate). Returns when it calls ENV_EXIT: A = its exit code, CF = 0 (CF = 1:
+; no environment). Keeps BC, DE, IX and IY, and the caller's interrupt state;
+; the program starts with that state too.
 ;
-; The environment's 0038h gets JP env_isr; env_isr passes the interrupt
-; to the handler that the caller had at its 0038h (under LX-DOS,
-; __dos_isr_gate), which must be in page 3.
+; While it runs, GATE = ENV_GATE and the caller's 0038h jumps to env_isr
+; (env_isr passes the interrupts to the handler that was there: under
+; LX-DOS, __dos_isr_gate, which must be in page 3). Both come back on exit.
 ; -------------------------------------------------------------------
 env_enter_user_impl:
     push ix
@@ -301,29 +321,47 @@ env_enter_user_impl:
     push af
     pop bc
     ld (ix + ENV_OFF_IFF), c
-    in a, (PORT_S3_BANK0)
-    ld (ix + ENV_OFF_PBANK), a
-    in a, (PORT_S3_BANK1)
-    ld (ix + ENV_OFF_PBANK + 1), a
-    in a, (PORT_S3_BANK2)
-    ld (ix + ENV_OFF_PBANK + 2), a
-    ld hl, (0x0039)             ; the caller's interrupt handler
-    ld (env_sys_isr), hl
     ld hl, 0
     add hl, sp
     ld (ix + ENV_OFF_PSP), l
     ld (ix + ENV_OFF_PSP + 1), h
     ld (ix + ENV_OFF_STATE), ENV_STATE_RUNNING
-    ld sp, env_kstack_top       ; our stack is about to disappear with our pages
-    call apply_cur_env_hw_map   ; pages 0..2 are the env's now (we are in page 3)
-    ld a, 0xC3                  ; its 0038h: the trap reads this opcode with the
-    ld (0x0038), a              ; user's map and the operand with the supervisor's,
-    ld hl, env_isr              ; and both maps are the same page
-    ld (0x0039), hl
+    ; its memory, through the window: the gate's OUT (F2h),A and the entry
+    ; point on its stack (the RET below jumps there)
+    in a, (PORT_WIN)
+    ld (env_sv_bank), a
+    ld hl, ENV_GATE
+    ld a, 0xD3
+    call poke_user
+    inc hl
+    ld a, 0xF2
+    call poke_user
     ld l, (ix + ENV_OFF_SP)
     ld h, (ix + ENV_OFF_SP + 1)
-    ld sp, hl
-    push de                     ; the RET below jumps to the entry point
+    dec hl
+    ld a, d
+    call poke_user
+    dec hl
+    ld a, e
+    call poke_user
+    ld (env_usp), hl
+    ld a, (env_sv_bank)
+    out (PORT_WIN), a
+    ; GATE and the interrupt vector, saved for the way back
+    in a, (PORT_GATE_LO)
+    ld (ix + ENV_OFF_PGATE), a
+    in a, (PORT_GATE_HI)
+    ld (ix + ENV_OFF_PGATE + 1), a
+    ld a, ENV_GATE % 256
+    out (PORT_GATE_LO), a
+    ld a, ENV_GATE / 256
+    out (PORT_GATE_HI), a
+    ld hl, (0x0039)
+    ld (env_sys_isr), hl
+    ld hl, env_isr
+    ld (0x0039), hl
+    call apply_cur_env_hw_map   ; the user's set
+    ld sp, (env_usp)
     ld a, SYS_MODE_USER_RET
     out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
     ld a, 1
@@ -340,17 +378,20 @@ env_enter_user_impl:
     pop ix
     ret
 
-; Back from ENV_EXIT to the caller of enter_user (IX = env, A = exit code)
+; Back from ENV_EXIT to the caller of enter_user (IX = env, A = exit code).
+; We are in a syscall, on the kernel stack.
 env_return_to_parent:
     ld c, a
     ld a, (ix + ENV_OFF_PARENT)
     ld (env_current_id), a
-    ld a, (ix + ENV_OFF_PBANK)
-    out (PORT_S3_BANK0), a
-    ld a, (ix + ENV_OFF_PBANK + 1)
-    out (PORT_S3_BANK1), a
-    ld a, (ix + ENV_OFF_PBANK + 2)
-    out (PORT_S3_BANK2), a
+    ld a, (env_sv_bank)
+    out (PORT_WIN), a
+    ld a, (ix + ENV_OFF_PGATE)
+    out (PORT_GATE_LO), a
+    ld a, (ix + ENV_OFF_PGATE + 1)
+    out (PORT_GATE_HI), a
+    ld hl, (env_sys_isr)
+    ld (0x0039), hl
     ld l, (ix + ENV_OFF_PSP)
     ld h, (ix + ENV_OFF_PSP + 1)
     ld sp, hl
@@ -366,24 +407,34 @@ env_return_to_parent:
     ret
 
 ; -------------------------------------------------------------------
-; Interrupts. In user mode they trap at 0038h (JP env_isr, see above): the
-; handler runs in the supervisor, on the user's stack (the same pages), and
-; goes back with the exit armed, like the syscalls. In the kernel (a syscall
-; with interrupts on) they go straight to the system's handler.
+; Interrupts. The MMU reads the vector of an interrupt taken in user mode
+; with the supervisor's map, so they all come here (the caller's 0038h, see
+; enter_user). From user mode the SP is the user's, which means nothing in
+; our map: switch first, then look. From the kernel (a syscall with
+; interrupts on, or a nested one in here) the stack is ours already.
 ; -------------------------------------------------------------------
 env_isr:
+    ld (env_isr_sp), sp
+    ld sp, env_isr_tmp_top
     push af
     ld a, (env_ctx)
     or a
-    jr z, @isr_k
+    jr nz, @isr_u
+    pop af                      ; kernel: back to its stack, to the system's handler
+    ld sp, (env_isr_sp)
+    jr env_isr_sys
+@isr_u:
     xor a
     ld (env_ctx), a
+    pop af
+    ld sp, env_istack_top
     push hl
+    ld hl, (env_isr_sp)         ; a nested interrupt may reuse env_isr_sp
+    ld (env_isr_usp), hl
     ld hl, (__env_uirq)
     inc hl
     ld (__env_uirq), hl
     pop hl
-    pop af
     call env_isr_sys            ; EI + RETI back here
     push af
     ld a, SYS_MODE_USER_RET
@@ -391,26 +442,28 @@ env_isr:
     ld a, 1
     ld (env_ctx), a
     pop af
+    ld sp, (env_isr_usp)
     ret                         ; back to the user, interrupts on
-@isr_k:
-    pop af
 env_isr_sys:                    ; jumps to the system's handler
     push hl
     ld hl, (env_sys_isr)
     ex (sp), hl
     ret
 
-; IX = env: its pages 0..2 to the slot 3 bank registers (page 3 stays the
-; drivers'). Keeps BC, DE, HL.
+; IX = env: its map to the user's set (FBh, FCh-FFh). Keeps BC, DE, HL.
 apply_cur_env_hw_map:
+    push bc
     ld a, (ix + ENV_OFF_USLOT)
     out (MMU_PORT_USER_SLOT), a
     ld a, (ix + ENV_OFF_UMAP)
-    out (PORT_S3_BANK0), a
+    out (PORT_UBANK0), a
     ld a, (ix + ENV_OFF_UMAP + 1)
-    out (PORT_S3_BANK1), a
+    out (PORT_UBANK0 + 1), a
     ld a, (ix + ENV_OFF_UMAP + 2)
-    out (PORT_S3_BANK2), a
+    out (PORT_UBANK0 + 2), a
+    ld a, (ix + ENV_OFF_UMAP + 3)
+    out (PORT_UBANK0 + 3), a
+    pop bc
     ret
 
 ; A = function, C = first argument, IX = env. Jumps to the function with
@@ -721,7 +774,7 @@ api_seg_query:
     ret
 
 api_put_page:
-    cp 3                        ; page 3 is the system's
+    cp 4
     jr nc, @bad
     ld d, a
     ld e, b
@@ -765,7 +818,7 @@ api_put_page:
     ret
 
 api_unput_page:
-    cp 3
+    cp 4
     jr nc, @bad
     ld d, a
     call bit_mask_from_idx
@@ -831,9 +884,7 @@ api_mem_info:
     pop de
     ld hl, env_req_tmp
     ld bc, 10
-    ldir                        ; to the user (its pages are ours now)
-    xor a
-    ret
+    jp copy_buf_to_user
 
 ; D = page -> Z if it holds the user's return address or stack (B4)
 self_page:
@@ -842,7 +893,7 @@ self_page:
     call @sp_pg
     ret z
     inc hl
-    ld a, (hl)                  ; high byte of the return address
+    call peek_user              ; high byte of the return address
 @sp_pg:
     rlca
     rlca
@@ -1253,10 +1304,10 @@ env_create_sys_impl:
     dec d
     dec d
     dec d
-    ld (ix + ENV_OFF_PINMASK), 0x01
+    ld (ix + ENV_OFF_PINMASK), 0x09    ; pages 0 (code) and 3 (gate and stack)
     ld (ix + ENV_OFF_SYSBLK), 4
-    ld (ix + ENV_OFF_SP), 0x00         ; C000h: the top of its page 2 (page 3
-    ld (ix + ENV_OFF_SP + 1), 0xC0     ; is the system's)
+    ld (ix + ENV_OFF_SP), ENV_GATE % 256   ; under the gate (FFFBh)
+    ld (ix + ENV_OFF_SP + 1), ENV_GATE / 256
     push bc
     ld a, 4
     ld e, d
@@ -1280,7 +1331,7 @@ env_create_sys_impl:
     ld (ix + ENV_OFF_HMAP + 0), 4
     ld (ix + ENV_OFF_HMAP + 1), 5
     ld (ix + ENV_OFF_HMAP + 2), 6
-    ld (ix + ENV_OFF_HMAP + 3), 0      ; page 3: the drivers' (handle 7 stays unmapped)
+    ld (ix + ENV_OFF_HMAP + 3), 7      ; mapper v3: all 64 KB are its own
     pop bc
     ld a, c
     and a
@@ -1347,14 +1398,79 @@ env_h2p_impl:
 ; Внутренние хелперы
 ; -------------------------------------------------------------------
 ; -------------------------------------------------------------------
-; User memory during a syscall: pages 0..2 of both maps are the same bank
-; registers (slot 3), so the kernel reads and writes it directly (the old
-; window 2 helpers, uwin_* and peek/poke_user_*, are gone).
-; DE = user source, HL = kernel buffer, BC = count (> 0)
+; User memory from the kernel (mapper v3): the kernel's page 1 (PORT_WIN) is
+; the window. The syscall gate and enter_user put the kernel's own bank
+; back before going to the user. IX = env.
 ; -------------------------------------------------------------------
+; HL = user address -> HL = the same byte in the window (mapped). Keeps BC, DE.
+uwin_map:
+    push de
+    ld a, h
+    rlca
+    rlca
+    and 0x03
+    ld e, a
+    ld d, 0
+    push hl
+    push ix
+    pop hl
+    add hl, de
+    ld de, ENV_OFF_UMAP
+    add hl, de
+    ld a, (hl)                  ; the segment of that page
+    out (PORT_WIN), a
+    pop hl
+    ld a, h
+    and 0x3F
+    or 0x40
+    ld h, a
+    pop de
+    ret
+
+; HL = user address -> A = byte. Keeps BC, DE, HL.
+peek_user:
+    push hl
+    call uwin_map
+    ld a, (hl)
+    pop hl
+    ret
+
+; HL = user address, A = byte. Keeps BC, DE, HL.
+poke_user:
+    push hl
+    push af
+    call uwin_map
+    pop af
+    ld (hl), a
+    pop hl
+    ret
+
+; DE = user source, HL = kernel buffer, BC = count (> 0)
 copy_user_to_buf:
     ex de, hl
-    ldir
+    call peek_user
+    ex de, hl
+    ld (hl), a
+    inc hl
+    inc de
+    dec bc
+    ld a, b
+    or c
+    jr nz, copy_user_to_buf
+    ret
+
+; HL = kernel buffer, DE = user destination, BC = count (> 0). A = 0, CF = 0.
+copy_buf_to_user:
+    ld a, (hl)
+    ex de, hl
+    call poke_user
+    ex de, hl
+    inc hl
+    inc de
+    dec bc
+    ld a, b
+    or c
+    jr nz, copy_buf_to_user
     ret
 
 get_cur_env_ptr:

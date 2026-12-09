@@ -46,11 +46,11 @@ SECTION DRV_CODE
 
 map_sys:
     ld a, SYS_BANK0
-    out (0xFC), a
+    out (0xEC), a
     ld a, SYS_BANK1
-    out (0xFD), a
+    out (0xED), a
     ld a, SYS_BANK2
-    out (0xFE), a
+    out (0xEE), a
     ret
 
 ; Nota: entre el cambio de mapa y el de SP no se usa la pila (la de un mapa
@@ -61,11 +61,11 @@ __dos_exec:
     di
     ld (exec_sp), sp
     ld a, TPA_BANK0
-    out (0xFC), a
+    out (0xEC), a
     ld a, TPA_BANK1
-    out (0xFD), a
+    out (0xED), a
     ld a, TPA_BANK2
-    out (0xFE), a
+    out (0xEE), a
                                 ; (la pila del LX-DOS deja de verse: sin pila aqui)
     ld sp, TPA_TOP
     ld hl, 0
@@ -79,11 +79,11 @@ dos_ctrl_c_abort:
 __dos_wboot_gate:
     di
     ld a, SYS_BANK0
-    out (0xFC), a
+    out (0xEC), a
     ld a, SYS_BANK1
-    out (0xFD), a
+    out (0xED), a
     ld a, SYS_BANK2
-    out (0xFE), a
+    out (0xEE), a
     ld sp, (exec_sp)
     ei
     ret                         ; vuelve de __dos_exec
@@ -101,11 +101,11 @@ __dos_bdos_gate:
     or a
     jp z, __dos_wboot_gate      ; funcion 0: fin del programa
     ld a, SYS_BANK0             ; mapa del LX-DOS, sin tocar la pila
-    out (0xFC), a
+    out (0xEC), a
     ld a, SYS_BANK1
-    out (0xFD), a
+    out (0xED), a
     ld a, SYS_BANK2
-    out (0xFE), a
+    out (0xEE), a
     ld sp, (exec_sp)            ; pila del LX-DOS, debajo de su llamada a __dos_exec
     ei
     push ix                     ; los del programa (el C del LX-DOS usa IX)
@@ -118,11 +118,11 @@ gate_back:
     di
     ex de, hl                   ; resultado a DE mientras cambia el mapa
     ld a, TPA_BANK0
-    out (0xFC), a
+    out (0xEC), a
     ld a, TPA_BANK1
-    out (0xFD), a
+    out (0xED), a
     ld a, TPA_BANK2
-    out (0xFE), a
+    out (0xEE), a
     ld sp, (prog_sp)
     ld a, (__dos_xret)
     or a
@@ -156,11 +156,11 @@ __dos_bios_gate:
     cp 1
     jp z, __dos_wboot_gate      ; WBOOT
     ld a, SYS_BANK0
-    out (0xFC), a
+    out (0xEC), a
     ld a, SYS_BANK1
-    out (0xFD), a
+    out (0xED), a
     ld a, SYS_BANK2
-    out (0xFE), a
+    out (0xEE), a
     ld sp, (exec_sp)
     ei
     push ix
@@ -176,11 +176,11 @@ __dos_isr_gate:
     ld (isr_sp), sp
     ld sp, isr_stack_top
     push af
-    in a, (0xFC)                ; mapa de ahora (el del programa o el del LX-DOS)
+    in a, (0xEC)                ; mapa de ahora (el del programa o el del LX-DOS)
     push af
-    in a, (0xFD)
+    in a, (0xED)
     push af
-    in a, (0xFE)
+    in a, (0xEE)
     push af
     call map_sys
     call __int_lx_dispatch      ; las rutinas del LX-DOS y de la ROM se ven
@@ -190,11 +190,11 @@ __dos_isr_gate:
     jp nz, dos_ctrl_c_abort
 
     pop af
-    out (0xFE), a
+    out (0xEE), a
     pop af
-    out (0xFD), a
+    out (0xED), a
     pop af
-    out (0xFC), a
+    out (0xEC), a
     pop af
     ld sp, (isr_sp)
     ei

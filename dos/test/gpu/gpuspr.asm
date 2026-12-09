@@ -14,13 +14,13 @@
         call pstr
         call map_in
         xor a                  ; el sprite en 800400h
-        out (0E9h), a
+        out (0EDh), a
         ld hl, spr_src
         ld de, 4400h
         ld bc, 256
         ldir
         ld a, 2                ; el banco 2: el byte bajo de la direccion
-        out (0E9h), a
+        out (0EDh), a
         ld hl, 4000h
         xor a
 fill:   ld (hl), a
@@ -37,7 +37,7 @@ fill:   ld (hl), a
         call gpu_run
         ld (st), a
         ld a, 2                ; ---- repasar el banco 2
-        out (0E9h), a
+        out (0EDh), a
         ld iy, spr_patch
         call nextp
         ld hl, 4000h

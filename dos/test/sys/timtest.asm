@@ -310,28 +310,43 @@ fail:   inc b
 ; usuario sigue en 7F13h (su pagina 1 esta en el slot 2, banco 41h).
 user_test:
         push bc
-        in a, (0E9h)
+        in a, (0EDh)           ; mapper v3: the supervisor's page 1 ...
         ld (sv_e9), a
-        in a, (0FBh)
-        ld (sv_fb), a
+        ld hl, sv_umap         ; ... and the user's set (FBh-FFh)
+        ld c, 0FBh
+sv_lp:  in a, (c)
+        ld (hl), a
+        inc hl
+        inc c
+        jr nz, sv_lp
         in a, (0F0h)
         ld (sv_f0), a
         ld a, 41h
-        out (0E9h), a
+        out (0EDh), a
         ld a, 0FBh
-        out (0FAh), a
+        out (0EBh), a
         ld hl, ucode
         ld de, T
         ld bc, img_len
         ldir
         ld a, 0FFh
-        out (0FAh), a
+        out (0EBh), a
+        ld a, (sv_e9)
+        out (0EDh), a
         ld hl, scode
         ld de, T
         ld bc, img_len
         ldir
         ld a, 0FBh             ; usuario: pagina 1 en el slot 2, el resto slot 3
         out (0FBh), a
+        in a, (0ECh)           ; mapper v3: su juego; paginas 0, 2 y 3 como las nuestras
+        out (0FCh), a
+        ld a, 41h
+        out (0FDh), a
+        in a, (0EEh)
+        out (0FEh), a
+        in a, (0EFh)
+        out (0FFh), a
         call rdrt
         ld (s0), hl
         ld (ksp), sp
@@ -347,10 +362,13 @@ back:   ld sp, (ksp)           ; ya en supervisor (por el OUT (F2h),A)
         ld (s1), hl
         ld a, (sv_f0)
         out (0F0h), a
-        ld a, (sv_fb)
-        out (0FBh), a
-        ld a, (sv_e9)
-        out (0E9h), a
+        ld hl, sv_umap         ; el juego del usuario, como estaba
+        ld c, 0FBh
+rs_lp:  ld a, (hl)
+        out (c), a
+        inc hl
+        inc c
+        jr nz, rs_lp
         pop bc
         ret
 
@@ -421,7 +439,7 @@ m_ok:    db "OK", 13, 10, "$"
 m_fail:  db "FAIL", 13, 10, "$"
 sv_f1:   db 0
 sv_e9:   db 0
-sv_fb:   db 0
+sv_umap:   ds 5
 sv_f0:   db 0
 nfail:   db 0
 half:    db 0

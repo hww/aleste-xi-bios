@@ -2,12 +2,13 @@
 ; envsys_u.asm - the user-mode half of ENVSYS.COM (dos/test/sys/envsys.c)
 ;
 ; It runs in user mode inside an environment made by __env_create_sys: its
-; pages 0..2 are the environment's pool (handles 4..6), page 3 is the
-; drivers'. ENVSYS copies it to 0100h of the environment's page 0 and starts
-; it with __env_enter_user.
+; 64 KB are the environment's pool (handles 4..7, mapper v3). ENVSYS copies
+; it to 0100h of the environment's page 0 and starts it with
+; __env_enter_user.
 ;
-; Every call goes through the real gate: CALL __env_syscall (vtable +15),
-; OUT (F2h),A, the exit on RET. After each one, `log` stores A, F, B, C, D, E,
+; Every call goes through the real gate: CALL ENV_GATE (FFFBh, where
+; enter_user has written OUT (F2h),A; the GATE register only accepts that
+; one), and back with the exit on RET. After each one, `log` stores A, F, B, C, D, E,
 ; H, L (8 bytes) at LOG and up, and ENVSYS checks them from the outside after
 ; the program has finished. IX points into the log across all the calls, so
 ; the log is only right if the gate keeps IX.
@@ -17,7 +18,7 @@
 ; Shaeon (Carlos Palmero), for the AlesteLX core.
 ; =============================================================================
 
-EXTERN __env_syscall
+defc __env_syscall = 0xFFFB    ; ENV_GATE (drivers/mmu/env.asm)
 
 defc LOG    = 0x3000            ; the log (page 0, private)
 defc MINFO  = 0x3800            ; MEM_INFO's buffer
@@ -101,16 +102,16 @@ cmp_ok:
     ld c, 0
     ld a, 0x05
     call sys
-    ; 12: PUT_PAGE page 2 (our stack) -> ERR_SELF_UNMAP
-    ld a, (h1)
-    ld b, a
-    ld c, 2
-    ld a, 0x05
-    call sys
-    ; 13: PUT_PAGE page 3 -> ERR_INVALID_PARAM
+    ; 12: PUT_PAGE page 3 (the gate and our stack) -> ERR_PINNED
     ld a, (h1)
     ld b, a
     ld c, 3
+    ld a, 0x05
+    call sys
+    ; 13: PUT_PAGE page 4 -> ERR_INVALID_PARAM
+    ld a, (h1)
+    ld b, a
+    ld c, 4
     ld a, 0x05
     call sys
     ; 14: MEM_INFO -> 10 bytes at MINFO

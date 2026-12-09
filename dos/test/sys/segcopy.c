@@ -357,7 +357,7 @@ int main(void) {
         return 1;
     }
     printf("segments %02X..%02X; %u kept below %02X; map %02X %02X %02X %02X slot %02X\n", seg[0], seg[NSEG - 1], nblk, LOW_OK,
-           inp(0xFC), inp(0xFD), inp(0xFE), inp(0xFF), inp(0xFA));
+           inp(0xEC), inp(0xED), inp(0xEE), inp(0xEF), inp(0xEB));
 
     t_example();
     t_cross();
