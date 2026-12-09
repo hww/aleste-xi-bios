@@ -8,6 +8,8 @@
 ;   0x0FE0..0x0FFF  Reserved Packet Bootloader (bootloader.asm)
 ; ============================================================================
 
+;.include "abi.inc"
+
 .include "vec_table.asm"
 
 .include "main_loop.asm"
