@@ -93,6 +93,48 @@ typedef struct {
     uint16_t _r[2];
 } GpuArgs;
 
+/* Прямой пакет запуска в 0x0FE0 для sh_math_scalar (16 байт) */
+typedef struct {
+    uint16_t op;         /* +0: код операции (OP_SMUL, OP_SDIV, OP_SINCOS...) */
+    int16_t  arg0;       /* +2: первый аргумент (или угол) */
+    int16_t  arg1;       /* +4: второй аргумент */
+    int16_t  arg2;       /* +6: третий аргумент (для MAC / CLAMP) */
+    uint16_t dst_bank;   /* +8: банк памяти, куда положить результат */
+    uint16_t dst_offset; /* +10: смещение в байтах (2 слова: res_lo, res_hi) */
+    uint16_t _pad[2];    /* +12..15: выравнивание */
+} ScalarMathArgs;
+
+/* Прямой пакет запуска в 0x0FE0 для sh_math_vec3 (16 байт) */
+typedef struct {
+    uint16_t op;         /* +0: VEC_ROT3, VEC_DOT3, VEC_CROSS3, VEC_PROJ3... */
+    uint16_t count;      /* +2: 1 вектор или N вершин подряд */
+    uint16_t src_bank;   /* +4: банк входных векторов (ax, ay, az, aw, bx, by, bz, bw) */
+    uint16_t src_offset; /* +6: смещение в байтах */
+    uint16_t dst_bank;   /* +8: банк результата (rx, ry, rz, rw) */
+    uint16_t dst_offset; /* +10: смещение в байтах */
+    uint16_t param0;     /* +12: доп. параметр (например, дистанция камеры для проекции) */
+    uint16_t _pad;
+} Vec3MathArgs;
+
+typedef struct {
+    uint16_t op;         /* +0: код операции (OP_VEC_*) */
+    uint16_t count;      /* +2: количество элементов N */
+    uint16_t a_bank;     /* +4: поток A — банк */
+    uint16_t a_offset;   /* +6: поток A — смещение в байтах */
+    int16_t  a_stride;   /* +8: поток A — шаг в байтах (например, 2 или sizeof(Entity)) */
+    uint16_t b_bank;     /* +10: поток B — банк */
+    uint16_t b_offset;   /* +12: поток B — смещение в байтах */
+    int16_t  b_stride;   /* +14: поток B — шаг в байтах */
+    uint16_t c_bank;     /* +16: поток C — банк */
+    uint16_t c_offset;   /* +18: поток C — смещение в байтах */
+    int16_t  c_stride;   /* +20: поток C — шаг в байтах */
+    uint16_t dst_bank;   /* +22: поток DST — банк */
+    uint16_t dst_offset; /* +24: поток DST — смещение в байтах */
+    int16_t  dst_stride; /* +26: поток DST — шаг в байтах */
+    int16_t  scalar;     /* +28: скалярная константа (для VEC_SCALE / VEC_CLAMP min) */
+    int16_t  scalar2;    /* +30: доп. скаляр (для VEC_CLAMP max / сдвига) */
+} MathJob;
+
 #pragma pack(pop)
 
 #endif /* P3D_ABI_H */

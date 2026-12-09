@@ -23,5 +23,8 @@
 #define SH_LINES            _SH_LINES
 #define SH_TRIANGLES        _SH_TRIANGLES
 #define SH_MATH             _SH_MATH
-
+#define SH_MATH_SCALAR      _SH_MATH_SCALAR
+#define SH_MATH_VEC3        _SH_MATH_VEC3
+#define SH_MATH_VEC3        _SH_MATH_VEC3
+#define SH_MATH_STREAM      _SH_MATH_STREAM
 #endif

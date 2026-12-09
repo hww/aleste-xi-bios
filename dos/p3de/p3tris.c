@@ -14,7 +14,7 @@
 #define TABLE_PAGE    0xC6
 #define FB_PAGE_0     0xC4
 #define FB_PAGE_1     0xC5
-#define MAX_LINES     128
+#define MAX_LINES     256
 #define MAX_TRIS      32
 
 #define MAP_WIN_ADDR  0x8000U
@@ -71,15 +71,46 @@ static const int8_t sin256[256] = {
 };
 
 /* 10 вершин 3D-истребителя Cobra Mk III */
+/*
 static const int8_t ship_vx[10] = {  0, -20,  20, -64,  64, -32,  32, -32,  32,  0 };
 static const int8_t ship_vy[10] = {  0,  -6,  -6,  -8,  -8,  10,  10, -12, -12, 14 };
 static const int8_t ship_vz[10] = { 56,  24,  24, -24, -24, -28, -28, -28, -28,  4 };
-
+*/
 /* 16 треугольных граней замкнутого корпуса (проверенный наружный обход против часовой стрелки) */
+/*
 static const uint8_t tri_v0[16]  = { 0, 0, 0, 1, 2, 9, 9, 9, 3, 4, 5, 5, 7, 3, 0, 0 };
 static const uint8_t tri_v1[16]  = { 2, 9, 1, 3, 9, 5, 3, 6, 7, 6, 7, 8, 8, 1, 7, 2 };
 static const uint8_t tri_v2[16]  = { 9, 1, 2, 5, 4, 6, 5, 4, 5, 8, 8, 6, 4, 7, 8, 7 };
 static const uint8_t tri_col[16] = {11,11, 4, 5, 5, 6, 5, 5, 3, 3, 9,10, 2, 3, 3, 3 };
+*/
+
+/* 15 вершин: 3 ряда по 5 точек (дают ровно 16 видимых треугольников) */
+static const int8_t ship_vx[15] = {
+    -32, -16,   0,  16,  32,   /* Верхний ряд (0..4) */
+    -32, -16,   0,  16,  32,   /* Средний ряд (5..9) */
+    -32, -16,   0,  16,  32    /* Нижний ряд (10..14) */
+};
+
+static const int8_t ship_vy[15] = {
+    -16, -16, -16, -16, -16,
+      0,   0,   0,   0,   0,
+     16,  16,  16,  16,  16
+};
+
+static const int8_t ship_vz[15] = {
+      0,   0,   0,   0,   0,
+      0,   0,   0,   0,   0,
+      0,   0,   0,   0,   0
+};
+
+/* 16 видимых треугольников (8 квадратов: 4 сверху, 4 снизу) */
+static const uint8_t tri_v0[16]  = {  0, 0,  1, 1,  2, 2,  3, 3,    5, 5,  6, 6,  7, 7,  8, 8 };
+static const uint8_t tri_v1[16]  = {  5, 6,  6, 7,  7, 8,  8, 9,   10,11, 11,12, 12,13, 13,14 };
+static const uint8_t tri_v2[16]  = {  6, 1,  7, 2,  8, 3,  9, 4,   11, 6, 12, 7, 13, 8, 14, 9 };
+static const uint8_t tri_col[16] = {  4,14, 11,15,  4,14, 11,15,   11,15,  4,14, 11,15,  4,14 };
+
+#define SHIP_VERTS (sizeof(ship_vx) / sizeof(ship_vx[0]))
+#define SHIP_TRIS  (sizeof(tri_v0)  / sizeof(tri_v0[0]))
 
 static uint8_t pkt_pool[64];
 static GpuShaderPacket *call_pkt;
@@ -205,11 +236,12 @@ int real_main(void) {
         }
     }
 
+    
     {
         uint16_t tick = 0;
         Line2D *lines = (Line2D *)(MAP_WIN_ADDR + 0x0100);
         Tri2D  *tris  = (Tri2D  *)(MAP_WIN_ADDR + 0x0600);
-        int16_t px[10], py[10];
+        int16_t px[SHIP_VERTS], py[SHIP_VERTS];
 
         while (1) {
             uint16_t n_lines = 0;
@@ -277,7 +309,7 @@ int real_main(void) {
                 int16_t sz = sin256[az], cz = sin256[(uint8_t)(az + 64)];
                 int16_t sway = sin256[tick & 255] >> 2;
 
-                for (i = 0; i < 10; i++) {
+                for (i = 0; i < SHIP_VERTS; i++) {
                     int16_t x = ship_vx[i], y = ship_vy[i], z = ship_vz[i];
                     int16_t x1 = (int16_t)((x * cz - y * sz) >> 7);
                     int16_t y1 = (int16_t)((x * sz + y * cz) >> 7);
@@ -291,7 +323,7 @@ int real_main(void) {
                     py[i] = 100 - (int16_t)(((int32_t)y3 * inv) >> 8);
                 }
 
-                for (i = 0; i < 16; i++) {
+                for (i = 0; i < SHIP_TRIS; i++) {
                     uint8_t v0 = tri_v0[i], v1 = tri_v1[i], v2 = tri_v2[i];
                     uint8_t c = tri_col[i];
 
@@ -299,20 +331,28 @@ int real_main(void) {
                     tris[n_tris].x1 = px[v1]; tris[n_tris].y1 = py[v1];
                     tris[n_tris].x2 = px[v2]; tris[n_tris].y2 = py[v2];
                     tris[n_tris].color = c;
+                    tris[n_tris].color = (uint8_t)(i + 1);
+                    
                     n_tris++;
 
                     if (n_lines + 3 <= MAX_LINES) {
                         lines[n_lines].x0 = px[v0]; lines[n_lines].y0 = py[v0];
                         lines[n_lines].x1 = px[v1]; lines[n_lines].y1 = py[v1];
-                        lines[n_lines].color = 14; n_lines++;
+                        lines[n_lines].color = 14; 
+                        lines[n_lines].color = (uint8_t)(i + 1);
+                        n_lines++;
 
                         lines[n_lines].x0 = px[v1]; lines[n_lines].y0 = py[v1];
                         lines[n_lines].x1 = px[v2]; lines[n_lines].y1 = py[v2];
-                        lines[n_lines].color = 14; n_lines++;
+                        lines[n_lines].color = 14; 
+                        lines[n_lines].color = (uint8_t)(i + 1);
+                        n_lines++;
 
                         lines[n_lines].x0 = px[v2]; lines[n_lines].y0 = py[v2];
                         lines[n_lines].x1 = px[v0]; lines[n_lines].y1 = py[v0];
-                        lines[n_lines].color = 14; n_lines++;
+                        lines[n_lines].color = 14;
+                        lines[n_lines].color = (uint8_t)(i + 1);
+                        n_lines++;
                     }
                 }
 

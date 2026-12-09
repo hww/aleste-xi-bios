@@ -36,6 +36,7 @@ GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
 SYS_COMS = test/sys/ENVTEST.COM test/sys/MMUTEST.COM test/sys/MEMTEST.COM test/sys/SEGCOPY.COM test/sys/ENVSYS.COM test/sys/DMAQTEST.COM test/sys/MAPTEST.COM test/sys/MAPTEST2.COM
 
 # Floppy Disk A (Bootable LX-DOS)
+# Floppy Disk A (Bootable LX-DOS)
 DISK_A_EXEC = \
 	test/FILETEST.COM test/HELLO.COM test/MODPLAY.COM test/MSXTEST.COM \
 	test/gfx/GFX8TEST.COM test/gfx/TUNNEL.COM test/gfx/VIEW.COM \
@@ -43,12 +44,11 @@ DISK_A_EXEC = \
 	test/gpu/GPUSPR.COM test/gpu/GPUTEST.COM \
 	test/mag/MAG.COM \
 	demo/GPUDEMO.COM demo/GPUDEMO2.COM \
-	p3de/P3DTEST.COM p3de/P3DUAL.COM p3de/P3LINES.COM p3de/P3TRIS.COM p3de/p3dual.bnk\
+	p3de/P3DTEST.COM p3de/P3DUAL.COM p3de/P3LINES.COM p3de/P3TRIS.COM p3de/P3MTEST.COM p3de/p3dual.bnk \
 	$(SYS_COMS) \
 	test/sys/FDCINT.COM test/sys/SYSTEST.COM test/sys/TIMTEST.COM test/sys/VBTEST.COM 
 
-
-DISK_A_MUSIC  = test/LXDEMO.MOD test/mag/songs/AXELF.STM
+DISK_A_MUSIC  = test/LXDEMO.MOD 
 DISK_A_IMAGES = test/gfx/img/EARTH.LXI test/gfx/img/MANDEL.LXI \
                 test/gfx/img/NEBULA.LXI test/gfx/img/RISE.LXI
 DISK_A_FILES  = disk/README.TXT $(DISK_A_EXEC) $(DISK_A_MUSIC) $(DISK_A_IMAGES)
@@ -177,3 +177,6 @@ clean:
 	$(MAKE) -C test/gpu clean
 	$(MAKE) -C test/mag clean
 	$(MAKE) -C p3de clean
+
+
+

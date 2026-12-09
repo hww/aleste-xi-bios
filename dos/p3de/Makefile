@@ -19,6 +19,7 @@ OUT_COM   := P3DTEST.COM
 DUAL_COM   := P3DUAL.COM
 LINES_COM  := P3LINES.COM
 TRIS_COM   := P3TRIS.COM
+MTEST_COM  := P3MTEST.COM
 
 P3PACK_DIR := ../../tools/p3pack
 P3PACK     := ../../build/p3pack
@@ -38,7 +39,7 @@ SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
 
 .PHONY: all clean assets dump dump-dual FORCE
 
-all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM)
+all: $(OUT_HEX) $(OUT_INC) $(OUT_VECH) $(OUT_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM) $(MTEST_COM)
 
 $(BUILD_DIR): ; mkdir -p $(BUILD_DIR)
 
@@ -63,25 +64,31 @@ $(SCENE_PNGS): $(GENASS)
 
 assets: $(DUAL_BNK)
 
-
 $(DUAL_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3dual.json
 	$(P3PACK) $(ASSETS_DIR)/p3dual.json
-
 
 dump: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
 
 -include $(DUAL_BNK).d
 
-$(LINES_COM): p3lines.c $(OUT_PKTH) $(OUT_VECH) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+INC_HDRS := $(wildcard ../../include/*.h ../../include/drivers/*.h) p3d_shaders.h p3d_math.h
+
+$(LINES_COM): p3lines.c $(OUT_PKTH) $(OUT_VECH) $(INC_HDRS) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+	rm -f pk_p3de.h p3de_vec.h
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3lines.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(LINES_COM) -create-app
 
-
-$(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+$(DUAL_COM): p3dual.c $(OUT_PKTH) $(OUT_VECH) $(DUAL_BNK) $(INC_HDRS) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+	rm -f pk_p3de.h p3de_vec.h
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I$(ASSETS_OUT) -I../../include p3dual.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(DUAL_COM) -create-app
 
-$(TRIS_COM): p3tris.c $(OUT_PKTH) $(OUT_VECH) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+$(TRIS_COM): p3tris.c $(OUT_PKTH) $(OUT_VECH) $(INC_HDRS) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+	rm -f pk_p3de.h p3de_vec.h
 	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3tris.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(TRIS_COM) -create-app
+
+$(MTEST_COM): p3mtest.c $(OUT_PKTH) $(OUT_VECH) $(INC_HDRS) ../../build/bios_abi.asm
+	rm -f pk_p3de.h p3de_vec.h
+	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3mtest.c ../../build/bios_abi.asm -o $(MTEST_COM) -create-app
 
 FORCE:
 
-clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM) *.def
+clean: ; rm -rf $(BUILD_DIR) $(ASSETS_OUT) $(OUT_COM) $(DUAL_COM) $(LINES_COM) $(TRIS_COM) $(MTEST_COM) *.def

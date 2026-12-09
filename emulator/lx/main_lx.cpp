@@ -250,6 +250,20 @@ static void save_ppm(const Machine& m, const std::string& path) {
     fclose(f);
 }
 
+#ifdef _WIN32
+static WNDPROC orig_wndproc = nullptr;
+static bool* p_quit = nullptr;
+
+static LRESULT CALLBACK custom_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE)) {
+        if (p_quit) *p_quit = true;
+        return 0;
+    }
+    return CallWindowProc(orig_wndproc, hwnd, msg, wp, lp);
+}
+#endif
+
+
 int main(int argc, char** argv) {
     std::string rom, dska, dskb, shot, pcm, save_a, cmos, tapef, rom520;
     bool cpc_mouse = false, amx_mouse = false;
@@ -393,7 +407,9 @@ int main(int argc, char** argv) {
         if (m.legacy()) m.dump_legacy();
         return 0;
     }
-
+#ifndef _WIN32
+    setenv("SDL_VIDEODRIVER", "wayland", 0); // Использовать нативный Wayland в WSLg вместо XWayland
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
 #ifdef _WIN32
     console_stdio();
@@ -402,7 +418,7 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
 #endif
     SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
-    SDL_Window* win = SDL_CreateWindow("Aleste LX", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        SDL_Window* win = SDL_CreateWindow("Aleste LX", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                        320 * scale, 240 * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     // la imagen siempre a 4:3; su tamano cambia con el modo (LX o 520EX/CPC)
@@ -473,16 +489,21 @@ int main(int argc, char** argv) {
     while (!quit) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) { quit = true; }
+            if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) {
+                quit = true;
+            }
 #ifdef _WIN32
             else if (e.type == SDL_SYSWMEVENT) { UINT msg = e.syswm.msg->msg.win.msg; WPARAM wp = e.syswm.msg->msg.win.wParam; if (msg == WM_NCLBUTTONDOWN) { set_grab(false); if (wp == HTCLOSE) quit = true; } else if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_CLOSE)) { quit = true; } }
-#endif
-            else if (e.type == SDL_WINDOWEVENT) {
+#endif            
+            if (quit) break; // Мгновенный выход без эмуляции кадра и ожидания VSync
+
+            if (e.type == SDL_WINDOWEVENT) {
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     set_grab(false);
                     mouse_btn = 0;
                 }
             }
+
             else if (e.type == SDL_DROPFILE) {
                 std::string f = e.drop.file;
                 std::string ext = f.size() > 4 ? f.substr(f.size() - 4) : "";
@@ -599,6 +620,8 @@ POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) 
         SDL_RenderCopy(ren, tex, nullptr, nullptr);
         SDL_RenderPresent(ren);
     }
+    SDL_HideWindow(win); // Окно пропадает мгновенно
+
     if (!shot.empty()) { m.render(); save_ppm(m, shot); }
     if (audio) SDL_CloseAudioDevice(audio);
     m.fdc.flush_all();

@@ -27,9 +27,9 @@ __SH_BITMAP:            JMP     sh_bitmap               ; 0x0031: BITMAP (layer 
 __SH_FLOOR:             JMP     sh_floor                ; 0x0032: FLOOR / Mode 7 (layer shader, called by sh_layers)
 __SH_DBG_LINE:          JMP     sh_dbg_line             ; 0x0033: DBG_LINE
 __SH_COPY_LIST:         JMP     sh_copy_list            ; 0x0034
-                        JMP     epilogue_done           ; 0x0035
-                        JMP     epilogue_done           ; 0x0036
-                        JMP     epilogue_done           ; 0x0037
+__SH_MATH_SCALAR:       JMP     sh_math_scalar          ; 0x0035
+__SH_MATH_VEC3:         JMP     sh_math_vec3            ; 0x0036
+__SH_MATH_STREAM:       JMP     sh_math_stream          ; 0x0037
                         JMP     epilogue_done           ; 0x0038
                         JMP     epilogue_done           ; 0x0039
                         JMP     epilogue_done           ; 0x003A

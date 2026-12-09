@@ -9,9 +9,11 @@
 ; ============================================================================
 
 .include "vec_table.asm"
+
 .include "main_loop.asm"
 .include "viewport.asm"
 .include "math.inc"
+
 .include "sh_clear.asm"
 .include "sh_copy.asm"
 .include "sh_copy_list.asm"
@@ -28,3 +30,7 @@
 .include "sh_calc_parallax.asm"
 .include "sh_lines.asm"
 .include "sh_triangles.asm"
+.include "sh_math_scalar.asm"
+.include "sh_math_vec3.asm"
+.include "sh_math_stream.asm"
+
