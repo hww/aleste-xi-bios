@@ -1,32 +1,30 @@
-; ============================================================================
-; sh_tilemap.asm — Shader ID 16: Full Tilemap Layer Renderer
-; ============================================================================
+; === FILE: gpu/sh_tilemap.asm ===
 sh_tilemap:
-        MOV     R24, SHADOW             ; сохраняем адрес возврата в sh_layers
+        MOV     R24, SHADOW             ; сохраняем адрес возврата в R24 (R31 не трогаем — в нём table_page!)
+
+        ; Читаем TableDesc тайлмапа (индекс в старшем байте R5)
         MOV     R0, R5
         SHR     R0, #8
         CALL    seek_table_desc
+        MOV     ZERO, DATA0             ; [0] kind
+        MOV     ZERO, DATA0             ; [1] flags
+        MOV     ZERO, DATA0             ; [2] count
+        MOV     R25, DATA0              ; [3] src_bank (банк карты)
+        MOV     R19, DATA0              ; [4] src_offset (байты)
+        MOV     R30, DATA0              ; [5] dst_bank (банк пикселей тайлов)
+        MOV     ZERO, DATA0             ; [6] dst_offset
+        MOV     R27, DATA0              ; [7] map_w
+        MOV     R28, DATA0              ; [8] map_h
+        MOV     ZERO, DATA0             ; [9] aux
+        MOV     R26, DATA0              ; [10] param0 = (l2h << 4) | l2w
+        MOV     R29, DATA0              ; [11] param1 = маска адреса тайла (0xFFC0)
 
-        MOV     ZERO, DATA0             ; +0: kind
-        MOV     ZERO, DATA0             ; +2: flags
-        MOV     ZERO, DATA0             ; +4: count
-        MOV     R25, DATA0              ; +6: src_bank (map_bank)
-        MOV     R19, DATA0              ; +8: src_offset (map byte offset)
-        MOV     R30, DATA0              ; +10: dst_bank (tile pixel bank)
-        MOV     ZERO, DATA0             ; +12: dst_offset
-        MOV     R27, DATA0              ; +14: w (map_w in tiles)
-        MOV     R28, DATA0              ; +16: h (map_h in tiles)
-        MOV     ZERO, DATA0             ; +18: aux
-        MOV     R26, DATA0              ; +20: param0 (log2_h:4 | log2_w:4)
-        MOV     R29, DATA0              ; +22: param1 (tile_mask)
+        SHR     R19, #1                 ; R19 = смещение карты в словах
 
-        SHR     R19, #1                 ; R19 = map word offset
-
-        ; Decode tile_w = 1 << log2_w (bits 3..0 of R26) -> R18
-        ; Decode tile_h = 1 << log2_h (bits 7..4 of R26) -> R20
+        ; Вычисляем tile_w (R18) и tile_h (R20) из param0 (R26)
         MOV     R1, R26
         MOV     R2, R1
-        AND     R2, #0x000F             ; log2_w
+        AND     R2, #0x000F
         LDI     R18, #1
         CMP     R2, #0
         JMP.EQ  tm_tw_ok
@@ -36,7 +34,7 @@ tm_tw_loop:
         JMP.NE  tm_tw_loop
 tm_tw_ok:
         SHR     R1, #4
-        AND     R1, #0x000F             ; log2_h
+        AND     R1, #0x000F
         LDI     R20, #1
         CMP     R1, #0
         JMP.EQ  tm_th_ok
@@ -45,39 +43,57 @@ tm_th_loop:
         SUB     R1, #1
         JMP.NE  tm_th_loop
 tm_th_ok:
-        ; Check if SHIFTS table is attached (low byte of R6 != 0xFF)
+
+        ; Проверяем наличие таблицы сдвигов (младший байт R6)
         MOV     R0, R6
         AND     R0, #0x00FF
         CMP     R0, #0x00FF
         JMP.EQ  tm_no_shifts
-
         CALL    seek_table_desc
-        MOV     ZERO, DATA0             ; +0: kind
-        MOV     ZERO, DATA0             ; +2: flags
-        MOV     ZERO, DATA0             ; +4: count
-        MOV     R22, DATA0              ; +6: src_bank (shifts_bank)
-        MOV     R21, DATA0              ; +8: src_offset (shifts byte offset)
-        SHR     R21, #1                 ; R21 = shifts word base
+        MOV     ZERO, DATA0
+        MOV     ZERO, DATA0
+        MOV     ZERO, DATA0
+        MOV     R22, DATA0              ; R22 = shift_bank
+        MOV     R21, DATA0              ; R21 = shift_offset
+        SHR     R21, #1
         JMP     tm_shifts_ok
 tm_no_shifts:
         LDI     R22, #0xFFFF
 tm_shifts_ok:
-        MOV     R31, R24                ; R31 не трогается в цикле тайлов
+        ; Все seek_table_desc завершены — теперь можно переложить адрес возврата в R31
+        MOV     R31, R24
 
+        ; Настраиваем канал 2 (пиксели тайлов) и шаги каналов ОДИН РАЗ на слой
         MOV     BANK, #4
-        LDI     R0, #0x0100
+        LDI     R0, #0x0100             ; 8 bpp линейный режим
         OR      R0, R30
         MOV     MODE_PAGE2, R0
         MOV     PITCH2, #0
+        MOV     MODE_PAGE0, R25         ; ставим канал 0 на банк карты
+        MOV     PITCH0, #0
 
         MOV     BANK, #1
+        MOV     DXI0, #1
+        MOV     DYI0, #0
+        MOV     DXF0, #0
+        MOV     DYF0, #0
         MOV     DXI1, #1
         MOV     DYI1, #0
         MOV     DXF1, #0
         MOV     DYF1, #0
+        MOV     DXI2, #1
+        MOV     DYI2, #0
+        MOV     DXF2, #0
+        MOV     DYF2, #0
 
-        ; Проверяем бит 0 в R25 (args.flags) или бите приоритета слоя R4 (0x0010),
-        ; а НЕ в R24 (где лежал адрес возврата SHADOW!)
+        ; LDI LOOP_TGT один раз на весь слой
+        LDI     R0, #tm_pix_loop
+        MOV     LOOP_TGT, R0
+
+        ; Кэш режима прозрачности в R2 (0xFFFF = не инициализирован)
+        LDI     R2, #0xFFFF
+
+        ; Фильтр приоритета (0x0000 = основной проход)
         TST     R25, #1
         JMP.EQ  tm_pass0
         LDI     R24, #0x0004
@@ -92,7 +108,6 @@ tm_start_y:
         AND     R6, R0
         MOV     R7, R12
         SUB     R7, R6
-
         MOV     R3, R9
         MOV     R1, R26
         SHR     R1, #4
@@ -106,12 +121,12 @@ tm_sy_shift:
 
 tm_row_loop:
         LDI     R0, #0x8000
-        TST     R7, R0             ; отрицательный Y (верхний край при скролле) не отбрасываем
+        TST     R7, R0
         JMP.NE  tm_row_in_bounds
         CMP     R7, R13
         JMP.GT  tm_exit
-tm_row_in_bounds:
 
+tm_row_in_bounds:
         MOV     R14, R3
         TST     R4, #0x0008
         JMP.EQ  tm_no_wrap_y
@@ -124,11 +139,13 @@ tm_no_wrap_y:
         JMP.LT  tm_next_row
         CMP     R14, R28
         JMP.GE  tm_next_row
+
 tm_y_ok:
         MOV     R15, R14
         MUL     R15, R27
         ADD     R15, R19
 
+        ; Таблица сдвигов читается 1 раз на полосу строк
         MOV     R23, R8
         CMP     R22, #-1
         JMP.EQ  tm_calc_x0
@@ -142,6 +159,8 @@ tm_y_ok:
         MOV     YI0, #0
         MOV     XI0, R0
         ADD     R23, DATA0
+        MOV     BANK, #4
+        MOV     MODE_PAGE0, R25
 
 tm_calc_x0:
         MOV     R0, R18
@@ -150,7 +169,6 @@ tm_calc_x0:
         AND     R1, R0
         MOV     R17, R10
         SUB     R17, R1
-
         MOV     R16, R23
         MOV     R1, R26
         AND     R1, #0x000F
@@ -167,8 +185,8 @@ tm_col_loop:
         JMP.NE  tm_col_in_bounds
         CMP     R17, R11
         JMP.GT  tm_next_row
-tm_col_in_bounds:
 
+tm_col_in_bounds:
         MOV     R6, R16
         TST     R4, #0x0004
         JMP.EQ  tm_no_wrap_x
@@ -181,9 +199,9 @@ tm_no_wrap_x:
         JMP.LT  tm_next_col
         CMP     R6, R27
         JMP.GE  tm_next_col
+
 tm_x_ok:
-        MOV     BANK, #4
-        MOV     MODE_PAGE0, R25
+        ; Читаем слово карты (MODE_PAGE0 уже стоит на R25!)
         MOV     BANK, #0
         MOV     YI0, #0
         MOV     R1, R15
@@ -192,7 +210,7 @@ tm_x_ok:
         MOV     R1, DATA0
 
         MOV     R6, R1
-        AND     R6, R29
+        AND     R6, R29                 ; R6 = смещение пикселей тайла
         CMP     R6, #0
         JMP.EQ  tm_next_col
 
@@ -201,58 +219,40 @@ tm_x_ok:
         CMP     R14, R24
         JMP.NE  tm_next_col
 
-        MOV     BANK, #3
-        TST     R1, #0x0008
-        JMP.NE  tm_opaque
+        ; Кэш режима прозрачности в R2
+        MOV     R14, R1
+        AND     R14, #0x0008
         TST     R4, #0x0002
-        JMP.NE  tm_opaque
+        JMP.EQ  tm_chk_cache
+        LDI     R14, #0x0008
+tm_chk_cache:
+        CMP     R14, R2
+        JMP.EQ  tm_draw_tile
+        MOV     R2, R14
+        MOV     BANK, #3
+        CMP     R2, #0
+        JMP.NE  tm_set_opaque
         MOV     KEY1, #0
         LDI     ALU_CTL1, #0x0800
-        JMP     tm_pen_ok
-tm_opaque:
-        MOV     ALU_CTL1, #0x0000
-tm_pen_ok:
-        MOV     BANK, #1
-        LDI     R14, #1
-        TST     R1, #0x0001
-        JMP.EQ  tm_stepx_ok
-        LDI     R14, #-1
-        ADD     R6, R18
-        SUB     R6, #1
-tm_stepx_ok:
-        MOV     DXI2, R14
-        MOV     DYI2, #0
-        MOV     DXF2, #0
-        MOV     DYF2, #0
+        JMP     tm_draw_tile
+tm_set_opaque:
+        LDI     ALU_CTL1, #0x0000
 
-        MOV     R2, R18
-        TST     R1, #0x0002
-        JMP.EQ  tm_stepy_ok
-        MOV     R14, R20
-        SUB     R14, #1
-        MUL     R14, R18
-        ADD     R6, R14
-        LDI     R2, #0
-        SUB     R2, R18
-tm_stepy_ok:
-        LDI     R14, #tm_pix_loop
-        MOV     LOOP_TGT, R14
+tm_draw_tile:
+        MOV     BANK, #0
         MOV     R1, R20
         MOV     R14, R7
-
 tm_tile_y:
-        MOV     BANK, #0
         MOV     XI2, R6
         MOV     YI2, #0
         MOV     XI1, R17
         MOV     YI1, R14
         MOV     LOOP_CNT, R18
-
 tm_pix_loop:
         MOV     R0, DATA2
-        L MOV   DATA1, R0
+      L MOV     DATA1, R0
 
-        ADD     R6, R2
+        ADD     R6, R18
         ADD     R14, #1
         SUB     R1, #1
         JMP.NE  tm_tile_y
