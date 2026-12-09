@@ -76,7 +76,9 @@ tm_shifts_ok:
         MOV     DXF1, #0
         MOV     DYF1, #0
 
-        TST     R24, #1
+        ; Проверяем бит 0 в R25 (args.flags) или бите приоритета слоя R4 (0x0010),
+        ; а НЕ в R24 (где лежал адрес возврата SHADOW!)
+        TST     R25, #1
         JMP.EQ  tm_pass0
         LDI     R24, #0x0004
         JMP     tm_start_y
@@ -193,7 +195,6 @@ tm_x_ok:
         AND     R6, R29
         CMP     R6, #0
         JMP.EQ  tm_next_col
-        SHR     R6, #1
 
         MOV     R14, R1
         AND     R14, #0x0004

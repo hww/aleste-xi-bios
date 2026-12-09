@@ -68,7 +68,7 @@ $(DUAL_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3dual.json
 	$(P3PACK) $(ASSETS_DIR)/p3dual.json
 
 
-dump-dual: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
+dump: $(DUAL_BNK) ; $(P3PACK) --dump $(DUAL_BNK)
 
 -include $(DUAL_BNK).d
 

@@ -17,8 +17,6 @@
 .include "sh_copy_list.asm"
 .include "sh_layers.asm"
 .include "sh_sprites.asm"
-.include "sh_lines.asm"
-.include "sh_triangles.asm"
 
 .include "sh_text.asm"
 .include "sh_particles.asm"
@@ -28,3 +26,5 @@
 .include "sh_blend_lut.asm"
 .include "sh_dbg.asm"
 .include "sh_calc_parallax.asm"
+.include "sh_lines.asm"
+.include "sh_triangles.asm"

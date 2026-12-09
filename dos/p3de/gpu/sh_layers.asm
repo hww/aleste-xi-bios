@@ -55,7 +55,7 @@ layers_loop:
 
         CALL    setup_viewport_ch1
         CALL    layer_trampoline
-        MOV     SHADOW, R18
+ ;;CLAUDE!       MOV     SHADOW, R18
 
         ; Восстанавливаем GpuArgs (R21, R22, R23, R31) из ROM 0x0FE0 после дочернего шейдера
         CALL    prologue_args
