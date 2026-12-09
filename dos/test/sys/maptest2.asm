@@ -1,4 +1,6 @@
 ; maptest2.asm - MAPTEST2.COM: verification of stack and target code map on RET exit
+; Mapper v3 (hww, 9-12-2026): the supervisor's set is EBh/ECh-EFh, the user's
+; FBh/FCh-FFh; GATE stays 0000h (OUT (F2h),A from anywhere).
 BDOS    equ 5
 T       equ 7F10h
 
@@ -8,24 +10,31 @@ T       equ 7F10h
         call BDOS
 
         di
-        in a, (0E9h)
+        in a, (0EDh)           ; mapper v3: the supervisor's page 1 ...
         ld (sv_e9), a
-        in a, (0FBh)
-        ld (sv_fb), a
+        ld hl, sv_umap         ; ... and the user's set (FBh-FFh)
+        ld c, 0FBh
+sv_lp:  in a, (c)
+        ld (hl), a
+        inc hl
+        inc c
+        jr nz, sv_lp
         in a, (0F0h)
         ld (sv_f0), a
 
         ld a, 41h              ; user page 1: slot 2, bank 41h
-        out (0E9h), a
+        out (0EDh), a
         ld a, 0FBh             ; view via supervisor page 1
-        out (0FAh), a
+        out (0EBh), a
         ld hl, ucode
         ld de, T
         ld bc, img_len
         ldir
 
         ld a, 0FFh
-        out (0FAh), a
+        out (0EBh), a
+        ld a, (sv_e9)
+        out (0EDh), a
         ld hl, scode           ; supervisor copy (TPA)
         ld de, T
         ld bc, img_len
@@ -33,6 +42,14 @@ T       equ 7F10h
 
         ld a, 0FBh             ; user: page 1 in slot 2, rest slot 3
         out (0FBh), a
+        in a, (0ECh)           ; mapper v3: its own set; pages 0, 2, 3 as ours
+        out (0FCh), a
+        ld a, 41h
+        out (0FDh), a
+        in a, (0EEh)
+        out (0FEh), a
+        in a, (0EFh)
+        out (0FFh), a
         ld (ksp), sp
         ld sp, T + 30h         ; 7F40h
         ld b, 0
@@ -44,10 +61,13 @@ back:   ld sp, (ksp)           ; back in supervisor
         ld (rb), a
         ld a, (sv_f0)
         out (0F0h), a
-        ld a, (sv_fb)
-        out (0FBh), a
-        ld a, (sv_e9)
-        out (0E9h), a
+        ld hl, sv_umap         ; the user's set as it was
+        ld c, 0FBh
+rs_lp:  ld a, (hl)
+        out (c), a
+        inc hl
+        inc c
+        jr nz, rs_lp
         ei
 
         ld a, (rb)
@@ -118,5 +138,5 @@ m_end:     db "=== DONE ===", 13, 10, "$"
 ksp:     dw 0
 rb:      db 0
 sv_e9:   db 0
-sv_fb:   db 0
+sv_umap: ds 5
 sv_f0:   db 0

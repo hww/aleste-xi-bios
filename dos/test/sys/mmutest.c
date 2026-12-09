@@ -46,9 +46,9 @@ extern void _mmu_get_sys_ctx;
 #define A_IS_ACTIVE   ((uint16_t)&_mmu_is_ctx_active)
 #define A_SYS_CTX     ((uint16_t)&_mmu_get_sys_ctx)
 
-#define PORT_SUP_SLOT 0xFA
-#define PORT_WIN0     0xFC
-#define PORT_WIN1     0xFD
+#define PORT_SUP_SLOT 0xEB     /* mapper v3: the supervisor's set */
+#define PORT_WIN0     0xEC
+#define PORT_WIN1     0xED
 #define SEG_X         0x40
 #define SEG_Y         0x41
 #define WIN1          ((volatile uint8_t *)0x4000)
@@ -136,10 +136,10 @@ static void t_shadow(void) {
     uint8_t w;
     group("get_context / get_page vs hardware");
     get_ctx(&cur);
-    check_eq(cur.slot, inp(PORT_SUP_SLOT), "context slot vs port FA");
+    check_eq(cur.slot, inp(PORT_SUP_SLOT), "context slot vs port EB");
     for (w = 0; w < 4; w++) {
-        check_eq(cur.page[w], inp(PORT_WIN0 + w), "context page vs port FC+w");
-        check_eq(get_page(w), inp(PORT_WIN0 + w), "get_page vs port FC+w");
+        check_eq(cur.page[w], inp(PORT_WIN0 + w), "context page vs port EC+w");
+        check_eq(get_page(w), inp(PORT_WIN0 + w), "get_page vs port EC+w");
     }
     r_a = 4;
     check(abi_call(A_GET_PAGE) == 1, "get_page(4) fails");
@@ -235,7 +235,7 @@ static void t_context(void) {
     check(same(0x77), "Y data visible");
 
     /* the map changed outside the HAL: the HAL must notice */
-    outp(0xE0 | (((cur.slot >> 2) & 3) << 2) | 1, SEG_X);   /* window 1's slot */
+    outp(PORT_WIN1, SEG_X);                                  /* mapper v3: one register per window */
     check_eq(get_page(1), SEG_X, "get_page sees a direct OUT");
     check(is_active(&cy) == 0, "Y no longer active after a direct OUT");
 

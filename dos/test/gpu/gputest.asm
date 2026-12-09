@@ -21,22 +21,22 @@ DSTBANK  equ 00h               ; el destino: slot 2, banco 0 = 800000h
         ld c, 9
         call BDOS
         di
-        in a, (0E9h)
+        in a, (0EDh)
         ld (sv_e9), a
-        in a, (0FAh)
+        in a, (0EBh)
         ld (sv_fa), a
         in a, (PAGE)
         ld (sv_page), a
         ld a, 0FBh             ; pagina 1 del supervisor -> slot 2
-        out (0FAh), a
+        out (0EBh), a
         ld a, PKBANK           ; el paquete en 940000h
-        out (0E9h), a
+        out (0EDh), a
         ld hl, packet
         ld de, 4000h
         ld bc, packet_end - packet
         ldir
         ld a, DSTBANK          ; el destino a 0, la marca en 800100h
-        out (0E9h), a
+        out (0EDh), a
         ld hl, 4000h
         ld de, 4001h
         ld bc, 0FFh
@@ -80,9 +80,9 @@ chk:    ld a, (hl)
         ld a, 1
         ld (ok), a
 bad:    ld a, (sv_e9)
-        out (0E9h), a
+        out (0EDh), a
         ld a, (sv_fa)
-        out (0FAh), a
+        out (0EBh), a
         ei
         ld de, m_status
         ld c, 9

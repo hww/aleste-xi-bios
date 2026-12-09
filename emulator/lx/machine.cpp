@@ -73,7 +73,8 @@ bool Machine::load_rom520(const std::string& path) {
 void Machine::reset() {
     mmu_control = 0x13; mmu_page = 0; mmu_clock = 2;
     slot_super = 0xFF; slot_user = 0xFF;
-    memset(bank, 0, sizeof(bank));
+    for (int i = 0; i < 4; i++) bank[i] = bank[4 + i] = (uint8_t)i;   // C00000h
+    mmu_gate = 0; last_m1 = 0; int_ack = false;
     supervisor = true; exit_pending = false; int_hold = false;
     pic_pending = pic_enable = pic_repeat = pic_insvc = 0; pic_vector = 0xFF; irq_lines = irq_prev = 0;
     for (auto& q : pic_prio) q = 0;
@@ -107,7 +108,7 @@ uint8_t Machine::cur_slot(int page) const {
 uint32_t Machine::translate(uint16_t addr) const {
     int page = addr >> 14;
     uint8_t slot = cur_slot(page);
-    return ((uint32_t)slot << 22) | ((uint32_t)bank[slot * 4 + page] << 14) | (addr & 0x3FFF);
+    return ((uint32_t)slot << 22) | ((uint32_t)bank[(supervisor ? 0 : 4) + page] << 14) | (addr & 0x3FFF);
 }
 
 uint8_t Machine::mread(uint16_t addr, int m1) {
@@ -117,15 +118,18 @@ uint8_t Machine::mread(uint16_t addr, int m1) {
         if (m1 && exit_pending) { supervisor = false; exit_pending = false; int_hold = false; }
         return mem[leg_translate(addr, false)];
     }
-    // Como mmu_native.sv. La entrada por una trampa (M1 de 0038h/0066h, bit 2)
-    // se registra en el M1, cuando la direccion de ese codigo de operacion ya ha
-    // salido: el codigo de operacion se lee con el mapa anterior; sus operandos,
-    // la pila y lo que sigue, con el nuevo.
-    uint32_t p = translate(addr);
+    // Como mmu_native.sv (mapper v3). Interrupcion en modo usuario: tras el
+    // INTA (z80ex_int, que ya ha guardado el PC con el mapa del usuario), el
+    // M1 del vector se lee ya con el mapa del supervisor. NMI: el M1 de 0066h,
+    // igual. Un salto del usuario a 0038h no es una interrupcion.
     if (m1) {
-        bool trap = (mmu_control & 0x04) && (addr == 0x0038 || addr == 0x0066);
-        if (!supervisor && trap) { supervisor = true; exit_pending = false; }
+        if (!supervisor && (int_ack || ((mmu_control & 0x04) && addr == 0x0066))) {
+            supervisor = true; exit_pending = false;
+        }
+        int_ack = false;
+        last_m1 = addr;
     }
+    uint32_t p = translate(addr);
     uint8_t v = p >= 0xFF0000 ? 0xFF : mem[p];          // MMIO no se ve como memoria
     // Salida del supervisor en el RET (propuesta de hww): OUT (F0h) con el bit
     // 0 a 0 solo la arma; sale en el M1 que lee un C9. Ese codigo de operacion
@@ -146,12 +150,13 @@ uint8_t Machine::mmu_read(uint8_t r, uint16_t) {
     case 0xF0: return (mmu_control & ~0x08) | (int_hold ? 0x08 : 0);   // bit 3: el bloqueo
     case 0xF1: return mmu_page;
     case 0xF3: return mmu_clock;
-    case 0xFA: return slot_super;
+    case 0xE8: return mmu_gate & 0xFF;
+    case 0xE9: return mmu_gate >> 8;
+    case 0xEB: return slot_super;
+    case 0xEC: case 0xED: case 0xEE: case 0xEF: return bank[r & 3];
     case 0xFB: return slot_user;
-    case 0xFC: case 0xFD: case 0xFE: case 0xFF: { int pg = r & 3; return bank[cur_slot(pg) * 4 + pg]; }
-    default:
-        if (r >= 0xE0 && r <= 0xEF) return bank[r & 15];
-        return 0xFF;
+    case 0xFC: case 0xFD: case 0xFE: case 0xFF: return bank[4 + (r & 3)];
+    default: return 0xFF;
     }
 }
 
@@ -166,13 +171,14 @@ void Machine::mmu_write(uint8_t r, uint8_t v) {
             int_hold = (v & 0x08) != 0;                   // el nucleo lo quita con el bit 3 a 0
         break;
     case 0xF1: mmu_page = v & 0x7F; break;
-    case 0xF2: if (!supervisor) int_hold = true; supervisor = true; break;  // llamada al sistema
     case 0xF3: mmu_clock = v; break;
-    case 0xFA: slot_super = v; break;
+    case 0xE8: mmu_gate = (mmu_gate & 0xFF00) | v; break;
+    case 0xE9: mmu_gate = (mmu_gate & 0x00FF) | (v << 8); break;
+    case 0xEB: slot_super = v; break;
+    case 0xEC: case 0xED: case 0xEE: case 0xEF: bank[r & 3] = v; break;
     case 0xFB: slot_user = v; break;
-    case 0xFC: case 0xFD: case 0xFE: case 0xFF: { int pg = r & 3; bank[cur_slot(pg) * 4 + pg] = v; break; }
-    default:
-        if (r >= 0xE0 && r <= 0xEF) bank[r & 15] = v;
+    case 0xFC: case 0xFD: case 0xFE: case 0xFF: bank[4 + (r & 3)] = v; break;
+    default: break;
     }
 }
 
@@ -180,6 +186,7 @@ uint8_t Machine::pread(uint16_t port) {
     if (legacy()) return leg_pread(port);
     uint8_t p = port & 0xFF;
     if (p >= 0xF4 && p <= 0xF7) return tmr_read(p);     // temporizador: tambien con el bloqueo
+    if (p >= 0xE0) return mmu_read(p, port);            // la MMU se lee tambien con el bloqueo (sin efectos)
     if (!supervisor && (mmu_control & 0x10)) return 0xFF;
     if (p < 0x80) return mmio_read(0xFF0000 + mmu_page * 128 + p);
     if (p >= 0xE0) return mmu_read(p, port);
@@ -191,7 +198,11 @@ void Machine::pwrite(uint16_t port, uint8_t v) {
     uint8_t p = port & 0xFF;
     // llamada al sistema: antes del bloqueo de puertos del usuario, como en
     // mmu_native.sv (OUT (F2h),A entra al supervisor aunque esten bloqueados)
-    if (p == 0xF2) { if (!supervisor) int_hold = true; supervisor = true; return; }  // con bloqueo
+    // Solo desde el OUT que esta en GATE (GATE = 0: desde cualquier sitio).
+    if (p == 0xF2) {
+        if (!supervisor && (mmu_gate == 0 || last_m1 == mmu_gate)) { int_hold = true; supervisor = true; exit_pending = false; }
+        return;
+    }
     if (p >= 0xF4 && p <= 0xF7) { tmr_write(p, v); return; }   // solo el supervisor
     if (!supervisor && (mmu_control & 0x10)) return;
     if (p < 0x80) mmio_write(0xFF0000 + mmu_page * 128 + p, v);
@@ -699,7 +710,10 @@ int Machine::step() {
         leg_since += t;
     } else {
         pic_update();
-        if (pic_eligible() && !int_hold && !tmr_window && z80ex_int_possible(cpu)) t = z80ex_int(cpu);
+        if (pic_eligible() && !int_hold && !tmr_window && z80ex_int_possible(cpu)) {
+            t = z80ex_int(cpu);
+            if (t > 0 && !supervisor && (mmu_control & 0x04)) int_ack = true;   // el vector, ya en supervisor
+        }
         else t = z80ex_step(cpu);
         if (t <= 0) t = 4;
         gpu.tick(t);                                    // GPU a 54 MHz: 3 ciclos por cada uno del Z80

@@ -125,7 +125,7 @@ frame:  ld e, 0FFh
         call gpu_wait           ; el cuadro anterior ya acabo
         call map_in
         ld a, PKBANK
-        out (0E9h), a
+        out (0EDh), a
         ld hl, lvl              ; anchos y picos a 942000h
         ld de, DATA
         ld bc, 16
@@ -448,21 +448,21 @@ d2a:    inc b
 
 ; ---- GPU
 map_in: di                      ; pagina 1 del supervisor -> slot 2
-        in a, (0E9h)
+        in a, (0EDh)
         ld (sv_e9), a
-        in a, (0FAh)
+        in a, (0EBh)
         ld (sv_fa), a
         in a, (PAGE)
         ld (sv_page), a
         ld a, 0FBh
-        out (0FAh), a
+        out (0EBh), a
         ret
 map_out: ld a, (sv_page)
         out (PAGE), a
         ld a, (sv_e9)
-        out (0E9h), a
+        out (0EDh), a
         ld a, (sv_fa)
-        out (0FAh), a
+        out (0EBh), a
         ei
         ret
 gpu_start:                      ; HL = desplazamiento del paquete en 940000h
@@ -501,7 +501,7 @@ gw2:    pop af
 stars_init:
         call map_in
         ld a, PKBANK
-        out (0E9h), a
+        out (0EDh), a
         ld hl, pk_frame
         ld de, 4000h
         ld bc, pk_frame_end - pk_frame

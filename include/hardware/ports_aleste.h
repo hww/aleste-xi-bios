@@ -24,12 +24,21 @@ extern "C" {
 #define MMU_PORT_MMIO_PAGE     0xF1U    // Выбор страницы MMIO
 #define MMU_PORT_SYSCALL       0xF2U    // Системный вызов
 #define MMU_PORT_CLOCK_CTRL    0xF3U    // Управление частотой CPU
-#define MMU_PORT_SUPER_SLOT    0xF9U    // Активный слот для Supervisor
-#define MMU_PORT_USER_SLOT     0xFBU    // Активный слот для User
-#define MMU_PORT_BANK_0        0xFCU    // Банк для окна 0 (0000-3FFF)
-#define MMU_PORT_BANK_1        0xFDU    // Банк для окна 1 (4000-7FFF)
-#define MMU_PORT_BANK_2        0xFEU    // Банк для окна 2 (8000-BFFF)
-#define MMU_PORT_BANK_3        0xFFU    // Банк для окна 3 (C000-FFFF)
+// Mapper v3 (hww, 9-12-2026): one set per mode, A4 picks the set.
+// The BIOS runs in supervisor mode, so MMU_PORT_BANK_n is ITS set (ECh-EFh);
+// the user's set is MMU_PORT_USER_BANK_n (FCh-FFh).
+#define MMU_PORT_GATE_LO       0xE8U    // GATE: OUT (F2h),A only counts from here
+#define MMU_PORT_GATE_HI       0xE9U    // (0000h: from anywhere)
+#define MMU_PORT_SUPER_SLOT    0xEBU    // SLOT_SUPER
+#define MMU_PORT_BANK_0        0xECU    // SUPER_MAPPER_0 (0000-3FFF)
+#define MMU_PORT_BANK_1        0xEDU    // SUPER_MAPPER_1 (4000-7FFF)
+#define MMU_PORT_BANK_2        0xEEU    // SUPER_MAPPER_2 (8000-BFFF)
+#define MMU_PORT_BANK_3        0xEFU    // SUPER_MAPPER_3 (C000-FFFF)
+#define MMU_PORT_USER_SLOT     0xFBU    // SLOT_USER
+#define MMU_PORT_USER_BANK_0   0xFCU    // USER_MAPPER_0..3 (MSX-compatible)
+#define MMU_PORT_USER_BANK_1   0xFDU
+#define MMU_PORT_USER_BANK_2   0xFEU
+#define MMU_PORT_USER_BANK_3   0xFFU
 
 // ==================== ЗНАЧЕНИЯ ДЛЯ MMU_PORT_CTRL ====================
 

@@ -11,7 +11,7 @@ include "../../inc/hardware/memmap.inc"
 
 ; ---- Константы драйвера ----
 defc VRAM_BASE      = 0x8000     ; Базовый адрес VRAM
-defc MMU_SLOT2_CTL  = 0xFE       ; MMU: banco de la ventana 2 (8000-BFFF)
+defc MMU_SLOT2_CTL  = 0xEE       ; MMU: banco de la ventana 2 (8000-BFFF), juego del supervisor (mapper v3)
 defc VRAM_PAGE      = MM_TEXT_SEG ; Номер страницы VRAM (FD0000h)
 defc SCREEN_WIDTH   = 640
 defc SCREEN_HEIGHT  = 200

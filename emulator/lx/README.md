@@ -11,7 +11,8 @@ Native video follows mc6845mod.sv: 1, 2, 4 and 8 bits per pixel, CPC-style
 or linear addressing (R20) and 2 to 16 bytes per character (R21); the
 320x200x256 mode (8 bpp linear) matches the core pixel for pixel.
 
-Emulated: 16 MB of physical memory, native MMU (slots, banks, E0h-FFh,
+Emulated: 16 MB of physical memory, native MMU (mapper v3: a slot and four
+banks per mode, EBh/ECh-EFh and FBh/FCh-FFh, GATE at E8h-E9h,
 supervisor/user, syscall, traps), PIC v2 (CLAIM/COMPLETE, priorities) and
 the system timer rev 6 (16-bit RT at 1 MHz and a comparator at F4h-F6h), MC146818 clock (PC time), palette and CRTC with the LX extended registers (linear 1/2/4 bpp
 modes), DMA/blitter, the LX-GPU (MMIO page 3, PIC line 5; the C++ model of

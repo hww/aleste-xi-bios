@@ -22,15 +22,19 @@
 ; (leido con el mapa del supervisor) y el RET toma la vuelta de la pila del
 ; usuario con el mapa del usuario. Ni DI ni EI.
 ;
-; Interrupciones en modo usuario: entran por la trampa de 0038h (el mismo JP en
-; las dos paginas 0: el codigo de operacion de ese M1 sale del mapa del
-; usuario). La rutina no toca la pila del usuario: guarda su SP, usa su propia
+; Interrupciones en modo usuario: la MMU lee el vector (0038h) ya con el mapa
+; del supervisor (mapper v3), asi que entran por el JP de la pagina 0 del
+; nucleo. La rutina no toca la pila del usuario: guarda su SP, usa su propia
 ; pila, y vuelve con la misma salida en el RET.
+;
+; Mapper v3 (hww, 9-12-2026): cada modo tiene su juego de registros (el
+; supervisor EBh/ECh-EFh, el usuario FBh/FCh-FFh) y GATE (E8h-E9h) = WRAP:
+; la MMU solo acepta el OUT (F2h),A que esta en WRAP.
 ;
 ;   pagina  supervisor (el nucleo)          usuario
 ;   0       slot 3, TPA (este programa)     slot 2, banco 40h: privada (su programa)
 ;   1       slot 3, TPA (salto, sus pilas)  slot 2, banco 41h: privada (WRAP, su pila)
-;   2-3     slot 3 (TPA, drivers), igual en los dos
+;   2-3     slot 3 (TPA, drivers): el usuario pone los mismos bancos que el nucleo
 ;
 ; Funciones: 0 terminar, 1 imprimir el caracter de E, 2 HL + 1, 3 nula.
 ; El programa de usuario comprueba resultados y errores, escribe en su pagina
@@ -57,12 +61,19 @@ start:  ld de, m_banner
         ld c, 9
         call BDOS
         ; ---- lo que se toca, para dejarlo igual
-        in a, (0E8h)
-        ld (sv_e8), a
+        in a, (0EDh)           ; la pagina 1 del nucleo (la ventana)
+        ld (sv_ed), a
+        in a, (0E8h)           ; GATE
+        ld (sv_gate), a
         in a, (0E9h)
-        ld (sv_e9), a
-        in a, (0FBh)
-        ld (sv_fb), a
+        ld (sv_gate + 1), a
+        ld hl, sv_umap         ; el juego del usuario: FBh-FFh
+        ld c, 0FBh
+sv_lp:  in a, (c)
+        ld (hl), a
+        inc hl
+        inc c
+        jr nz, sv_lp
         in a, (0F0h)
         ld (sv_f0), a
         di
@@ -76,10 +87,9 @@ start:  ld de, m_banner
         ld (0039h), hl
         ; ---- la memoria del usuario, por la ventana 1 del nucleo
         ld a, UBANK0
-        out (0E8h), a          ; slot 2, pagina 0
-        out (0E9h), a          ; (de paso) slot 2, pagina 1 -> banco 40h
-        ld a, 0FBh             ; pagina 1 del supervisor -> slot 2
-        out (0FAh), a
+        out (0EDh), a          ; pagina 1 del supervisor -> banco 40h
+        ld a, 0FBh             ; ... del slot 2
+        out (0EBh), a
         ld hl, 4000h           ; su pagina cero, limpia
         ld de, 4001h
         ld bc, 0FFh
@@ -94,7 +104,7 @@ start:  ld de, m_banner
         ld bc, uimg_end - uimg
         ldir
         ld a, UBANK1           ; su pagina 1: el dato privado a 0, WRAP, su pila
-        out (0E9h), a
+        out (0EDh), a
         xor a
         ld (4000h), a
         ld a, 0D3h             ; 7F00h: OUT (F2h),A
@@ -104,7 +114,9 @@ start:  ld de, m_banner
         ld hl, 0100h           ; en su pila, la vuelta al arrancar: 0100h
         ld (USTACK - 2), hl
         ld a, 0FFh             ; el nucleo, otra vez todo en el slot 3
-        out (0FAh), a
+        out (0EBh), a
+        ld a, (sv_ed)
+        out (0EDh), a
         xor a
         ld (4000h), a          ; el 4000h del nucleo (TPA) a 0
         ld (SHARED), a
@@ -114,6 +126,18 @@ start:  ld de, m_banner
         ld (WRAP + 3), hl
         ld a, 0FAh             ; usuario: paginas 0-1 slot 2, 2-3 slot 3
         out (0FBh), a
+        ld a, UBANK0
+        out (0FCh), a
+        ld a, UBANK1
+        out (0FDh), a
+        in a, (0EEh)           ; paginas 2-3: las mismas que el nucleo
+        out (0FEh), a
+        in a, (0EFh)
+        out (0FFh), a
+        ld a, WRAP % 256       ; GATE = WRAP
+        out (0E8h), a
+        ld a, WRAP / 256
+        out (0E9h), a
         ; ---- interrupciones durante la prueba
         in a, (0F1h)
         ld (sv_page), a
@@ -227,8 +251,17 @@ orig_isr:
 finish: di
         ld a, (sv_f0)          ; supervisor, sin trampas
         out (0F0h), a
-        ld a, (sv_fb)
-        out (0FBh), a
+        ld hl, sv_umap         ; el juego del usuario y GATE, como estaban
+        ld c, 0FBh
+rs_lp:  ld a, (hl)
+        out (c), a
+        inc hl
+        inc c
+        jr nz, rs_lp
+        ld a, (sv_gate)
+        out (0E8h), a
+        ld a, (sv_gate + 1)
+        out (0E9h), a
         xor a                  ; la linea 2 del PIC como estaba
         out (0F1h), a
         if VBLANK
@@ -244,17 +277,15 @@ fin_vb:
         ld a, (4000h)          ; el 4000h del nucleo: debe seguir a 0
         ld (k4000), a
         ld a, UBANK1           ; el 4000h del usuario: 5Ah
-        out (0E9h), a
+        out (0EDh), a
         ld a, 0FBh
-        out (0FAh), a
+        out (0EBh), a
         ld a, (4000h)
         ld (u4000), a
         ld a, 0FFh
-        out (0FAh), a
-        ld a, (sv_e8)
-        out (0E8h), a
-        ld a, (sv_e9)
-        out (0E9h), a
+        out (0EBh), a
+        ld a, (sv_ed)
+        out (0EDh), a
         ld hl, orig_isr
         ld de, 0038h
         ld bc, 3
@@ -401,9 +432,9 @@ fn_s:     db 0
 ksp:      dw 0
 isr_usp:  dw 0
 a_hl:     dw 0
-sv_e8:    db 0
-sv_e9:    db 0
-sv_fb:    db 0
+sv_ed:    db 0
+sv_gate:  dw 0
+sv_umap:  ds 5
 sv_f0:    db 0
 sv_mask:  db 0
 sv_page:  db 0

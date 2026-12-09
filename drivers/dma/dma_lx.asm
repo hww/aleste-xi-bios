@@ -8,8 +8,8 @@ include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
 defc PORT_MMIO_PAGE     = 0xF1
-defc PORT_SUPER_SLOT    = 0xFA
-defc PORT_BANK_BASE     = 0xE0
+defc PORT_SUPER_SLOT    = 0xEB      ; mapper v3: SLOT_SUPER
+defc PORT_BANK_BASE     = 0xEC      ; SUPER_MAPPER_0..3 (one per page)
 defc DMA_PAGE           = 6
 defc DMA_CTRL           = 0x00
 defc DMA_STATUS         = 0x01
@@ -190,12 +190,7 @@ ph_got:
     rlca
     rlca
     and 0x03
-    ld c, a
-    ld a, d
-    add a, a
-    add a, a
-    or c
-    or PORT_BANK_BASE
+    or PORT_BANK_BASE           ; A = page: its supervisor bank register
     ld c, a
     in a, (c)
     ld c, a

@@ -33,13 +33,13 @@ start:
     ld sp, 0xBFF0         ; pila arriba de la ventana 2 (memoria de la BIOS; el video
                           ; se dibuja con la DMA y no ocupa ninguna ventana)
     ld a, 0x00
-    out (0xFC), a
+    out (0xEC), a
     ld a, 0x01
-    out (0xFD), a
+    out (0xED), a
     ld a, 0x02
-    out (0xFE), a
+    out (0xEE), a
     ld a, 0x03
-    out (0xFF), a
+    out (0xEF), a
 
     
     ; Вызов C main()

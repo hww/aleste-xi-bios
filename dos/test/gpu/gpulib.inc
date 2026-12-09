@@ -14,29 +14,29 @@ PKBANK   equ 50h
 
 map_in:                        ; DI, guarda E9h/FAh/F1h, pagina 1 -> slot 2
         di
-        in a, (0E9h)
+        in a, (0EDh)
         ld (sv_e9), a
-        in a, (0FAh)
+        in a, (0EBh)
         ld (sv_fa), a
         in a, (PAGE)
         ld (sv_page), a
         ld a, 0FBh
-        out (0FAh), a
+        out (0EBh), a
         ret
 
 map_out:                       ; deja la MMU como estaba y EI
         ld a, (sv_page)
         out (PAGE), a
         ld a, (sv_e9)
-        out (0E9h), a
+        out (0EDh), a
         ld a, (sv_fa)
-        out (0FAh), a
+        out (0EBh), a
         ei
         ret
 
 load_pk:                       ; HL = paquete, BC = bytes -> 940000h
         ld a, PKBANK
-        out (0E9h), a
+        out (0EDh), a
         ld de, 4000h
         ldir
         ret

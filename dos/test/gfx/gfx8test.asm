@@ -52,11 +52,11 @@ pl:     ld a, (hl)
         inc hl
         djnz pl
         ; ---- la imagen: bancos E8h-EBh (FA0000, VIDEO1 de memmap.inc) por la ventana 1
-        in a, (0FDh)
+        in a, (0EDh)
         ld (win1_save), a
         ld a, 0E8h
         ld (bank), a
-        out (0FDh), a
+        out (0EDh), a
         ld hl, 4000h
         ld de, 0                ; y
 ly:     ld bc, 0                ; x
@@ -70,7 +70,7 @@ lx:     ld a, c
         ld a, (bank)            ; siguiente banco de 16 KB
         inc a
         ld (bank), a
-        out (0FDh), a
+        out (0EDh), a
         ld hl, 4000h
 nb:     inc bc
         ld a, b
@@ -84,7 +84,7 @@ nb:     inc bc
         cp 200
         jr nz, ly
         ld a, (win1_save)
-        out (0FDh), a
+        out (0EDh), a
         ; ---- el modo
         ld a, 2
         out (MMIO), a

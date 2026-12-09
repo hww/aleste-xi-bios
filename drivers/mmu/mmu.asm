@@ -8,8 +8,8 @@ include "../../inc/hardware/ports_aleste.inc"
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
-defc MMU_PORT_SUP_PAGE_0    = 0xE0
-defc MMU_PORT_USR_PAGE_0    = 0xE8
+; Mapper v3: the supervisor's set is ECh-EFh (MMU_PORT_BANK_n), one register
+; per window whatever the slot; the user's set is FCh-FFh.
 
 defc MMU_INIT_MAGIC         = 0x5A
 defc NATIVE_SLOT            = 3
@@ -125,7 +125,7 @@ mmu_detect_impl:
     ld c, 1
 
 @win_ok:
-    ld a, MMU_PORT_SUP_PAGE_0
+    ld a, MMU_PORT_BANK_0
     add a, c
     ld c, a
 
@@ -168,13 +168,15 @@ mmu_sync_shadow:
     ld b, 0                     ; B = number of changed bytes
     in a, (MMU_PORT_SUPER_SLOT)
     call @sync_upd
-    ld c, MMU_PORT_BANK_0       ; FC..FF: bank of each window, current slot
+    ld c, MMU_PORT_BANK_0       ; ECh..EFh: the supervisor's bank of each window
 @sync_lp:
     in a, (c)
     inc hl
     call @sync_upd
     inc c
-    jr nz, @sync_lp             ; FF + 1 = 00: four windows done
+    ld a, c
+    cp MMU_PORT_BANK_3 + 1
+    jr c, @sync_lp
     ld a, b
     or a
     jr z, @sync_same
@@ -206,8 +208,7 @@ mmu_init_impl:
     ld (mmu_shadow_slot), a
     ld (mmu_sys_ctx + 1), a
 
-    ; FC..FF read the bank of each window in the current slot. E0..E3 are the
-    ; registers of slot 0, not of the active map.
+    ; ECh..EFh: the supervisor's bank of each window (mapper v3)
     in a, (MMU_PORT_BANK_0 + 0)
     ld (mmu_shadow_pages + 0), a
     ld (mmu_sys_ctx + 2), a
@@ -339,22 +340,8 @@ mmu_set_ctx_impl:
     ld (hl), a
     ld d, a
 
-    ; Вычисляем порт окна: 0xE0 | (slot_of_win << 2) | win
-    ld a, (mmu_shadow_slot)
-    ld e, b
-    inc e
-@sh_slot:
-    dec e
-    jr z, @got_slot
-    rrca
-    rrca
-    jr @sh_slot
-@got_slot:
-    and 0x03
-    add a, a
-    add a, a
-    or b
-    or 0xE0
+    ld a, b                     ; the window's port: ECh + window (mapper v3)
+    or MMU_PORT_BANK_0
     ld c, a
     out (c), d
     pop hl
@@ -421,22 +408,8 @@ mmu_map_page_impl:
     add hl, bc
     ld (hl), d
 
-    ; Порт окна с учётом текущего слота в mmu_shadow_slot
-    ld a, (mmu_shadow_slot)
-    ld b, e
-    inc b
-@sh:
-    dec b
-    jr z, @got
-    rrca
-    rrca
-    jr @sh
-@got:
-    and 0x03
-    add a, a
-    add a, a
-    or e
-    or 0xE0
+    ld a, e                     ; the window's port: ECh + window (mapper v3)
+    or MMU_PORT_BANK_0
     ld c, a
     out (c), d
 

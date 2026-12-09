@@ -25,11 +25,11 @@ PUBLIC __boot_jump
 __boot_jump:
     di
     ld a, SYS_BANK0
-    out (0xFC), a               ; ventana 0
+    out (0xEC), a               ; ventana 0
     ld a, SYS_BANK1
-    out (0xFD), a               ; ventana 1
+    out (0xED), a               ; ventana 1
     ld a, SYS_BANK2
-    out (0xFE), a               ; ventana 2 (la pila del sistema, arriba)
+    out (0xEE), a               ; ventana 2 (la pila del sistema, arriba)
     jp 0x0000
 
 ; Vuelve a la ROM (el monitor): ventanas 0-2 a los bancos 0-2 de la BIOS y
@@ -38,10 +38,10 @@ PUBLIC __boot_rom
 __boot_rom:
     di
     xor a
-    out (0xFC), a
+    out (0xEC), a
     inc a
-    out (0xFD), a
+    out (0xED), a
     inc a
-    out (0xFE), a
+    out (0xEE), a
     jp 0x0000
 

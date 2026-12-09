@@ -122,12 +122,16 @@ extern "C" {
 #define PORT_MMIO_PAGE     0xF1
 #define PORT_SYSCALL       0xF2
 #define PORT_CLOCK_CTRL    0xF3
-#define PORT_SUPER_SLOT    0xFA
-#define PORT_USER_SLOT     0xFB
-#define PORT_BANK_0        0xFC
-#define PORT_BANK_1        0xFD
-#define PORT_BANK_2        0xFE
-#define PORT_BANK_3        0xFF
+#define PORT_SUPER_SLOT    0xEB    /* SLOT_SUPER (mapper v3) */
+#define PORT_USER_SLOT     0xFB    /* SLOT_USER */
+#define PORT_BANK_0        0xEC    /* SUPER_MAPPER_0..3: the BIOS's own map */
+#define PORT_BANK_1        0xED
+#define PORT_BANK_2        0xEE
+#define PORT_BANK_3        0xEF
+#define PORT_USER_BANK_0   0xFC    /* USER_MAPPER_0..3 */
+#define PORT_USER_BANK_1   0xFD
+#define PORT_USER_BANK_2   0xFE
+#define PORT_USER_BANK_3   0xFF
 
 #define PORT_LEGACY_RMR    0x7F00
 #define PORT_LEGACY_MMR    0x7F00
