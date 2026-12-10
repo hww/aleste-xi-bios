@@ -108,13 +108,10 @@ tri_loop:
         ADD     R9, R17
         ADC     R16, R18
 
-        ; Если D <= 0 — обратная сторона или вырожденный, пропускаем
+        ; Если D >= 0 (в экранных координатах Y вниз лицевые грани имеют D < 0) — пропускаем
         LDI     R0, #0x8000
         TST     R16, R0
-        JMP.NE  tri_next
-        OR      R9, R16
-        CMP     R9, #0
-        JMP.EQ  tri_next
+        JMP.EQ  tri_next                ; D >= 0 -> обратная сторона или вырожденный
 
         ; Устанавливаем цвет треугольника в B1 ОДИН РАЗ на весь треугольник
         MOV     BANK, #3
@@ -149,7 +146,7 @@ tri_s12_ok:
         MOV     R4, R0
 tri_sort_done:
 
-        ; Вырожденный по высоте (y0 == y2) или полностью за пределами Y вьюпорта
+        ; Вырожденный по высоте или за пределами Y вьюпорта
         CMP     R2, R6
         JMP.EQ  tri_next
         CMP     R2, R13
@@ -157,9 +154,7 @@ tri_sort_done:
         CMP     R6, R12
         JMP.LT  tri_next
 
-        ; Переносим отсортированные вершины в безопасные от math.inc регистры:
-        ;   R10 = x0, R11 = y0, R12_save не нужен — R12/R13 вьюпорта по Y уже проверены!
-        ;   Используем: R10 = x0, R11 = y0, R24 = x1, R25 = y1, R28 = x2, R29 = y2
+        ; Безопасные регистры вершин: R10=x0, R11=y0, R24=x1, R25=y1, R28=x2, R29=y2
         MOV     R10, R1
         MOV     R11, R2
         MOV     R24, R3
@@ -167,60 +162,91 @@ tri_sort_done:
         MOV     R28, R5
         MOV     R29, R6
 
-        ; Длинное ребро (v0 -> v2): наклон dx / dy
+        ; Длинное ребро (v0 -> v2): модуль шага R16:R17, знак в R20 (0 = +, 1 = -)
         MOV     R8, R29
-        SUB     R8, R11                 ; y2 - y0
+        SUB     R8, R11
         MOV     R9, R28
-        SUB     R9, R10                 ; x2 - x0
+        SUB     R9, R10
         CALL    tri_slope
-        MOV     R16, R18                ; step_long_int
-        MOV     R17, R19                ; step_long_frac
-        MOV     R14, R10                ; cur_long_int = x0
-        LDI     R15, #0x8000            ; cur_long_frac = 0.5
+        MOV     R16, R18
+        MOV     R17, R19
+        MOV     R20, R22                ; знак длинного ребра
+        MOV     R14, R10
+        LDI     R15, #0x8000
 
         ; Верхняя половина (v0 -> v1)
         MOV     R8, R25
-        SUB     R8, R11                 ; y1 - y0
+        SUB     R8, R11
         CMP     R8, #0
         JMP.LE  tri_lower_prep
         MOV     R9, R24
-        SUB     R9, R10                 ; x1 - x0
-        CALL    tri_slope
-        MOV     R26, R10                ; cur_short_int = x0
-        LDI     R27, #0x8000            ; cur_short_frac = 0.5
-        MOV     R12, R11                ; текущий Y = y0
+        SUB     R9, R10
+        CALL    tri_slope               ; модуль R18:R19, знак R22
+        MOV     R26, R10
+        LDI     R27, #0x8000
+        MOV     R11, R11                ; текущий Y = y0
 tri_upper_row:
-        CMP     R12, R25                ; while Y < y1
+        CMP     R11, R25
         JMP.GE  tri_lower_prep
         CALL    tri_span
+        ; Шаг длинного ребра
+        CMP     R20, #0
+        JMP.NE  tu_long_neg
         ADD     R15, R17
         ADC     R14, R16
+        JMP     tu_short_step
+tu_long_neg:
+        SUB     R15, R17
+        SBC     R14, R16
+tu_short_step:
+        ; Шаг короткого ребра
+        CMP     R22, #0
+        JMP.NE  tu_short_neg
         ADD     R27, R19
         ADC     R26, R18
-        ADD     R12, #1
+        JMP     tu_next_y
+tu_short_neg:
+        SUB     R27, R19
+        SBC     R26, R18
+tu_next_y:
+        ADD     R11, #1
         JMP     tri_upper_row
 
         ; Нижняя половина (v1 -> v2)
 tri_lower_prep:
         MOV     R8, R29
-        SUB     R8, R25                 ; y2 - y1
+        SUB     R8, R25
         CMP     R8, #0
         JMP.LE  tri_next
         MOV     R9, R28
-        SUB     R9, R24                 ; x2 - x1
+        SUB     R9, R24
         CALL    tri_slope
-        MOV     R26, R24                ; cur_short_int = x1 (из безопасного R24!)
-        LDI     R27, #0x8000            ; cur_short_frac = 0.5
-        MOV     R12, R25                ; текущий Y = y1
+        MOV     R26, R24
+        LDI     R27, #0x8000
+        MOV     R11, R25
 tri_lower_row:
-        CMP     R12, R29                ; while Y < y2
+        CMP     R11, R29
         JMP.GE  tri_next
         CALL    tri_span
+        CMP     R20, #0
+        JMP.NE  tl_long_neg
         ADD     R15, R17
         ADC     R14, R16
+        JMP     tl_short_step
+tl_long_neg:
+        SUB     R15, R17
+        SBC     R14, R16
+tl_short_step:
+        CMP     R22, #0
+        JMP.NE  tl_short_neg
         ADD     R27, R19
         ADC     R26, R18
-        ADD     R12, #1
+        JMP     tl_next_y
+tl_short_neg:
+        SUB     R27, R19
+        SBC     R26, R18
+tl_next_y:
+        ADD     R11, #1
         JMP     tri_lower_row
 
 tri_next:
@@ -231,9 +257,9 @@ tri_done:
         FLUSH   CH1
         JMP     epilogue_done
 
-; --- Вычисление шага наклона 16.16 (R9 / R8) через math_div16 и math_fdiv16 ---
+; --- Вычисление модуля шага наклона |R9| / R8 -> R18:R19 и знака R22 ---
 tri_slope:
-        MOV     R21, SHADOW             ; сохраняем возврат в R21
+        MOV     R21, SHADOW
         LDI     R22, #0
         CMP     R9, #0
         JMP.GE  tsl_pos
@@ -252,42 +278,25 @@ tsl_pos:
         CALL    math_fdiv16             ; R3 = дробная часть 16.16
         MOV     R19, R3
 
-        CMP     R22, #0
-        JMP.EQ  tsl_done
-        CMP     R19, #0
-        JMP.EQ  tsl_neg_ex
-        LDI     R0, #0
-        SUB     R0, R19
-        MOV     R19, R0
-        LDI     R0, #-1
-        SUB     R0, R18
-        MOV     R18, R0
-        MOV     SHADOW, R21
-        RET
-tsl_neg_ex:
-        LDI     R0, #0
-        SUB     R0, R18
-        MOV     R18, R0
-tsl_done:
         MOV     SHADOW, R21
         RET
 
-; --- Отрисовка горизонтального спана (клиппинг выполняет железо CLIP_ON) ---
+; --- Отрисовка горизонтального спана ---
 tri_span:
         MOV     R8, R14
         MOV     R9, R26
         CMP     R8, R9
         JMP.LE  tsp_ord
-        MOV     R20, R8
+        MOV     R0, R8
         MOV     R8, R9
-        MOV     R9, R20
+        MOV     R9, R0
 tsp_ord:
         SUB     R9, R8
-        ADD     R9, #1                  ; длина спана в пикселях
+        ADD     R9, #1
         JMP.LE  tsp_ret
         MOV     BANK, #0
         MOV     XI1, R8
-        MOV     YI1, R12
+        MOV     YI1, R11
         MOV     LOOP_CNT, R9
 tsp_pix:
       L MOV     DATA1, ZERO
