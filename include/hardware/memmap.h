@@ -10,6 +10,7 @@
 #define MM_SYS_SEG       0xC0           /* LX-DOS: 3 banks */
 #define MM_SYS_PHYS      0xF00000UL
 #define MM_TPA_SEG       0xD0           /* TPA of LX-DOS programs: 3 banks */
+#define MM_OVL_SEG       0xB0           /* OVERLAYS: B0h-B3h (EC0000h), 2nd 64 KB of LX.ROM */
 #define MM_TPA_PHYS      0xF40000UL
 
 #define MM_TEXT_PAGE     0xFD           /* text screen: CRTC R19 */

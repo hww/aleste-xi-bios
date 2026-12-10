@@ -25,6 +25,7 @@ namespace lx {
 
 constexpr uint32_t MEM_SIZE   = 16u << 20;
 constexpr uint32_t ROM_BASE   = 0xC00000;   // LX.ROM (64 KB)
+constexpr uint32_t OVL_BASE   = 0xEC0000;   // los overlays de la BIOS (LX.ROM, 2os 64 KB)
 constexpr uint32_t ROM2_BASE  = 0x400000;   // lo que va detras (AL512.BIN)
 constexpr int      AUDIO_RATE = 48000;
 constexpr int      SCREEN_W   = 640;

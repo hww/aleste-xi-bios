@@ -10,6 +10,7 @@ include "../../inc/bios/errors.inc"
 defc PORT_MMIO_PAGE     = 0xF1
 defc PORT_SUPER_SLOT    = 0xEB      ; mapper v3: SLOT_SUPER
 defc PORT_BANK_BASE     = 0xEC      ; SUPER_MAPPER_0..3 (one per page)
+EXTERN ovl_depth, ovl_p1_caller
 defc DMA_PAGE           = 6
 defc DMA_CTRL           = 0x00
 defc DMA_STATUS         = 0x01
@@ -193,6 +194,20 @@ ph_got:
     or PORT_BANK_BASE           ; A = page: its supervisor bank register
     ld c, a
     in a, (c)
+    ; while an overlay runs in page 1, page 1 means the caller's (ovl.asm)
+    push af
+    ld a, (ovl_depth)
+    or a
+    jr z, ph_own
+    ld a, c
+    cp PORT_BANK_BASE + 1
+    jr nz, ph_own
+    pop af
+    ld a, (ovl_p1_caller)
+    jr ph_bank
+ph_own:
+    pop af
+ph_bank:
     ld c, a
     rrca
     rrca

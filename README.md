@@ -103,7 +103,7 @@ aleste-xi-bios/
 │   └── disks/, roms/    520EX disks, test tape and ROM for the packages
 ├── deps/z80ex/          Bundled Z80 CPU emulation library
 ├── deps/lx-gpu-rtl/     The LX-GPU: RTL, C++ model and assembler (submodule)
-├── output/              LX.ROM (64 KB), bios_abi.asm, LXDOS.SYS (built)
+├── output/              LX.ROM (128 KB), bios_abi.asm, LXDOS.SYS (built)
 └── main.c               The ROM monitor
 ```
 
@@ -202,8 +202,10 @@ make Z88DK_PATH=$HOME/z88dk     # or: make rom / make dos
 
 The results are written to `output/`:
 
-- `LX.ROM` — the 64 KB BIOS image (the MiSTer core's `boot.rom`, optionally
-  followed by the 520EX ROM, AL512.BIN);
+- `LX.ROM` — 128 KB: the BIOS image (64 KB, loaded at C00000h) and the
+  overlay area (64 KB, loaded at EC0000h: the `OVL_<NAME>_P<n>` sections, see
+  `drivers/ovl/ovl.asm`). It is the MiSTer core's `boot.rom`, optionally
+  followed by the 520EX ROM, AL512.BIN;
 - `bios_abi.asm` — the addresses of the resident drivers, for programs linked
   against the ROM; its fingerprint is stored in the ROM and checked by LX-DOS;
 - `LXDOS.SYS` — LX-DOS;

@@ -3,7 +3,36 @@
 #include <stdint.h>
 #include <string.h>
 
-#define ROM_SIZE 65536
+#define ROM_SIZE 65536           // the BIOS (C00000h)
+#define OVL_AREA 0x10000         // overlays: the second 64 KB of LX.ROM (EC0000h)
+#define OVL_SLOTS 4              // 16 KB each: segments B0h..B3h
+#define OVL_SEG0 0xB0
+#define IMAGE_SIZE 0x20000
+
+// Overlays (hww's naming, 10-12-2026): section OVL_<NAME>_P<n>, logical id
+// OVL_ID_<NAME>. Found in the .map by their __OVL_<NAME>_P<n>_head/_size.
+typedef struct {
+    char name[64];               // OVL_<NAME>_P<n>
+    char id_sym[64];             // OVL_ID_<NAME>
+    int page;
+    long head, size, id;
+} Overlay;
+static Overlay ovls[16];
+static int novl = 0;
+
+static Overlay *ovl_get(const char *sec) {
+    for (int i = 0; i < novl; i++) if (strcmp(ovls[i].name, sec) == 0) return &ovls[i];
+    if (novl == 16) return NULL;
+    Overlay *o = &ovls[novl++];
+    memset(o, 0, sizeof(*o));
+    snprintf(o->name, sizeof(o->name), "%s", sec);
+    o->head = o->size = o->id = -1;
+    const char *p = strrchr(sec, '_');            // _P<n>
+    o->page = (p && p[1] == 'P') ? atoi(p + 2) : -1;
+    int nl = p ? (int)(p - sec) - 4 : 0;          // <NAME>
+    snprintf(o->id_sym, sizeof(o->id_sym), "OVL_ID_%.*s", nl > 0 ? nl : 0, sec + 4);
+    return o;
+}
 
 typedef struct {
     const char *name;
@@ -62,8 +91,9 @@ int main(int argc, char **argv) {
     const char *abi_path   = argv[3];
     const char *abiid_path = argv[4];
 
-    uint8_t rom[ROM_SIZE];
-    memset(rom, 0x00, ROM_SIZE);
+    static uint8_t rom[IMAGE_SIZE];
+    memset(rom, 0x00, IMAGE_SIZE);
+    int ovl_table_at = -1;
     int has_error = 0;
 
     printf("===========================================================================\n");
@@ -153,6 +183,15 @@ int main(int argc, char **argv) {
         if (strcmp(sym, "_bios_abi_id") == 0) {
             abi_at = (int)addr;
         }
+        if (strcmp(sym, "_ovl_seg_table") == 0) {
+            ovl_table_at = (int)addr;
+        }
+        if (strncmp(sym, "__OVL_", 6) == 0 && (ends_with(sym, "_head") || ends_with(sym, "_size"))) {
+            char sec[64];
+            snprintf(sec, sizeof(sec), "%.*s", (int)strlen(sym) - 7, sym + 2);
+            Overlay *o = ovl_get(sec);
+            if (o) { if (ends_with(sym, "_head")) o->head = addr; else o->size = addr; }
+        }
 
         if (n >= 9 && strcmp(tok[5], "public,") == 0 && is_resident_section(tok[8])) {
             if (!ends_with(sym, "_head") && !ends_with(sym, "_tail") && !ends_with(sym, "_size")) {
@@ -167,7 +206,44 @@ int main(int argc, char **argv) {
             }
         }
     }
+    // the ids: a second look at the map, now that we know the names
+    rewind(map_f);
+    while (fgets(line, sizeof(line), map_f)) {
+        char sym[128]; char val[32];
+        if (sscanf(line, "%127s = %31s", sym, val) != 2 || val[0] != '$') continue;
+        for (int i = 0; i < novl; i++)
+            if (strcmp(sym, ovls[i].id_sym) == 0) ovls[i].id = strtol(val + 1, NULL, 16);
+    }
     fclose(map_f);
+
+    // the overlays into the second 64 KB, and the table id -> segment
+    int used[OVL_SLOTS] = {0};
+    for (int i = 0; i < novl; i++) {
+        Overlay *o = &ovls[i];
+        int bad = 0;
+        if (o->page < 0 || o->page > 3) { fprintf(stderr, "[BUILD FAILED] %s: the name must end in _P0.._P3\n", o->name); bad = 1; }
+        else if (o->head != (long)o->page * 0x4000) {
+            fprintf(stderr, "[BUILD FAILED] %s starts at %04lX, not %04X: is it declared with its ORG in asm/sections.asm?\n",
+                    o->name, o->head, o->page * 0x4000);
+            bad = 1;
+        }
+        if (o->size > 0x4000) { fprintf(stderr, "[BUILD FAILED] %s: %ld bytes, more than 16 KB\n", o->name, o->size); bad = 1; }
+        if (o->id < 0 || o->id >= OVL_SLOTS) { fprintf(stderr, "[BUILD FAILED] %s: no %s (0..%d) in asm/sections.asm\n", o->name, o->id_sym, OVL_SLOTS - 1); bad = 1; }
+        else if (used[o->id]++) { fprintf(stderr, "[BUILD FAILED] %s: id %ld used twice\n", o->name, o->id); bad = 1; }
+        if (ovl_table_at < 0) { fprintf(stderr, "[BUILD FAILED] _ovl_seg_table missing (drivers/ovl/ovl.asm)\n"); bad = 1; }
+        if (bad) { free(abi_buf); return 1; }
+        char path[512];
+        snprintf(path, sizeof(path), "%s_%s.bin", prefix, o->name);
+        FILE *f = fopen(path, "rb");
+        if (!f) { fprintf(stderr, "Error: cannot open '%s'\n", path); free(abi_buf); return 1; }
+        size_t n = fread(&rom[OVL_AREA + o->id * 0x4000], 1, 0x4000, f);
+        fclose(f);
+        rom[ovl_table_at + o->id] = (uint8_t)(OVL_SEG0 + o->id);
+        printf(" %-11s | %04X..%04lX    | %5ld B  | %5u B  | %5.1f%% | id %ld -> segment %02Xh (EC0000h + %X)\n",
+               o->name, o->page * 0x4000, o->page * 0x4000 + (n ? (long)n - 1 : 0), (long)n, 0x4000u,
+               100.0 * n / 0x4000, o->id, OVL_SEG0 + (unsigned)o->id, (unsigned)o->id * 0x4000);
+    }
+    if (novl) printf("===========================================================================\n");
 
     if (abi_at < 0 || abi_at + 1 >= ROM_SIZE) {
         fprintf(stderr, "[BUILD FAILED] _bios_abi_id symbol missing or out of range in %s\n", map_path);
@@ -194,11 +270,11 @@ int main(int argc, char **argv) {
 
     FILE *f_rom = fopen(rom_path, "wb");
     if (!f_rom) { fprintf(stderr, "Error: cannot write '%s'\n", rom_path); return 1; }
-    fwrite(rom, 1, ROM_SIZE, f_rom);
+    fwrite(rom, 1, IMAGE_SIZE, f_rom);
     fclose(f_rom);
 
     printf(" ABI Symbols : %d exported -> %s\n", sym_count, abi_path);
     printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s\n", abi_id, abi_at, abiid_path);
-    printf(" Output ROM  : %s (64.00 KB)\n\n", rom_path);
+    printf(" Output ROM  : %s (128 KB: the BIOS, then %d overlay(s))\n\n", rom_path, novl);
     return 0;
 }

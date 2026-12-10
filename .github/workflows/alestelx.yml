@@ -2,7 +2,8 @@
 # tests and uploads ready-to-use packages. A tag "alestelx-v*" also publishes
 # them as a GitHub release.
 #
-# The packages are ready to use: boot.rom = LX.ROM (from the MiSTer core
+# The packages are ready to use: boot.rom = LX.ROM (128 KB: the BIOS and its
+# overlays; from the MiSTer core
 # repository, CORE_REPO) + emulator/roms/AL512.BIN (the 520EX ROM), as on the
 # MiSTer; LXDOS.DSK from the core repository; the 520EX disks and the test
 # tape from emulator/disks.
@@ -67,7 +68,7 @@ jobs:
           mkdir -p pkg
           cp output/LXDOS.DSK pkg/LXDOS.DSK
           cat output/LX.ROM emulator/roms/AL512.BIN > pkg/boot.rom
-          test "$(stat -c %s pkg/boot.rom)" -eq 131072
+          test "$(stat -c %s pkg/boot.rom)" -eq 196608   # LX.ROM (128 KB: BIOS + overlays) + AL512.BIN (64 KB)
           cp emulator/disks/*.dsk emulator/disks/*.CDT pkg/
 
       - name: Smoke test (boot LX-DOS, headless)
@@ -158,7 +159,7 @@ jobs:
           Copy-Item built-fw\LXDOS.DSK pkg\LXDOS.DSK
           # boot.rom = LX.ROM + AL512.BIN, as on the MiSTer
           $rom = [IO.File]::ReadAllBytes("$PWD\built-fw\LX.ROM") + [IO.File]::ReadAllBytes("$PWD\emulator\roms\AL512.BIN")
-          if ($rom.Length -ne 131072) { throw "boot.rom: $($rom.Length) bytes" }
+          if ($rom.Length -ne 196608) { throw "boot.rom: $($rom.Length) bytes" }
           [IO.File]::WriteAllBytes("$PWD\pkg\boot.rom", $rom)
 
       - name: Smoke test (boot LX-DOS, headless)
