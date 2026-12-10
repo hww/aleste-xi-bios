@@ -31,3 +31,4 @@ defc MM_GFX8_PAGE0    = 0xFA            ; 8-bit screen, front (CRTC R19)
 defc MM_GFX8_PAGE1    = 0xFB            ; 8-bit screen, back
 defc MM_GFX8_SEG      = 0xE8            ; both, as segments: E8h-EFh
 defc MM_TABLES_SEG    = 0xF4            ; VIDEO_TABLES block: F4h-F7h
+defc MM_OVL_SEG       = 0xB0            ; OVERLAYS: B0h-B3h (EC0000h), the 2nd 64 KB of LX.ROM

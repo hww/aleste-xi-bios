@@ -36,6 +36,16 @@ org 0xE900          ; 1.75 КБ (0xE900..0xEFFF)
 SECTION DRV_DATA
 org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)
 
+; Overlays (drivers/ovl/ovl.asm; naming by hww, 10-12-2026): a section
+; OVL_<NAME>_P<n> runs in the Z80 page n (P1 = 4000h: code), at most 16 KB,
+; and OVL_ID_<NAME> is its logical id. mkrom finds them by name, checks the
+; ORG and the size, puts each blob in the overlay area of LX.ROM (the second
+; 64 KB, loaded at EC0000h) and fills ovl_seg_table. Ids 0..3.
+PUBLIC OVL_ID_VBUF
+defc OVL_ID_VBUF = 0
+SECTION OVL_VBUF_P1
+org 0x4000          ; vbuf_64k8b (320x200x256)
+
 ; The kernel stack of the syscalls (drivers/mmu/env.asm): it has to be in
 ; page 3, the only page that stays the system's while a program runs.
 ; Declared before DRV_VTABLE so that the library sections still follow the

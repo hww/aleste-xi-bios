@@ -84,6 +84,7 @@ sys_reserve_table:
     db 0x10, 0x1B               ; P3D engine pages C4h-C6h (p3de, until it moves)
     db MM_SYS_SEG, MM_SYS_SEG + 3           ; LX_DOS: LX-DOS (3 banks; the block)
     db MM_TPA_SEG, MM_TPA_SEG + 3           ; USER_SPACE: TPA of LX-DOS programs (the block)
+    db MM_OVL_SEG, MM_OVL_SEG + 3           ; OVERLAYS: the BIOS overlays (LX.ROM, 2nd 64 KB)
     db MM_GFX8_SEG, MM_GFX8_SEG + 7         ; VIDEO1 + VIDEO2: 8-bit screen, two buffers
     db MM_TABLES_SEG, MM_TABLES_SEG + 3     ; VIDEO_TABLES: text screen, fonts, sprites
     db 0xFC, 0xFF               ; MMIO / системный резерв (семантика уточняется)

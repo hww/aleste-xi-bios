@@ -11,6 +11,10 @@
 ;; Todo se escribe con la DMA/blitter, por direcciones fisicas: no usa
 ;; ninguna ventana de la CPU (el LX-DOS tiene la suya en la ventana 2).
 ;;
+;; Overlay (10-12-2026): el codigo va en OVL_VBUF_P1 y la tabla salta a unos
+;; stubs residentes que lo llaman por ovl_call (drivers/ovl/ovl.asm); los
+;; datos siguen en DRV_DATA.
+;;
 ;; Registros de los metodos (los de hww donde ya los habia):
 ;;   init, get_mode_info -> HL; command A = orden, DE = parametro -> A
 ;;   clear A = color                       scroll_up / scroll_down A = lineas
@@ -38,6 +42,12 @@ include "../../inc/hardware/memmap.inc"
 
 EXTERN __crtc_set_mode
 EXTERN __dma_start, __dma_wait, __dma_phys
+EXTERN ovl_call, OVL_ID_VBUF
+
+defc OVL_F_DE_IN    = 0x01      ; as drivers/ovl/ovl.asm
+defc OVL_F_DE_OUT   = 0x02
+defc OVL_F_HL_IN8   = 0x04
+defc OVL_F_HL_GLYPH = 0x08
 
 defc SCR_W          = 320
 defc SCR_H          = 200
@@ -55,31 +65,110 @@ defc DMA_KEY        = 2
 section DRV_VTABLE
 PUBLIC __drv_64k8b_vtable
 __drv_64k8b_vtable:
-    jp d8_init
-    jp d8_get_mode_info
-    jp d8_command
-    jp d8_clear
-    jp d8_fill_rect             ; clear_rect
-    jp d8_scroll_up
-    jp d8_scroll_down
-    jp d8_set_clip_rect
-    jp d8_get_clip_rect
-    jp d8_copy_rect
-    jp d8_get_addr
-    jp d8_put_pixel_fast
-    jp d8_put_pixel
-    jp d8_get_pixel
-    jp d8_draw_hline
-    jp d8_draw_vline
-    jp d8_draw_line
-    jp d8_draw_rect
-    jp d8_fill_rect
-    jp d8_draw_char_at_addr
-    jp d8_draw_char
-    jp d8_draw_bitmap
-    jp d8_swap_buffers
-    jp d8_get_backbuf
-    jp d8_clear_backbuf
+    jp d8s_0
+    jp d8s_1
+    jp d8s_2
+    jp d8s_3
+    jp d8s_4                ; clear_rect
+    jp d8s_5
+    jp d8s_6
+    jp d8s_7
+    jp d8s_8
+    jp d8s_9
+    jp d8s_10
+    jp d8s_11
+    jp d8s_12
+    jp d8s_13
+    jp d8s_14
+    jp d8s_15
+    jp d8s_16
+    jp d8s_17
+    jp d8s_18
+    jp d8s_19
+    jp d8s_20
+    jp d8s_21
+    jp d8s_22
+    jp d8s_23
+    jp d8s_24
+
+; ---- Resident stubs: each one calls its function in the overlay
+; (drivers/ovl/ovl.asm); the flags copy the pointer arguments
+section DRV_CODE
+d8s_0:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_init
+d8s_1:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_get_mode_info
+d8s_2:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_command
+d8s_3:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_clear
+d8s_4:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_fill_rect
+d8s_5:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_scroll_up
+d8s_6:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_scroll_down
+d8s_7:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_set_clip_rect
+d8s_8:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_OUT
+        dw d8_get_clip_rect
+d8s_9:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_copy_rect
+d8s_10:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_get_addr
+d8s_11:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_put_pixel_fast
+d8s_12:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_put_pixel
+d8s_13:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_get_pixel
+d8s_14:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_draw_hline
+d8s_15:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_draw_vline
+d8s_16:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_draw_line
+d8s_17:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_draw_rect
+d8s_18:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_fill_rect
+d8s_19:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_HL_IN8
+        dw d8_draw_char_at_addr
+d8s_20:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_HL_GLYPH
+        dw d8_draw_char
+d8s_21:  call ovl_call
+        db OVL_ID_VBUF, OVL_F_DE_IN
+        dw d8_draw_bitmap
+d8s_22:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_swap_buffers
+d8s_23:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_get_backbuf
+d8s_24:  call ovl_call
+        db OVL_ID_VBUF, 0
+        dw d8_clear_backbuf
 
 ; ---- Datos
 section DRV_DATA
@@ -114,7 +203,9 @@ d8_rq:      ds 16
 d8_pix:     db 0
 d8_glyph:   ds 64
 
-section DRV_CODE
+; ---- The driver's code: an overlay (OVL_VBUF_P1, page 1, 4000h). Its state
+; stays in DRV_DATA (resident): the overlay is mapped only during a call.
+section OVL_VBUF_P1
 
 ; ---- utilidades -------------------------------------------------------------
 
