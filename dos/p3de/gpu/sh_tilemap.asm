@@ -173,12 +173,24 @@ tm_sx_shift:
 
 tm_col_init:
         LDI     R23, #0                 ; индекс колонки на экране (для sh_tilemap_scroll)
+        CMP     R22, #-1
+        JMP.EQ  tm_col_loop
+        ; Запас 2 тайла слева для sh_tilemap_scroll (убирает вырезы и рывки по краям)
+        SUB     R17, R18
+        SUB     R17, R18
+        SUB     R16, #2
 
 tm_col_loop:
         LDI     R0, #0x8000
         TST     R17, R0
         JMP.NE  tm_col_in_bounds
-        CMP     R17, R11
+        MOV     R0, R11
+        CMP     R22, #-1
+        JMP.EQ  tm_chk_right
+        ADD     R0, R18
+        ADD     R0, R18                 ; запас 2 тайла справа для sh_tilemap_scroll
+tm_chk_right:
+        CMP     R17, R0
         JMP.GT  tm_next_row
 
 tm_col_in_bounds:

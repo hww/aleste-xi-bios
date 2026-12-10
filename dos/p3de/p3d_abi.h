@@ -119,8 +119,10 @@ typedef struct {
     uint8_t  flags;
     uint8_t  fb_page;
     uint16_t table_page;
-    uint16_t _r[2];
+    uint16_t fb_pitch;   /* ширина кадрового буфера в пикселях (0 = 320 по умолчанию) */
+    uint16_t fb_fmt;     /* формат пикселей канала 1: 0 = 8 bpp (0x0100), 1 = 16 bpp (0x0000), 2 = 4 bpp (0x0200), 3 = 2 bpp (0x0300), 4 = 1 bpp (0x0400) */
 } GpuArgs;
+
 
 typedef struct {
     uint16_t load_words;

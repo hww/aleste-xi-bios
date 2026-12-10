@@ -3,7 +3,7 @@ vec_table:
 __SH_NOP:               JMP     epilogue_done           
 __SH_CLEAR:             JMP     sh_clear                
 __SH_COPY:              JMP     sh_copy                 
-__SH_BLEND_LUT:         JMP     sh_blend_lut            
+                        JMP     epilogue_done            
 __SH_LAYERS:            JMP     sh_layers               
 __SH_SPRITES:           JMP     sh_sprites              
 __SH_TEXT:              JMP     sh_text                 

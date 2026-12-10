@@ -27,7 +27,7 @@
 #define TOP_H         96
 #define BOT_Y0        104
 #define BOT_H         96
-#define VIS_COLS      42
+#define VIS_COLS      46
 
 /* Индексы таблиц в каталоге */
 #define DIR_VP        0
@@ -293,12 +293,15 @@ int real_main(void) {
             {
                 hshift[idx] = sin128[((idx * 3) + tick) & 127] >> 1;
             }
-            /* 2. Поколоночный V-Scroll (нижний тайлмап, шаг по колонкам 8x8) */
-            lyr[1].scroll_x = (int16_t)(tick >> 1);
-            lyr[1].scroll_y = 0;
-            for (idx = 0; idx < VIS_COLS; idx++)
+            /* 2. Поколоночный V-Scroll (синхронизируем индекс колонки с scroll_x >> 3) */
             {
-                vshift[idx] = sin128[((idx * 4) + tick) & 127] >> 1;
+                int16_t sx = (int16_t)(tick >> 1);
+                uint8_t base_col = (uint8_t)(sx >> 3);
+                lyr[1].scroll_x = sx;
+                lyr[1].scroll_y = 0;
+                for (idx = 0; idx < VIS_COLS; idx++) {
+                    vshift[idx] = sin128[(((idx + base_col) * 4) + tick) & 127] >> 1;
+                }
             }
             p3d_port_out(PORT_S3_WIN2, saved_win2);
             __asm ei __endasm;

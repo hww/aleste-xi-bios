@@ -5,7 +5,6 @@
 #define SH_NOP              _SH_NOP
 #define SH_CLEAR            _SH_CLEAR
 #define SH_COPY             _SH_COPY
-#define SH_BLEND_LUT        _SH_BLEND_LUT
 #define SH_LAYERS           _SH_LAYERS
 #define SH_SPRITES          _SH_SPRITES
 #define SH_SPRITES_KEY      _SH_SPRITES_KEY
