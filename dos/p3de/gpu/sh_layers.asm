@@ -1,4 +1,6 @@
-; === FILE: gpu/sh_layers.asm ===
+; ============================================================================
+; sh_layers.asm — Shader ID 4: Walker over LAYERS slice (first=R22, count=R23)
+; ============================================================================
 sh_layers:
         CALL    prologue_args
 
@@ -6,7 +8,7 @@ layers_loop:
         CMP     R23, #0
         JMP.EQ  layers_exit
 
-        ; Читаем TableDesc[R21] (таблица слоёв)
+        ; Перечитываем TableDesc[R21] на каждой итерации, чтобы не зависеть от регистров дочернего шейдера
         MOV     R0, R21
         CALL    seek_table_desc
 
@@ -16,10 +18,13 @@ layers_loop:
         MOV     R3, DATA0               ; +6: src_bank (layers table bank)
         MOV     R2, DATA0               ; +8: src_offset (Layer[] byte offset)
 
-        ; Word offset текущего слоя = (R2 >> 1) + R22 * 16
+        ; Word offset текущего слоя = (R2 >> 1) + (R22 << 4)
         SHR     R2, #1
         MOV     R0, R22
-        MUL     R0, #16
+        ADD     R0, R0
+        ADD     R0, R0
+        ADD     R0, R0
+        ADD     R0, R0
         ADD     R2, R0
 
         MOV     BANK, #4
@@ -41,17 +46,19 @@ layers_loop:
         TST     R4, #0x0001
         JMP.EQ  layers_next
         MOV     R16, R4
-        SHR     R16, #8                 ; R16 = Layer.shader адрес в ROM
+        SHR     R16, #8                 ; R16 = Layer.shader адрес (например 0x0030)
         CMP     R16, #0
         JMP.EQ  layers_next
 
         MOV     R20, R5
-        AND     R20, #0x00FF            ; индекс вьюпорта для setup_viewport_ch1
+        AND     R20, #0x00FF
 
         CALL    setup_viewport_ch1
-        MOV     R26, R2                 ; word-адрес структуры Layer (для sh_floor и др.)
+        MOV     R26, R2                 ; word-адрес структуры Layer (строго после setup_viewport_ch1!)
         MOV     R27, R3                 ; банк таблицы слоёв
         CALL    layer_trampoline
+
+ ;;CLAUDE!       MOV     SHADOW, R18
 
         ; Восстанавливаем GpuArgs (R21, R22, R23, R31) из ROM 0x0FE0 после дочернего шейдера
         CALL    prologue_args
@@ -59,17 +66,14 @@ layers_loop:
 layers_next:
         ADD     R22, #1                 ; first++
         SUB     R23, #1                 ; count--
-        ; Обновляем first (0x0FE1) и count (0x0FE2) в ROM
+        ; Записываем обновлённые first и count обратно в ROM 0x0FE0 на случай нескольких слоёв
         LDI     R0, #0x0FE1
         MOV     ROMA, R0
         MOV     ROML, R22
-        LDI     R0, #0x0FE2
-        MOV     ROMA, R0
-        MOV     ROML, R23
+        MOV     ROMH, R23
         JMP     layers_loop
 
 layers_exit:
-        FLUSH   CH1
         JMP     epilogue_done
 
 layer_trampoline:
