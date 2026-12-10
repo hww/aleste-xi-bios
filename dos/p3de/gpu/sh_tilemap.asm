@@ -1,7 +1,18 @@
 ; === FILE: gpu/sh_tilemap.asm ===
-sh_tilemap:
-        MOV     R24, SHADOW             ; сохраняем адрес возврата в R24 (R31 не трогаем — в нём table_page!)
+; Два входа:
+;   sh_tilemap        — быстрый рендер без таблицы сдвигов (0 проверок в горячем цикле)
+;   sh_tilemap_scroll — рендер с H-Scroll (построчным/полосовым) и Column V-Scroll (флаг 0x20)
 
+sh_tilemap:
+        MOV     R24, SHADOW             ; сохраняем адрес возврата
+        LDI     R22, #0xFFFF            ; режим без таблицы сдвигов
+        JMP     tm_common_init
+
+sh_tilemap_scroll:
+        MOV     R24, SHADOW             ; сохраняем адрес возврата
+        LDI     R22, #0                 ; флаг: нужно прочитать таблицу сдвигов
+
+tm_common_init:
         ; Читаем TableDesc тайлмапа (индекс в старшем байте R5)
         MOV     R0, R5
         SHR     R0, #8
@@ -44,7 +55,9 @@ tm_th_loop:
         JMP.NE  tm_th_loop
 tm_th_ok:
 
-        ; Проверяем наличие таблицы сдвигов (младший байт R6)
+        ; Читаем TableDesc таблицы сдвигов только если зашли через sh_tilemap_scroll (R22 == 0)
+        CMP     R22, #-1
+        JMP.EQ  tm_shifts_ok
         MOV     R0, R6
         AND     R0, #0x00FF
         CMP     R0, #0x00FF
@@ -85,10 +98,6 @@ tm_shifts_ok:
         MOV     DYI2, #0
         MOV     DXF2, #0
         MOV     DYF2, #0
-
-        ; LDI LOOP_TGT один раз на весь слой
-        LDI     R0, #tm_pix_loop
-        MOV     LOOP_TGT, R0
 
         ; Кэш режима прозрачности в R2 (0xFFFF = не инициализирован)
         LDI     R2, #0xFFFF
@@ -145,39 +154,25 @@ tm_y_ok:
         MUL     R15, R27
         ADD     R15, R19
 
-        ; Таблица сдвигов читается 1 раз на полосу строк
-        MOV     R23, R8
-        CMP     R22, #-1
-        JMP.EQ  tm_calc_x0
-        MOV     R0, R7
-        SUB     R0, R12
-        JMP.LT  tm_calc_x0
-        ADD     R0, R21
-        MOV     BANK, #4
-        MOV     MODE_PAGE0, R22
-        MOV     BANK, #0
-        MOV     YI0, #0
-        MOV     XI0, R0
-        ADD     R23, DATA0
-        MOV     BANK, #4
-        MOV     MODE_PAGE0, R25
-
-tm_calc_x0:
+        ; Начальный X колонки и экранный X полосы (из базового scroll_x в R8)
         MOV     R0, R18
         SUB     R0, #1
-        MOV     R1, R23
+        MOV     R1, R8
         AND     R1, R0
         MOV     R17, R10
         SUB     R17, R1
-        MOV     R16, R23
+        MOV     R16, R8
         MOV     R1, R26
         AND     R1, #0x000F
         CMP     R1, #0
-        JMP.EQ  tm_col_loop
+        JMP.EQ  tm_col_init
 tm_sx_shift:
         SAR     R16, #1
         SUB     R1, #1
         JMP.NE  tm_sx_shift
+
+tm_col_init:
+        LDI     R23, #0                 ; индекс колонки на экране (для sh_tilemap_scroll)
 
 tm_col_loop:
         LDI     R0, #0x8000
@@ -201,7 +196,7 @@ tm_no_wrap_x:
         JMP.GE  tm_next_col
 
 tm_x_ok:
-        ; Читаем слово карты (MODE_PAGE0 уже стоит на R25!)
+        ; Читаем слово карты (MODE_PAGE0 стоит на R25)
         MOV     BANK, #0
         MOV     YI0, #0
         MOV     R1, R15
@@ -227,39 +222,110 @@ tm_x_ok:
         LDI     R14, #0x0008
 tm_chk_cache:
         CMP     R14, R2
-        JMP.EQ  tm_draw_tile
+        JMP.EQ  tm_dispatch_tile
         MOV     R2, R14
         MOV     BANK, #3
         CMP     R2, #0
         JMP.NE  tm_set_opaque
         MOV     KEY1, #0
         LDI     ALU_CTL1, #0x0800
-        JMP     tm_draw_tile
+        JMP     tm_dispatch_tile
 tm_set_opaque:
         LDI     ALU_CTL1, #0x0000
 
-tm_draw_tile:
+tm_dispatch_tile:
+        ; Расходимся на быстрый рендер без проверок (R22 == -1) и рендер со скролл-таблицей
+        CMP     R22, #-1
+        JMP.NE  tm_draw_tile_scroll
+
+; --- 1. Быстрый цикл отрисовки тайла (SH_TILEMAP, без проверок сдвигов) ---
+tm_draw_tile_fast:
         MOV     BANK, #0
+        LDI     R0, #tm_fast_pix
+        MOV     LOOP_TGT, R0
         MOV     R1, R20
         MOV     R14, R7
-tm_tile_y:
+tm_fast_y:
         MOV     XI2, R6
         MOV     YI2, #0
         MOV     XI1, R17
         MOV     YI1, R14
         MOV     LOOP_CNT, R18
-tm_pix_loop:
+tm_fast_pix:
         MOV     R0, DATA2
       L MOV     DATA1, R0
 
         ADD     R6, R18
         ADD     R14, #1
         SUB     R1, #1
-        JMP.NE  tm_tile_y
+        JMP.NE  tm_fast_y
+        JMP     tm_next_col
+
+; --- 2. Цикл отрисовки тайла со скролл-таблицей (SH_TILEMAP_SCROLL) ---
+tm_draw_tile_scroll:
+        MOV     BANK, #0
+        LDI     R0, #tm_scr_pix
+        MOV     LOOP_TGT, R0
+        MOV     R1, R20
+        MOV     R14, R7
+
+        ; Если включён бит 0x20 -> Column V-Scroll по колонке R23
+        TST     R4, #0x0020
+        JMP.EQ  tm_scr_y
+        MOV     R0, R21
+        ADD     R0, R23
+        MOV     BANK, #4
+        MOV     MODE_PAGE0, R22
+        MOV     BANK, #0
+        MOV     YI0, #0
+        MOV     XI0, R0
+        ADD     R14, DATA0
+        MOV     BANK, #4
+        MOV     MODE_PAGE0, R25
+        MOV     BANK, #0
+
+tm_scr_y:
+        MOV     R5, R17
+        ; Если бит 0x20 == 0 -> Line H-Scroll по строке R14
+        TST     R4, #0x0020
+        JMP.NE  tm_scr_span
+        MOV     R0, R14
+        SUB     R0, R12
+        JMP.LT  tm_scr_span
+        TST     R4, #0x0040
+        JMP.NE  tm_scr_hread
+        SHR     R0, #3                  ; полосовой H-Scroll, если бит 0x40 == 0
+tm_scr_hread:
+        ADD     R0, R21
+        MOV     BANK, #4
+        MOV     MODE_PAGE0, R22
+        MOV     BANK, #0
+        MOV     YI0, #0
+        MOV     XI0, R0
+        ADD     R5, DATA0
+        MOV     BANK, #4
+        MOV     MODE_PAGE0, R25
+        MOV     BANK, #0
+
+tm_scr_span:
+        MOV     XI2, R6
+        MOV     YI2, #0
+        MOV     XI1, R5
+        MOV     YI1, R14
+        MOV     LOOP_CNT, R18
+tm_scr_pix:
+        MOV     R0, DATA2
+      L MOV     DATA1, R0
+
+        ADD     R6, R18
+        ADD     R14, #1
+        SUB     R1, #1
+        JMP.NE  tm_scr_y
 
 tm_next_col:
         ADD     R16, #1
         ADD     R17, R18
+        ADD     R23, #1
         JMP     tm_col_loop
 
 tm_next_row:

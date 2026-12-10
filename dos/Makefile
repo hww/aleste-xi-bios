@@ -44,7 +44,7 @@ DISK_A_EXEC = \
 	test/gpu/GPUSPR.COM test/gpu/GPUTEST.COM \
 	test/mag/MAG.COM \
 	demo/GPUDEMO.COM demo/GPUDEMO2.COM \
-	p3de/P3DTEST.COM p3de/P3DUAL.COM p3de/P3LINES.COM p3de/P3TRIS.COM p3de/P3MTEST.COM p3de/p3dual.bnk p3de/P3FXTEST.COM \
+	p3de/P3DTEST.COM p3de/P3DUAL.COM p3de/P3LINES.COM p3de/P3TRIS.COM p3de/P3MTEST.COM p3de/p3dual.bnk p3de/P3FXTEST.COM p3de/P3TMTEST.COM \
 	$(SYS_COMS) \
 	test/sys/FDCINT.COM test/sys/SYSTEST.COM test/sys/TIMTEST.COM test/sys/VBTEST.COM 
 
@@ -138,7 +138,12 @@ test/sys/MAPTEST.COM: test/sys/maptest.asm
 
 test/sys/MAPTEST2.COM: test/sys/maptest2.asm
 	$(Z80ASM) -b -o$@ $<
+	
+TMTEST_COM := P3TMTEST.COM
 
+$(TMTEST_COM): p3tmtest.c $(OUT_PKTH) $(OUT_VECH) $(INC_HDRS) ../../build/bios_abi.asm ../../src/drivers/kbd.c
+	rm -f pk_p3de.h p3de_vec.h
+	$(CC) +cpm -compiler=sdcc -m -SO3 -I$(BUILD_DIR) -I../../include p3tmtest.c ../../src/drivers/kbd.c ../../build/bios_abi.asm -o $(TMTEST_COM) -create-app
 
 # ------------------------------------------------------------------------------
 # LX-GPU Demos & P3D Engine

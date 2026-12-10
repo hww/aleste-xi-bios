@@ -28,7 +28,7 @@ __SH_SPRITES_KEY:       JMP     spr_pipe_key
 __SH_SPRITES_OPAQUE:    JMP     spr_pipe_opaque
 __SH_SPRITES_FLASH:     JMP     spr_pipe_flash
 __SH_SPRITES_PAL:       JMP     spr_pipe_pal
-                        JMP     epilogue_done           
+__SH_TILEMAP_SCROLL:    JMP     sh_tilemap_scroll      
                         JMP     epilogue_done           
                         JMP     epilogue_done           
                         JMP     epilogue_done           
