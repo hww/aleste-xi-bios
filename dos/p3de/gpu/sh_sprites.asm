@@ -1,7 +1,7 @@
 ; === FILE: gpu/sh_sprites.asm ===
 ; Облегчённый диспетчер и специализированные конвейеры спрайтов:
-;   - Без программного culling'а (работает аппаратный CLIP_ON канала 1)
-;   - Все 4 режима (KEY, OPAQUE, FLASH, PAL) работают в 2 инструкции на пиксель через ALU_CTL1
+;   - Общие пайплайны (KEY, OPAQUE, FLASH, PAL) используются и в SH_SPRITES, и в SH_PARTICLES
+;   - Возврат из пайплайна выполняется по JMP R21
 
 sh_sprites:
         CALL    prologue_args
@@ -118,6 +118,9 @@ spr_coords:
         MOV     BANK, #1
         MOV     DXI2, R17
 
+        ; Адрес возврата после отрисовки одного спрайта
+        LDI     R21, #spr_next
+
         ; Если указан общий вектор __SH_SPRITES, идем в прозрачный конвейер
         LDI     R0, #__SH_SPRITES
         CMP     R16, R0
@@ -159,7 +162,7 @@ spr_key_pix:
         ADD     R9, #1
         SUB     R29, #1
         JMP.NE  spr_key_row
-        JMP     spr_next
+        JMP     R21
 
 ; -------------------------------------------------------------------------
 ; 2. Непрозрачный шейдер (ALU_CTL1 = 0x0000, PASS A)
@@ -183,7 +186,7 @@ spr_opq_pix:
         ADD     R9, #1
         SUB     R29, #1
         JMP.NE  spr_opq_row
-        JMP     spr_next
+        JMP     R21
 
 ; -------------------------------------------------------------------------
 ; 3. Шейдер вспышки силуэта (arg & 0xFF = цвет B1, KEY1 = 0, ALU_CTL1 = 0x0810)
@@ -211,7 +214,7 @@ spr_fls_pix:
         ADD     R9, #1
         SUB     R29, #1
         JMP.NE  spr_fls_row
-        JMP     spr_next
+        JMP     R21
 
 ; -------------------------------------------------------------------------
 ; 4. Шейдер сдвига палитры (arg & 0xFF = смещение B1, KEY1 = 0, ALU_CTL1 = 0x0805)
@@ -239,4 +242,4 @@ spr_pal_pix:
         ADD     R9, #1
         SUB     R29, #1
         JMP.NE  spr_pipe_pal_row
-        JMP     spr_next
+        JMP     R21
