@@ -17,9 +17,8 @@ sh_copy_list:
         MOV     R11, DATA0              ; list_offset (байты)
         SHR     R11, #1
         MOV     R0, R22
-        ADD     R0, R0
-        ADD     R0, R0
-        ADD     R11, R0
+        MUL     R0, #4
+        ADD     R11, R0                 ; + first * 4 слов
 
         ; Шаги каналов 0, 1, 2 и цель цикла ставим ОДИН РАЗ на весь список
         MOV     BANK, #1
@@ -37,9 +36,7 @@ sh_copy_list:
         MOV     DYF2, #0
 
         MOV     BANK, #3
-        MOV     ALU_CTL2, #0x0000
-        MOV     ALU_CTL1, #0x0000
-
+        LDI     ALU_CTL1, #0x0000
         LDI     R0, #scl_copy_loop
         MOV     LOOP_TGT, R0
 
@@ -83,4 +80,5 @@ scl_advance:
         SUB     R23, #1
         JMP     scl_next_block
 scl_done:
+        FLUSH   CH1
         JMP     epilogue_done

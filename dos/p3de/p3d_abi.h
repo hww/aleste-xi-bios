@@ -2,6 +2,7 @@
 #ifndef P3D_ABI_H
 #define P3D_ABI_H
 #include <stdint.h>
+
 #ifndef __SDCC
 #pragma pack(push, 1)
 #endif
@@ -91,6 +92,19 @@ typedef struct {
 } Tri2D;
 
 typedef struct {
+    int16_t  x, y;
+} Particle2D;
+
+/* Дескриптор блока для пакетного копирования SH_COPY_LIST: 8 байт (4 слова) */
+typedef struct {
+    uint8_t  src_bank;   /* банк-источник */
+    uint8_t  dst_bank;   /* банк-приёмник */
+    uint16_t src_offset; /* смещение источника (в байтах) */
+    uint16_t dst_offset; /* смещение приёмника (в байтах) */
+    uint16_t word_count; /* размер блока в 16-битных словах */
+} CopyBlockDesc;
+
+typedef struct {
     uint8_t  table;
     uint8_t  viewport;
     uint16_t first;
@@ -102,7 +116,22 @@ typedef struct {
     uint16_t _r[2];
 } GpuArgs;
 
+typedef struct {
+    uint16_t load_words;
+    uint16_t load_addr;
+    uint16_t entry_addr;
+    GpuArgs  args;
+} GpuShaderPacket;
+
+/* Элемент таблицы строк для SH_FLOOR: 6 байт (3 слова) */
+typedef struct {
+    uint16_t u_left; /* начальный X на текстуре (0..127) */
+    uint16_t v_row;  /* номер строки текстуры (0..63) */
+    uint16_t du_dx;  /* шаг по X в формате Q8.8 */
+} FloorRowDesc;
+
 #ifndef __SDCC
 #pragma pack(pop)
 #endif
+
 #endif

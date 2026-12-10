@@ -54,7 +54,10 @@ layers_loop:
         AND     R20, #0x00FF
 
         CALL    setup_viewport_ch1
+        MOV     R26, R2                 ; word-адрес структуры Layer (строго после setup_viewport_ch1!)
+        MOV     R27, R3                 ; банк таблицы слоёв
         CALL    layer_trampoline
+
  ;;CLAUDE!       MOV     SHADOW, R18
 
         ; Восстанавливаем GpuArgs (R21, R22, R23, R31) из ROM 0x0FE0 после дочернего шейдера

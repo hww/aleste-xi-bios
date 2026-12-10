@@ -49,14 +49,6 @@ static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked
 
 #include "p3d_abi.h"
 
-typedef struct
-{
-    uint16_t load_words;
-    uint16_t load_addr;
-    uint16_t entry_addr;
-    GpuArgs args;
-} GpuShaderPacket;
-
 static const int8_t sin128[128] = {
     0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 16, 18, 19, 20, 21,
     23, 24, 25, 26, 27, 27, 28, 29, 30, 30, 31, 31, 31, 32, 32, 32,

@@ -1,39 +1,40 @@
-; ============================================================================
-; sh_floor.asm — Shader ID 18: Mode 7 Affine / Perspective Floor Layer
-; ============================================================================
+; === FILE: gpu/sh_floor.asm ===
+; Простой построчный рендер пола / дороги по таблице строк (как HDMA Mode 7 на SNES):
+;   На каждую строку экрана из таблицы (Layer.shift_tbl) читаются 3 слова:
+;     [0] u_left : начальный сдвиг по X (XI2)
+;     [1] v_row  : номер строки текстуры (YI2)
+;     [2] du_dx  : масштаб по X в формате Q8.8 (hi = DXI2, lo = DXF2 >> 8)
+
 sh_floor:
-        CALL    prologue_args
-        MOV     BANK, #4
-        MOV     MODE_PAGE0, R27
-        MOV     PITCH0, #0
-        MOV     BANK, #0
-        MOV     YI0, #0
-        MOV     R0, R26
-        ADD     R0, #8
-        MOV     XI0, R0
+        MOV     R29, SHADOW             ; сохраняем возврат в sh_layers
 
-        MOV     R16, DATA0              ; u0_frac
-        MOV     R17, DATA0              ; u0_int
-        MOV     R18, DATA0              ; v0_frac
-        MOV     R19, DATA0              ; v0_int
-        MOV     R20, DATA0              ; du_dx_frac
-        MOV     R21, DATA0              ; du_dx_int
-        MOV     R22, DATA0              ; dv_dx_frac
-        MOV     R23, DATA0              ; dv_dx_int
-
+        ; Читаем TableDesc текстуры пола (индекс в старшем байте R5)
         MOV     R0, R5
         SHR     R0, #8
         CALL    seek_table_desc
+        MOV     ZERO, DATA0             ; [0] kind
+        MOV     ZERO, DATA0             ; [1] flags
+        MOV     ZERO, DATA0             ; [2] count
+        MOV     R24, DATA0              ; [3] tex_bank
+        MOV     R30, DATA0              ; [4] tex_offset (байты)
+        MOV     ZERO, DATA0             ; [5] dst_bank
+        MOV     ZERO, DATA0             ; [6] dst_offset
+        MOV     R25, DATA0              ; [7] tex_w (PITCH2)
 
-        MOV     ZERO, DATA0             ; +0: kind
-        MOV     ZERO, DATA0             ; +2: flags
-        MOV     ZERO, DATA0             ; +4: count
-        MOV     R24, DATA0              ; +6: src_bank (texture bank)
-        MOV     ZERO, DATA0             ; +8: src_offset
-        MOV     ZERO, DATA0             ; +10: dst_bank
-        MOV     ZERO, DATA0             ; +12: dst_offset
-        MOV     R25, DATA0              ; +14: w (tex_w = PITCH2)
+        ; Читаем TableDesc таблицы строк (индекс в младшем байте R6)
+        MOV     R0, R6
+        AND     R0, #0x00FF
+        CMP     R0, #0x00FF
+        JMP.EQ  floor_exit              ; без таблицы строк не рисуем
+        CALL    seek_table_desc
+        MOV     ZERO, DATA0             ; [0] kind
+        MOV     ZERO, DATA0             ; [1] flags
+        MOV     ZERO, DATA0             ; [2] count
+        MOV     R22, DATA0              ; [3] tbl_bank
+        MOV     R23, DATA0              ; [4] tbl_offset (байты)
+        SHR     R23, #1                 ; смещение таблицы в словах
 
+        ; Ширина и высота вьюпорта
         MOV     R6, R11
         SUB     R6, R10
         ADD     R6, #1
@@ -44,12 +45,27 @@ sh_floor:
         ADD     R7, #1
         JMP.LE  floor_exit
 
+        ; Базовая строка текстуры base_y = tex_offset / tex_w
+        MOV     R0, R25
+        SUB     R0, #1
+flr_calc_by:
+        CMP     R0, #0
+        JMP.EQ  flr_by_ok
+        SHR     R30, #1
+        SHR     R0, #1
+        JMP     flr_calc_by
+flr_by_ok:
+
+        ; Настраиваем CH0 (таблица строк) и CH2 (текстура пола) ОДИН РАЗ
         MOV     BANK, #4
+        MOV     MODE_PAGE0, R22
+        MOV     PITCH0, #0
         LDI     R0, #0x0100
         OR      R0, R24
         MOV     MODE_PAGE2, R0
         MOV     PITCH2, R25
 
+        ; Настраиваем прозрачность / непрозрачность ОДИН РАЗ
         MOV     BANK, #3
         TST     R4, #0x0002
         JMP.NE  floor_opaque
@@ -57,54 +73,73 @@ sh_floor:
         LDI     ALU_CTL1, #0x0800
         JMP     floor_pen_ok
 floor_opaque:
-        MOV     ALU_CTL1, #0x0000
+        LDI     ALU_CTL1, #0x0000
 floor_pen_ok:
-        LDI     R28, #1
-        TST     R4, #0x0040
-        JMP.EQ  floor_step_ok
-        LDI     R28, #2
-        SHR     R6, #1
-        ADD     R20, R20
-        ADC     R21, R21
-        ADD     R22, R22
-        ADC     R23, R23
 
-floor_step_ok:
+        ; Шаги CH0, CH1 и вертикальный шаг CH2 ставим ОДИН РАЗ
         MOV     BANK, #1
-        MOV     DXI1, R28
+        MOV     DXI0, #1
+        MOV     DYI0, #0
+        MOV     DXF0, #0
+        MOV     DYF0, #0
+        MOV     DXI1, #1
         MOV     DYI1, #0
         MOV     DXF1, #0
         MOV     DYF1, #0
+        MOV     DYI2, #0
+        MOV     DYF2, #0
 
-        MOV     DXF2, R20
-        MOV     DXI2, R21
-        MOV     DYF2, R22
-        MOV     DYI2, R23
+        ; Устанавливаем указатель чтения таблицы строк CH0 ОДИН РАЗ
+        MOV     BANK, #0
+        MOV     YI0, #0
+        MOV     XI0, R23
 
         LDI     R0, #floor_pix_loop
         MOV     LOOP_TGT, R0
-        MOV     R29, R12
+        MOV     R24, R12                ; текущий экранный Y
 
 floor_row_loop:
+ MOV     BANK, #0
+        MOV     R1, DATA0               ; [0] u_left в формате Q8.8 (hi = XI2, lo = XF2 >> 8)
+        MOV     R2, DATA0               ; [1] v_row
+        MOV     R3, DATA0               ; [2] du_dx (Q8.8)
+
+        ; Распаковываем Q8.8 масштаб в DXI2 (hi) и DXF2 (lo << 8)
+        MOV     R16, R3
+        SHR     R16, #8
+        LDI     R0, #256
+        MUL     R3, R0
+
+        MOV     BANK, #1
+        MOV     DXI2, R16
+        MOV     DXF2, R3
+
+        ; Распаковываем Q8.8 начальный сдвиг u_left в XI2 (hi) и XF2 (lo << 8)
+        MOV     R16, R1
+        SHR     R16, #8                 ; XI2 = целая часть u_left
+        MUL     R1, R0                  ; R1 = дробная часть u_left << 8 (в 16.16)
+
+        ADD     R2, R30                 ; YI2 = base_y + v_row
         MOV     BANK, #0
-        MOV     XF2, R16
-        MOV     XI2, R17
-        MOV     YF2, R18
-        MOV     YI2, R19
+        MOV     XF2, R1
+        MOV     XI2, R16
+        MOV     YF2, #0
+        MOV     YI2, R2
 
         MOV     XI1, R10
-        MOV     YI1, R29
+        MOV     YI1, R24
         MOV     LOOP_CNT, R6
 
 floor_pix_loop:
         MOV     R0, DATA2
-        L MOV   DATA1, R0
+      L MOV     DATA1, R0
 
-        ADD     R17, R8
-        ADD     R19, R9
-        ADD     R29, #1
+        ADD     R24, #1
         SUB     R7, #1
         JMP.NE  floor_row_loop
 
 floor_exit:
+        MOV     BANK, #3
+        LDI     ALU_CTL1, #0x0000
+        MOV     SHADOW, R29
         RET

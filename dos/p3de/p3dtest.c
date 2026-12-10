@@ -21,12 +21,6 @@
     p3d_dma_copy(p3d_phys(dma_buf), (bank), (off), ((bytes) + 1) / 2); \
 } while (0)
 
-typedef struct {
-    uint16_t load_words;
-    uint16_t load_addr;
-    uint16_t entry_addr;
-    GpuArgs  args;
-} GpuShaderPacket;
 
 typedef struct {
     uint16_t load_words;

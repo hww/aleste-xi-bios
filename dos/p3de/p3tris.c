@@ -46,11 +46,6 @@ static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked {
     __endasm;
 }
 
-typedef struct {
-    uint16_t load_words, load_addr, entry_addr;
-    GpuArgs  args;
-} GpuShaderPacket;
-
 static const int8_t sin256[256] = {
        0,    3,    6,    9,   12,   16,   19,   22,   25,   28,   31,   34,   37,   40,   43,   46,
       49,   51,   54,   57,   60,   63,   65,   68,   71,   73,   76,   78,   81,   83,   85,   88,
@@ -71,24 +66,47 @@ static const int8_t sin256[256] = {
 };
 
 /* 10 вершин 3D-истребителя Cobra Mk III */
-/*
+
 static const int8_t ship_vx[10] = {  0, -20,  20, -64,  64, -32,  32, -32,  32,  0 };
 static const int8_t ship_vy[10] = {  0,  -6,  -6,  -8,  -8,  10,  10, -12, -12, 14 };
 static const int8_t ship_vz[10] = { 56,  24,  24, -24, -24, -28, -28, -28, -28,  4 };
-*/
-/* 16 треугольных граней замкнутого корпуса (проверенный наружный обход против часовой стрелки) */
-/*
-static const uint8_t tri_v0[16]  = { 0, 0, 0, 1, 2, 9, 9, 9, 3, 4, 5, 5, 7, 3, 0, 0 };
-static const uint8_t tri_v1[16]  = { 2, 9, 1, 3, 9, 5, 3, 6, 7, 6, 7, 8, 8, 1, 7, 2 };
-static const uint8_t tri_v2[16]  = { 9, 1, 2, 5, 4, 6, 5, 4, 5, 8, 8, 6, 4, 7, 8, 7 };
-static const uint8_t tri_col[16] = {11,11, 4, 5, 5, 6, 5, 5, 3, 3, 9,10, 2, 3, 3, 3 };
-*/
 
+/* 16 треугольных граней замкнутого корпуса (проверенный наружный обход против часовой стрелки) */
+
+/* 16 треугольных граней замкнутого корпуса (строгий наружный обход CCW) */
+static const uint8_t tri_v0[16]  = {
+    0, 0, 0,   /* нос: верх-право, верх-лево, низ */
+    9, 1, 1, 2, 2,   /* крыша и верхние плоскости крыльев */
+    3, 4, 5, 5,   /* корма: левое крыло, правое крыло, центр (2 тр.) */
+    1, 2, 1, 1    /* днище: левое крыло, правое крыло, центр (2 тр.) */
+};
+
+static const uint8_t tri_v1[16]  = {
+    2, 9, 1,
+    6, 9, 5, 6, 4,
+    5, 8, 8, 6,
+    3, 8, 7, 8
+};
+
+static const uint8_t tri_v2[16]  = {
+    9, 1, 2,
+    5, 5, 3, 9, 6,
+    7, 6, 7, 8,
+    7, 4, 8, 2
+};
+
+static const uint8_t tri_col[16] = {
+    11, 11,  4,
+     6,  5,  5,  5,  5,
+     3,  3,  9, 10,
+     3,  3,  2,  2
+};
 /* 15 вершин: 3 ряда по 5 точек (дают ровно 16 видимых треугольников) */
+/*
 static const int8_t ship_vx[15] = {
-    -32, -16,   0,  16,  32,   /* Верхний ряд (0..4) */
-    -32, -16,   0,  16,  32,   /* Средний ряд (5..9) */
-    -32, -16,   0,  16,  32    /* Нижний ряд (10..14) */
+    -32, -16,   0,  16,  32,   // Верхний ряд (0..4)
+    -32, -16,   0,  16,  32,   // Средний ряд (5..9) 
+    -32, -16,   0,  16,  32    // Нижний ряд (10..14) 
 };
 
 static const int8_t ship_vy[15] = {
@@ -102,12 +120,14 @@ static const int8_t ship_vz[15] = {
       0,   0,   0,   0,   0,
       0,   0,   0,   0,   0
 };
-
+*/
 /* 16 видимых треугольников (8 квадратов: 4 сверху, 4 снизу) */
+/*
 static const uint8_t tri_v0[16]  = {  0, 0,  1, 1,  2, 2,  3, 3,    5, 5,  6, 6,  7, 7,  8, 8 };
 static const uint8_t tri_v1[16]  = {  5, 6,  6, 7,  7, 8,  8, 9,   10,11, 11,12, 12,13, 13,14 };
 static const uint8_t tri_v2[16]  = {  6, 1,  7, 2,  8, 3,  9, 4,   11, 6, 12, 7, 13, 8, 14, 9 };
 static const uint8_t tri_col[16] = {  4,14, 11,15,  4,14, 11,15,   11,15,  4,14, 11,15,  4,14 };
+*/
 
 #define SHIP_VERTS (sizeof(ship_vx) / sizeof(ship_vx[0]))
 #define SHIP_TRIS  (sizeof(tri_v0)  / sizeof(tri_v0[0]))
@@ -331,10 +351,10 @@ int real_main(void) {
                     tris[n_tris].x1 = px[v1]; tris[n_tris].y1 = py[v1];
                     tris[n_tris].x2 = px[v2]; tris[n_tris].y2 = py[v2];
                     tris[n_tris].color = c;
-                    tris[n_tris].color = (uint8_t)(i + 1);
+                    //tris[n_tris].color = (uint8_t)(i + 1);
                     
                     n_tris++;
-
+                    /*
                     if (n_lines + 3 <= MAX_LINES) {
                         lines[n_lines].x0 = px[v0]; lines[n_lines].y0 = py[v0];
                         lines[n_lines].x1 = px[v1]; lines[n_lines].y1 = py[v1];
@@ -354,6 +374,7 @@ int real_main(void) {
                         lines[n_lines].color = (uint8_t)(i + 1);
                         n_lines++;
                     }
+                    */
                 }
 
                 /* 3. Очистка -> фон (SH_LINES) -> корпус (SH_TRIANGLES) -> контуры корпуса (SH_LINES) */
