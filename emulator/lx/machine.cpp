@@ -43,7 +43,9 @@ bool Machine::load_raw(const std::string& path, uint32_t phys) {
     return n > 0;
 }
 
-// Como el cargador del core: los primeros 64 KB en C00000 y el resto en 400000
+// Como el cargador del core: LX.ROM son 128 KB, los primeros 64 KB (la BIOS)
+// en C00000 y los segundos (los overlays, OVL_*_P1) en EC0000; lo que venga
+// detras (AL512.BIN), en 400000
 bool Machine::load_boot_rom(const std::string& path) {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) return false;
@@ -51,10 +53,10 @@ bool Machine::load_boot_rom(const std::string& path) {
     size_t n = fread(d.data(), 1, d.size(), f);
     fclose(f);
     if (n == 0) return false;
-    size_t a = std::min<size_t>(n, 0x10000);
-    memcpy(&mem[ROM_BASE], d.data(), a);
-    if (n > 0x10000) memcpy(&mem[ROM2_BASE], d.data() + 0x10000, n - 0x10000);
-    has_rom520 = n > 0x10000;
+    memcpy(&mem[ROM_BASE], d.data(), std::min<size_t>(n, 0x10000));
+    if (n > 0x10000) memcpy(&mem[OVL_BASE], d.data() + 0x10000, std::min<size_t>(n, 0x20000) - 0x10000);
+    if (n > 0x20000) memcpy(&mem[ROM2_BASE], d.data() + 0x20000, n - 0x20000);
+    has_rom520 = n > 0x20000;
     return true;
 }
 
