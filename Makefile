@@ -15,6 +15,12 @@
 #   make clean    Remove all build artifacts, generated headers, and host tools
 # ==============================================================================
 
+# Default goal: `make` builds everything even though some file rules (e.g. the
+# GPU firmware below) come before `all:`.
+.DEFAULT_GOAL := all
+# A recipe that fails never leaves a half-written target behind.
+.DELETE_ON_ERROR:
+
 Z88DK_PATH ?= /home/valery/z88dk
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
