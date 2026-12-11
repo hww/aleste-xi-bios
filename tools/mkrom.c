@@ -1,3 +1,4 @@
+// === FILE: tools/mkrom.c ===
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -9,8 +10,6 @@
 #define OVL_SEG0 0xB0
 #define IMAGE_SIZE 0x20000
 
-// Overlays (hww's naming, 10-12-2026): section OVL_<NAME>_P<n>, logical id
-// OVL_ID_<NAME>. Found in the .map by their __OVL_<NAME>_P<n>_head/_size.
 typedef struct {
     char name[64];               // OVL_<NAME>_P<n>
     char id_sym[64];             // OVL_ID_<NAME>
@@ -27,34 +26,34 @@ static Overlay *ovl_get(const char *sec) {
     memset(o, 0, sizeof(*o));
     snprintf(o->name, sizeof(o->name), "%s", sec);
     o->head = o->size = o->id = -1;
-    const char *p = strrchr(sec, '_');            // _P<n>
+    const char *p = strrchr(sec, '_');
     o->page = (p && p[1] == 'P') ? atoi(p + 2) : -1;
-    int nl = p ? (int)(p - sec) - 4 : 0;          // <NAME>
+    int nl = p ? (int)(p - sec) - 4 : 0;
     snprintf(o->id_sym, sizeof(o->id_sym), "OVL_ID_%.*s", nl > 0 ? nl : 0, sec + 4);
     return o;
 }
 
 typedef struct {
     const char *name;
+    const char *map_sec;
     const char *suffix;
     uint32_t start;
     uint32_t limit;
 } Section;
 
-static const Section SECTIONS[] = {
-    { "CRT_START",  "_code_crt_start.bin", 0x0000, 0x0200  },
-    { "BIOS_CODE",  "_code_compiler.bin",  0x0200, 0xC000  },
-    { "DRV_CODE",   "_DRV_CODE.bin",       0xC000, 0xE900  },
-    { "FONT_DATA",  "_FONT_DATA.bin",      0xE900, 0xF000  },
-    { "DRV_DATA",   "_DRV_DATA.bin",       0xF000, 0xFC00  },
-    { "DRV_VTABLE", "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },
-    { "DRV_KSTACK", "_DRV_KSTACK.bin",     0xFF40, 0xFFFD  },
-    { "DRV_GATE",   "_DRV_GATE.bin",       0xFFFD, 0x10000 },
+static Section SECTIONS[] = {
+    { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0x0000, 0x0200  },
+    { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0x0200, 0xC000  },
+    { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0xC000, 0xE900  },
+    { "FONT_DATA",  "FONT_DATA",      "_FONT_DATA.bin",      0xE900, 0xF000  },
+    { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0xF000, 0xFC00  },
+    { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },
+    { "DRV_KSTACK", "DRV_KSTACK",     "_DRV_KSTACK.bin",     0xFF40, 0xFFFD  },
+    { "DRV_GATE",   "DRV_GATE",       "_DRV_GATE.bin",       0xFFFD, 0x10000 },
 };
 
 #define NUM_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))
 
-// Быстрый 16-битный FNV-1a хеш вместо внешнего cksum
 static uint16_t fnv1a_16(const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
     uint32_t hash = 2166136261u;
@@ -80,6 +79,14 @@ static int is_resident_section(const char *sec) {
            strcmp(sec, "FONT_DATA,") == 0;
 }
 
+static int cmp_sec_start(const void *a, const void *b) {
+    const Section *sa = (const Section *)a;
+    const Section *sb = (const Section *)b;
+    if (sa->start < sb->start) return -1;
+    if (sa->start > sb->start) return 1;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 5) {
         fprintf(stderr, "Usage: %s <build_prefix> <out.rom> <out_abi.asm> <out_abi_id.inc>\n", argv[0]);
@@ -96,57 +103,8 @@ int main(int argc, char **argv) {
     int ovl_table_at = -1;
     int has_error = 0;
 
-    printf("===========================================================================\n");
-    printf(" %-11s | %-13s | %8s | %8s | %6s | %s\n",
-           "SECTION", "RANGE", "USED", "MAX", "FILL", "STATUS");
-    printf("-------------+---------------+----------+----------+--------+--------------\n");
-
-    // 1. Сборка секций в память с проверкой границ
-    for (size_t i = 0; i < NUM_SECTIONS; i++) {
-        const Section *s = &SECTIONS[i];
-        char path[512];
-        snprintf(path, sizeof(path), "%s%s", prefix, s->suffix);
-
-        FILE *f = fopen(path, "rb");
-        if (!f) {
-            fprintf(stderr, "Error: cannot open '%s'\n", path);
-            return 1;
-        }
-
-        fseek(f, 0, SEEK_END);
-        long size = ftell(f);
-        fseek(f, 0, SEEK_SET);
-
-        uint32_t max_size = s->limit - s->start;
-        uint32_t end_addr = (size > 0) ? (s->start + (uint32_t)size - 1) : s->start;
-        double pct = (max_size > 0) ? (100.0 * size / max_size) : 0.0;
-
-        if (size > (long)max_size) {
-            has_error = 1;
-            long over = size - max_size;
-            printf(" %-11s | %04X..%04X*   | %5ld B  | %5u B  | %5.1f%% | OVERFLOW (+%ld B / %.2f KB)\n",
-                   s->name, s->start, end_addr, size, max_size, pct, over, over / 1024.0);
-        } else {
-            if (size > 0 && fread(&rom[s->start], 1, (size_t)size, f) != (size_t)size) {
-                fprintf(stderr, "Error: failed reading '%s'\n", path);
-                fclose(f);
-                return 1;
-            }
-            uint32_t free_b = max_size - (uint32_t)size;
-            printf(" %-11s | %04X..%04X    | %5ld B  | %5u B  | %5.1f%% | OK (free: %.2f KB)\n",
-                   s->name, s->start, end_addr, size, max_size, pct, free_b / 1024.0);
-        }
-        fclose(f);
-    }
-
-    printf("===========================================================================\n");
-
-    if (has_error) {
-        fprintf(stderr, "[BUILD FAILED] Section overlap detected!\n");
-        return 1;
-    }
-
-    // 2. Разбор .map файла: генерация bios_abi.asm и поиск _bios_abi_id
+    // 1. Разбор .map файла: автоопределение границ секций из asm/sections.asm,
+    //    генерация bios_abi.asm и поиск оверлеев
     char map_path[512];
     snprintf(map_path, sizeof(map_path), "%s.map", prefix);
     FILE *map_f = fopen(map_path, "r");
@@ -155,7 +113,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Буфер в памяти для формирования текста bios_abi.asm (чтобы сразу посчитать хеш)
     size_t abi_cap = 32768;
     size_t abi_len = 0;
     char *abi_buf = malloc(abi_cap);
@@ -166,8 +123,6 @@ int main(int argc, char **argv) {
     char line[1024];
 
     while (fgets(line, sizeof(line), map_f)) {
-        // Формат строки z80asm .map:
-        // $1:имя  $2:'='  $3:'$XXXX'  $4:';'  $5:тип  $6:'public,' ... $9:'SECTION,'
         char *tok[10] = {0};
         int n = 0;
         char *p = strtok(line, " \t\r\n");
@@ -180,12 +135,21 @@ int main(int argc, char **argv) {
         const char *sym = tok[0];
         unsigned int addr = (unsigned int)strtoul(tok[2] + 1, NULL, 16);
 
-        if (strcmp(sym, "_bios_abi_id") == 0) {
-            abi_at = (int)addr;
+        if (strcmp(sym, "_bios_abi_id") == 0) abi_at = (int)addr;
+        if (strcmp(sym, "_ovl_seg_table") == 0) ovl_table_at = (int)addr;
+
+        // Автоматически читаем __<map_sec>_head из asm/sections.asm
+        if (strncmp(sym, "__", 2) == 0 && ends_with(sym, "_head")) {
+            for (size_t i = 0; i < NUM_SECTIONS; i++) {
+                char expected[64];
+                snprintf(expected, sizeof(expected), "__%s_head", SECTIONS[i].map_sec);
+                if (strcmp(sym, expected) == 0) {
+                    SECTIONS[i].start = addr;
+                    break;
+                }
+            }
         }
-        if (strcmp(sym, "_ovl_seg_table") == 0) {
-            ovl_table_at = (int)addr;
-        }
+
         if (strncmp(sym, "__OVL_", 6) == 0 && (ends_with(sym, "_head") || ends_with(sym, "_size"))) {
             char sec[64];
             snprintf(sec, sizeof(sec), "%.*s", (int)strlen(sym) - 7, sym + 2);
@@ -206,7 +170,8 @@ int main(int argc, char **argv) {
             }
         }
     }
-    // the ids: a second look at the map, now that we know the names
+
+    // Второй проход по .map для чтения OVL_ID_*
     rewind(map_f);
     while (fgets(line, sizeof(line), map_f)) {
         char sym[128]; char val[32];
@@ -216,26 +181,118 @@ int main(int argc, char **argv) {
     }
     fclose(map_f);
 
-    // the overlays into the second 64 KB, and the table id -> segment
+    // Сортируем секции по возрастанию start и автоматически вычисляем limit каждой секции
+    qsort(SECTIONS, NUM_SECTIONS, sizeof(Section), cmp_sec_start);
+    for (size_t i = 0; i < NUM_SECTIONS; i++) {
+        SECTIONS[i].limit = (i + 1 < NUM_SECTIONS) ? SECTIONS[i + 1].start : ROM_SIZE;
+    }
+
+    printf("===========================================================================\n");
+    printf(" %-11s | %-13s | %8s | %8s | %6s | %s\n",
+           "SECTION", "RANGE", "USED", "MAX", "FILL", "STATUS");
+    printf("-------------+---------------+----------+----------+--------+--------------\n");
+
+    // 2. Сборка секций в память с проверкой границ
+    for (size_t i = 0; i < NUM_SECTIONS; i++) {
+        const Section *s = &SECTIONS[i];
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefix, s->suffix);
+
+        FILE *f = fopen(path, "rb");
+        if (!f) {
+            fprintf(stderr, "Error: cannot open '%s'\n", path);
+            free(abi_buf);
+            return 1;
+        }
+
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+
+        uint32_t max_size = s->limit - s->start;
+        uint32_t end_addr = (size > 0) ? (s->start + (uint32_t)size - 1) : s->start;
+        double pct = (max_size > 0) ? (100.0 * size / max_size) : 0.0;
+
+        if (size > (long)max_size) {
+            has_error = 1;
+            long over = size - max_size;
+            printf(" %-11s | %04X..%04X*   | %5ld B  | %5u B  | %5.1f%% | OVERFLOW (+%ld B / %.2f KB)\n",
+                   s->name, s->start, end_addr, size, max_size, pct, over, over / 1024.0);
+        } else {
+            if (size > 0 && fread(&rom[s->start], 1, (size_t)size, f) != (size_t)size) {
+                fprintf(stderr, "Error: failed reading '%s'\n", path);
+                fclose(f);
+                free(abi_buf);
+                return 1;
+            }
+            uint32_t free_b = max_size - (uint32_t)size;
+            printf(" %-11s | %04X..%04X    | %5ld B  | %5u B  | %5.1f%% | OK (free: %.2f KB)\n",
+                   s->name, s->start, end_addr, size, max_size, pct, free_b / 1024.0);
+        }
+        fclose(f);
+    }
+
+    printf("===========================================================================\n");
+
+    if (has_error) {
+        fprintf(stderr, "[BUILD FAILED] Section overlap detected!\n");
+        free(abi_buf);
+        return 1;
+    }
+
+    // 3. Размещение оверлеев во второй половине 64 КБ и заполнение ovl_seg_table
     int used[OVL_SLOTS] = {0};
-    for (int i = 0; i < novl; i++) {
+    for (int i = 0; i < novl; i++)
+    {
         Overlay *o = &ovls[i];
         int bad = 0;
-        if (o->page < 0 || o->page > 3) { fprintf(stderr, "[BUILD FAILED] %s: the name must end in _P0.._P3\n", o->name); bad = 1; }
-        else if (o->head != (long)o->page * 0x4000) {
+        if (o->page < 0 || o->page > 3)
+        {
+            fprintf(stderr, "[BUILD FAILED] %s: the name must end in _P0.._P3\n", o->name);
+            bad = 1;
+        }
+        else if (o->head != (long)o->page * 0x4000)
+        {
             fprintf(stderr, "[BUILD FAILED] %s starts at %04lX, not %04X: is it declared with its ORG in asm/sections.asm?\n",
                     o->name, o->head, o->page * 0x4000);
             bad = 1;
         }
-        if (o->size > 0x4000) { fprintf(stderr, "[BUILD FAILED] %s: %ld bytes, more than 16 KB\n", o->name, o->size); bad = 1; }
-        if (o->id < 0 || o->id >= OVL_SLOTS) { fprintf(stderr, "[BUILD FAILED] %s: no %s (0..%d) in asm/sections.asm\n", o->name, o->id_sym, OVL_SLOTS - 1); bad = 1; }
-        else if (used[o->id]++) { fprintf(stderr, "[BUILD FAILED] %s: id %ld used twice\n", o->name, o->id); bad = 1; }
-        if (ovl_table_at < 0) { fprintf(stderr, "[BUILD FAILED] _ovl_seg_table missing (drivers/ovl/ovl.asm)\n"); bad = 1; }
-        if (bad) { free(abi_buf); return 1; }
+        if (o->size > 0x4000)
+        {
+            fprintf(stderr, "[BUILD FAILED] %s: %ld bytes, more than 16 KB\n", o->name, o->size);
+            bad = 1;
+        }
+        if (o->id < 0 || o->id >= OVL_SLOTS)
+        {
+            fprintf(stderr, "[BUILD FAILED] %s: no %s (0..%d) in asm/sections.asm\n", o->name, o->id_sym, OVL_SLOTS - 1);
+            bad = 1;
+        }
+        else if (used[o->id]++)
+        {
+            fprintf(stderr, "[BUILD FAILED] %s: id %ld used twice\n", o->name, o->id);
+            bad = 1;
+        }
+
+        if (ovl_table_at < 0)
+        {
+            fprintf(stderr, "[BUILD FAILED] ovl_seg_table missing (drivers/ovl/ovl.asm)\n");
+            bad = 1;
+        }
+        if (bad)
+        {
+            free(abi_buf);
+            return 1;
+        }
         char path[512];
         snprintf(path, sizeof(path), "%s_%s.bin", prefix, o->name);
+
         FILE *f = fopen(path, "rb");
-        if (!f) { fprintf(stderr, "Error: cannot open '%s'\n", path); free(abi_buf); return 1; }
+        if (!f)
+        {
+            fprintf(stderr, "Error: cannot open '%s'\n", path);
+            free(abi_buf);
+            return 1;
+        }
         size_t n = fread(&rom[OVL_AREA + o->id * 0x4000], 1, 0x4000, f);
         fclose(f);
         rom[ovl_table_at + o->id] = (uint8_t)(OVL_SEG0 + o->id);
@@ -243,36 +300,44 @@ int main(int argc, char **argv) {
                o->name, o->page * 0x4000, o->page * 0x4000 + (n ? (long)n - 1 : 0), (long)n, 0x4000u,
                100.0 * n / 0x4000, o->id, OVL_SEG0 + (unsigned)o->id, (unsigned)o->id * 0x4000);
     }
-    if (novl) printf("===========================================================================\n");
-
-    if (abi_at < 0 || abi_at + 1 >= ROM_SIZE) {
+    if (novl)
+        printf("===========================================================================\n");
+    if (abi_at < 0 || abi_at + 1 >= ROM_SIZE)
+    {
         fprintf(stderr, "[BUILD FAILED] _bios_abi_id symbol missing or out of range in %s\n", map_path);
         free(abi_buf);
         return 1;
     }
-
-    // 3. Подсчет ABI_ID и патч ROM в памяти (little-endian)
+    // 4. Подсчет ABI_ID и патч ROM в памяти (little-endian)
     uint16_t abi_id = fnv1a_16(abi_buf, abi_len);
-    rom[abi_at]     = (uint8_t)(abi_id & 0xFF);
+    rom[abi_at] = (uint8_t)(abi_id & 0xFF);
     rom[abi_at + 1] = (uint8_t)((abi_id >> 8) & 0xFF);
-
-    // 4. Запись всех выходных файлов на диск
+    // 5. Запись всех выходных файлов на диск
     FILE *f_abi = fopen(abi_path, "wb");
-    if (!f_abi) { fprintf(stderr, "Error: cannot write '%s'\n", abi_path); return 1; }
+    if (!f_abi)
+    {
+        fprintf(stderr, "Error: cannot write '%s'\n", abi_path);
+        return 1;
+    }
     fwrite(abi_buf, 1, abi_len, f_abi);
     fclose(f_abi);
     free(abi_buf);
-
     FILE *f_id = fopen(abiid_path, "w");
-    if (!f_id) { fprintf(stderr, "Error: cannot write '%s'\n", abiid_path); return 1; }
+    if (!f_id)
+    {
+        fprintf(stderr, "Error: cannot write '%s'\n", abiid_path);
+        return 1;
+    }
     fprintf(f_id, "defc ABI_ID = 0x%04X\n", abi_id);
     fclose(f_id);
-
     FILE *f_rom = fopen(rom_path, "wb");
-    if (!f_rom) { fprintf(stderr, "Error: cannot write '%s'\n", rom_path); return 1; }
+    if (!f_rom)
+    {
+        fprintf(stderr, "Error: cannot write '%s'\n", rom_path);
+        return 1;
+    }
     fwrite(rom, 1, IMAGE_SIZE, f_rom);
     fclose(f_rom);
-
     printf(" ABI Symbols : %d exported -> %s\n", sym_count, abi_path);
     printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s\n", abi_id, abi_at, abiid_path);
     printf(" Output ROM  : %s (128 KB: the BIOS, then %d overlay(s))\n\n", rom_path, novl);

@@ -19,6 +19,9 @@
 #include "drivers/kbd.h"
 #include "drivers/vbuf8.h"
 #include "drivers/snd.h"
+#include "drivers/gpu.h"
+#include "drivers/display.h"
+#include "drivers/screen.h"
 #include "tune.h"
 #include "mod.h"
 #include "drivers/fdc.h"
@@ -103,6 +106,70 @@ static void word(char* dst, const char* src, uint8_t max) {
         dst[n++] = c;
     }
     dst[n] = 0;
+}
+
+/* ---- P3D: проверка драйверов GPU + Display и встроенной прошивки BIOS ---- */
+/* ---- P3D: проверка драйверов GPU + Display и встроенной прошивки BIOS ---- */
+static void cmd_p3d(void) {
+    static uint16_t args_w[12];
+    static uint16_t tbl_w[32];
+    uint8_t *args = (uint8_t *)args_w;
+    uint8_t *tbl_bank = (uint8_t *)tbl_w;
+    uint8_t st = 0, back, c;
+
+    uint8_t e = gpu_init();
+    if (e != 0) {
+        con_puts("GPU init failed, err ");
+        con_puthex(e);
+        con_putc('\n');
+        return;
+    }
+    if (display_init() != 0) {
+        con_puts("Display init failed.\n");
+        return;
+    }
+
+    /* Подготавливаем минимальный заголовок таблицы с 1 вьюпортом (0..319, 0..199) в банке 0xC6 */
+    for (c = 0; c < 64; c++) tbl_bank[c] = 0;
+    tbl_bank[0] = 0x33; tbl_bank[1] = 0x50; /* 'P3' */
+    tbl_bank[2] = 7; tbl_bank[3] = 0xC6;
+    tbl_bank[4] = 1; tbl_bank[6] = 0x10;
+    /* TableDesc[0]: kind=1 (VIEWPORTS), count=1, src_bank=0xC6, src_offset=0x0030 */
+    tbl_bank[0x10] = 1; tbl_bank[0x14] = 1;
+    tbl_bank[0x16] = 0xC6; tbl_bank[0x18] = 0x30;
+    /* Viewport[0] по смещению 0x30: min_x=0, max_x=319, min_y=0, max_y=199, bg_color=1 */
+    tbl_bank[0x32] = 0x3F; tbl_bank[0x33] = 0x01; /* 319 */
+    tbl_bank[0x36] = 199;
+    tbl_bank[0x3F] = 1; /* bg_color = 1 */
+    dma_copy(dma_phys(tbl_bank), 0xF18000UL, 64);
+
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0x04C);
+
+    for (c = 0; c < 24; c++) args[c] = 0;
+    args[12] = 320 & 0xFF; args[13] = 320 >> 8; /* fb_pitch = 320 */
+
+    while (!kbd_hit()) {
+        back = display_get_back();
+        args[16] = back;
+        args[17] = 0xC6;
+        tbl_bank[0x3F] = (uint8_t)((tbl_bank[0x3F] + 1) & 15);
+        display_pal_set(tbl_bank[0x3F], (uint16_t)(tbl_bank[0x3F] * 0x111));
+        dma_copy(dma_phys(&tbl_bank[0x3F]), 0xF18000UL + 0x3F, 1);
+
+        gpu_call(1, args, 12); /* SH_CLEAR */
+        gpu_wait(50, &st);
+        display_flip();
+        display_wait_vblank(10);
+    }
+    kbd_getc();
+
+    /* Возврат в текстовый режим консоли */
+    display_deinit();
+    crtc_set_mode(3);
+    palette_set_color_12b(0, 0x0026);
+    palette_set_color_12b(1, 0x0FFF);
+    con_clear();
 }
 
 /* ---- Ordenes */
@@ -560,6 +627,7 @@ void main(void) {
         else if (streq(cmd, "dump")) cmd_dump(arg);
         else if (streq(cmd, "keys")) cmd_keys();
         else if (streq(cmd, "demo")) cmd_demo();
+        else if (streq(cmd, "p3d")) cmd_p3d();
         else { con_puts("Unknown command: "); con_puts(cmd); con_putc('\n'); }
     }
 }

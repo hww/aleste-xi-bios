@@ -55,6 +55,7 @@ DRIVERS = \
 	drivers/int/int.asm drivers/int/int_lx.asm \
 	drivers/timer/timer.asm drivers/timer/timer_lx.asm \
 	drivers/dma/dma.asm drivers/dma/dma_lx.asm drivers/dma/dma_queue.asm \
+	drivers/gpu/gpu.asm drivers/display/display.asm drivers/screen/screen.asm \
 	drivers/kbd/kbd.asm drivers/kbd/kbd_lx.asm \
 	drivers/snd/snd.asm drivers/snd/snd_ms2.asm \
 	bios/irqsave.asm bios/boot.asm bios/dosgate.asm \
@@ -63,10 +64,27 @@ DRIVERS = \
 	src/drivers/crtc.c src/drivers/palette.c src/drivers/vbuf8.c \
 	src/drivers/vbuf.c src/drivers/audio.c \
 	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c \
-	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c
+	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
+	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c
 
 SOURCES = src/console.c src/tune.c src/mod.c src/fat.c main.c
 HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
+
+# ------------------------------------------------------------------------------
+# GPU
+# ------------------------------------------------------------------------------
+
+GPU_FW_SRC = $(wildcard drivers/gpu/fw/*.asm drivers/gpu/fw/*.inc)
+GPU_FW_INC = $(BUILD_DIR)/p3de_fw.inc
+
+$(GPU_FW_INC): $(GPU_FW_SRC) $(GPU_ASM_BIN)
+	mkdir -p $(BUILD_DIR)
+	./$(GPU_ASM_BIN) drivers/gpu/fw/main.asm -c pk_p3de -e 0x0020 | \
+		python3 -c 'import sys, re; nums=[int(x,0) for x in re.findall(r"0x[0-9a-fA-F]+|\b\d+\b", sys.stdin.read().split("{",1)[1])]; print("\n".join(f"    db 0x{w&0xFF:02X}, 0x{(w>>8)&0xFF:02X}" for w in nums))' > $@
+
+# ------------------------------------------------------------------------------
+# Emulator
+# ------------------------------------------------------------------------------
 
 EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists.txt \
                      $(GPU_DEPS_DIR)/emul/*.cpp $(GPU_DEPS_DIR)/emul/*.h) $(GPU_BOOT_HEX)
@@ -122,7 +140,7 @@ $(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm) $(GPU_ASM_BIN)
 	mkdir -p $(dir $@)
 	./$(GPU_ASM_BIN) $(GPU_DEPS_DIR)/boot/bootloader.asm > $@
 
-$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS)
+$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS) $(GPU_FW_INC)
 	$(MAKE) -C tools
 	$(MAKE) -C inc
 	mkdir -p $(BUILD_DIR)

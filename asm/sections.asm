@@ -31,10 +31,10 @@ org 0xC000          ; 10.25 КБ (0xC000..0xE8FF)
 ; The font uses 1792 bytes (0x700): FONT_DATA starts at E900h so that DRV_CODE
 ; gets the unused 256 bytes. Temporary, until the driver code overlays.
 SECTION FONT_DATA
-org 0xE900          ; 1.75 КБ (0xE900..0xEFFF)
+org 0xE880          ; 1.75 КБ (0xE880..0xEF7F)
 
 SECTION DRV_DATA
-org 0xF000          ; 3.25 КБ (0xF000..0xFCFF)
+org 0xEF80          ; 3.08 КБ (0xEF80..0xFBCF = 3152 байта)
 
 ; Overlays (drivers/ovl/ovl.asm; naming by hww, 10-12-2026): a section
 ; OVL_<NAME>_P<n> runs in the Z80 page n (P1 = 4000h: code), at most 16 KB,
@@ -45,6 +45,18 @@ PUBLIC OVL_ID_VBUF
 defc OVL_ID_VBUF = 0
 SECTION OVL_VBUF_P1
 org 0x4000          ; vbuf_64k8b (320x200x256)
+
+; GPU Driver
+PUBLIC OVL_ID_GPU
+defc OVL_ID_GPU = 1
+SECTION OVL_GPU_P1
+org 0x4000          ; GPU packet driver init/load + default P3D firmware
+
+; Scteen Manager
+PUBLIC OVL_ID_SCR
+defc OVL_ID_SCR = 2
+SECTION OVL_SCR_P1
+org 0x4000          ; Screen Manager overlay (open/close/activate/palette)
 
 ; The kernel stack of the syscalls (drivers/mmu/env.asm): it has to be in
 ; page 3, the only page that stays the system's while a program runs.
@@ -59,4 +71,4 @@ SECTION DRV_GATE
 org 0xFFFD          ; 3 B: JP env_syscall_impl
 
 SECTION DRV_VTABLE
-org 0xFC00          ; 832 B (0xFC00..0xFF3F)
+org 0xFBD0          ; 880 B (0xFBD0..0xFF3F)

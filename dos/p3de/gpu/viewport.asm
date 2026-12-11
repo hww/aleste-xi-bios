@@ -1,3 +1,4 @@
+; === FILE: gpu/viewport.asm ===
 setup_viewport_ch1:
         MOV     R26, SHADOW             ; сохраняем адрес возврата из setup_viewport_ch1
         LDI     R0, #0                  ; Directory[0] = VIEWPORTS
@@ -33,6 +34,16 @@ setup_viewport_ch1:
         MOV     R15, DATA0              ; cam_y
         MOV     ZERO, DATA0             ; skip cam_fx, cam_fy
         MOV     R17, DATA0              ; [bg_color:8 | flags:8]
+
+        ; Читаем системное смещение региона org_x (0x0FEA) и org_y (0x0FEB) из SysArgs
+        LDI     R0, #0x0FEA
+        MOV     ROMA, R0
+        MOV     R1, ROML                ; org_x
+        MOV     R2, ROMH                ; org_y
+        ADD     R10, R1                 ; min_x += org_x
+        ADD     R11, R1                 ; max_x += org_x
+        ADD     R12, R2                 ; min_y += org_y
+        ADD     R13, R2                 ; max_y += org_y
 
         ; Apply hardware clip window to CH1
         MOV     BANK, #2

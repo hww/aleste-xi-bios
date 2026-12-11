@@ -49,22 +49,20 @@ typedef struct {
     uint8_t  bg_color;
 } Viewport;
 
-/* Экземпляр спрайта на экране: 10 байт (5 слов) */
 typedef struct {
-    int16_t  x, y;       /* [0, 1] координаты экземпляра на экране */
-    uint16_t frame_addr; /* [2] прямой адрес FrameDesc в словах (0 = выключен) */
-    uint16_t shader;     /* [3] прямой 16-битный адрес шейдера в ROM */
-    uint16_t arg;        /* [4] флаги флипа (биты 14..15) + параметр шейдера (биты 0..7) */
+    int16_t  x, y;
+    uint16_t frame_addr;
+    uint16_t shader;
+    uint16_t arg;
 } Sprite;
 
-/* Описание графики кадра: 12 байт (6 слов), без битовой распаковки */
 typedef struct {
-    uint16_t offset;     /* [0] прямой адрес пикселей в dst_bank (в байтах) */
-    uint16_t stride;     /* [1] шаг строки в атласе (в байтах) */
-    uint16_t w;          /* [2] ширина в пикселях */
-    uint16_t h;          /* [3] высота в строках */
-    int16_t  ax;         /* [4] anchor X */
-    int16_t  ay;         /* [5] anchor Y */
+    uint16_t offset;
+    uint16_t stride;
+    uint16_t w;
+    uint16_t h;
+    int16_t  ax;
+    int16_t  ay;
 } FrameDesc;
 
 typedef struct {
@@ -95,21 +93,26 @@ typedef struct {
     int16_t  x, y;
 } Particle2D;
 
-/* Элемент роя частиц с общим ассетом: 6 байт (3 слова) */
 typedef struct {
-    int16_t  x, y;       /* [0, 1] координаты частицы */
-    uint16_t arg;        /* [2] индивидуальный аргумент (флипы + цвет/палитра; 0xFFFF = выключена) */
+    int16_t  x, y;
+    uint16_t arg;
 } Particle;
 
-/* Дескриптор блока для пакетного копирования SH_COPY_LIST: 8 байт (4 слова) */
 typedef struct {
-    uint8_t  src_bank;   /* банк-источник */
-    uint8_t  dst_bank;   /* банк-приёмник */
-    uint16_t src_offset; /* смещение источника (в байтах) */
-    uint16_t dst_offset; /* смещение приёмника (в байтах) */
-    uint16_t word_count; /* размер блока в 16-битных словах */
+    uint8_t  src_bank;
+    uint8_t  dst_bank;
+    uint16_t src_offset;
+    uint16_t dst_offset;
+    uint16_t word_count;
 } CopyBlockDesc;
 
+typedef struct {
+    uint16_t u_left;
+    uint16_t v_row;
+    uint16_t du_dx;
+} FloorRowDesc;
+
+/* Клиентский блок вызова (16 байт = 8 слов, ROM 0x0FE0..0x0FE7) */
 typedef struct {
     uint8_t  table;
     uint8_t  viewport;
@@ -117,12 +120,57 @@ typedef struct {
     uint16_t count;
     uint16_t param;
     uint8_t  flags;
+    uint8_t  _r0;
+    uint16_t _r1;
+    uint16_t fb_pitch;   /* ширина кадрового буфера (0 = 320) */
+    uint16_t fb_fmt;     /* формат пикселей: 0 = 8 bpp, 1 = 16 bpp, 2..4 = 4/2/1 bpp */
+} GpuClientArgs;
+
+/* Системный блок вызова (8 байт = 4 слова, ROM 0x0FE8..0x0FEB, заполняется Screen Manager) */
+typedef struct {
+    uint8_t  fb_page;    /* первый банк заднего буфера */
+    uint8_t  table_page; /* банк таблиц сцены */
+    uint8_t  screen;     /* идентификатор экрана */
+    uint8_t  flags;      /* системные флаги */
+    int16_t  org_x;      /* смещение области по X (0 в v1) */
+    int16_t  org_y;      /* смещение области по Y (0 в v1) */
+} SysArgs;
+
+/* Полный блок аргументов вызова шейдера (24 байта = 12 слов) */
+typedef struct {
+    uint8_t  table;
+    uint8_t  viewport;
+    uint16_t first;
+    uint16_t count;
+    uint16_t param;
+    uint8_t  flags;
+    uint8_t  _r0;
+    uint16_t _r1;
+    uint16_t fb_pitch;
+    uint16_t fb_fmt;
+    /* Системный блок (SysArgs, 8 байт): */
     uint8_t  fb_page;
-    uint16_t table_page;
-    uint16_t fb_pitch;   /* ширина кадрового буфера в пикселях (0 = 320 по умолчанию) */
-    uint16_t fb_fmt;     /* формат пикселей канала 1: 0 = 8 bpp (0x0100), 1 = 16 bpp (0x0000), 2 = 4 bpp (0x0200), 3 = 2 bpp (0x0300), 4 = 1 bpp (0x0400) */
+    uint8_t  table_page;
+    uint8_t  screen;
+    uint8_t  sys_flags;
+    int16_t  org_x;
+    int16_t  org_y;
 } GpuArgs;
 
+/* Дескриптор прошивки GPU (18 байт, раздел 4.7 спецификации драйвера GPU) */
+typedef struct {
+    uint16_t signature;   /* 0x5033 ('P3') */
+    uint16_t abi_version; /* (major << 8) | minor */
+    uint16_t load_limit;  /* первый адрес инструкций, который нельзя перезаписывать */
+    uint16_t vec_base;    /* адрес инструкции вектора 0 (0x0020) */
+    uint16_t args_addr;   /* адрес загрузки аргументов (0x0FE0) */
+    uint16_t args_max;    /* максимальная длина аргументов в словах (12) */
+    uint16_t image_off;   /* смещение пакета прошивки в image_bank */
+    uint8_t  vec_count;   /* общее число векторов в таблице */
+    uint8_t  user_first;  /* первый вектор, доступный приложениям (2: после NOP и COPY_LIST) */
+    uint8_t  image_bank;  /* банк пакета прошивки */
+    uint8_t  _r;
+} GpuFwDesc;
 
 typedef struct {
     uint16_t load_words;
@@ -130,13 +178,6 @@ typedef struct {
     uint16_t entry_addr;
     GpuArgs  args;
 } GpuShaderPacket;
-
-/* Элемент таблицы строк для SH_FLOOR: 6 байт (3 слова) */
-typedef struct {
-    uint16_t u_left; /* начальный X на текстуре (0..127) */
-    uint16_t v_row;  /* номер строки текстуры (0..63) */
-    uint16_t du_dx;  /* шаг по X в формате Q8.8 */
-} FloorRowDesc;
 
 #ifndef __SDCC
 #pragma pack(pop)
