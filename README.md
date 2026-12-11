@@ -202,8 +202,7 @@ make Z88DK_PATH=$HOME/z88dk     # or: make rom / make dos
 
 The results are written to `output/`:
 
-- `LX.ROM` (needs python3, to pack the GPU firmware into
-  `build/p3de_fw.inc`) — 128 KB: the BIOS image (64 KB, loaded at C00000h) and the
+- `LX.ROM` — 128 KB: the BIOS image (64 KB, loaded at C00000h) and the
   overlay area (64 KB, loaded at EC0000h: the `OVL_<NAME>_P<n>` sections, see
   `drivers/ovl/ovl.asm`). It is the MiSTer core's `boot.rom`, optionally
   followed by the 520EX ROM, AL512.BIN;

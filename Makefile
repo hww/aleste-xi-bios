@@ -83,10 +83,23 @@ HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 GPU_FW_SRC = $(wildcard drivers/gpu/fw/*.asm drivers/gpu/fw/*.inc)
 GPU_FW_INC = $(BUILD_DIR)/p3de_fw.inc
 
-$(GPU_FW_INC): $(GPU_FW_SRC) $(GPU_ASM_BIN)
+# The asm tool prints the firmware as a C array; turn it into "db" lines.
+# python3 if there is one, otherwise awk (the z88dk/z88dk docker image used by
+# CI has no python3). Both give byte-identical output.
+PK2DB_PY  = python3 -c 'import sys, re; nums=[int(x,0) for x in re.findall(r"0x[0-9a-fA-F]+|\b\d+\b", sys.stdin.read().split("{",1)[1])]; print("\n".join(f"    db 0x{w&0xFF:02X}, 0x{(w>>8)&0xFF:02X}" for w in nums))'
+PK2DB_AWK = awk -f tools/pk2db.awk
+GPU_FW_ASM = ./$(GPU_ASM_BIN) drivers/gpu/fw/main.asm -c pk_p3de -e 0x0020
+
+$(GPU_FW_INC): $(GPU_FW_SRC) $(GPU_ASM_BIN) tools/pk2db.awk
 	mkdir -p $(BUILD_DIR)
-	./$(GPU_ASM_BIN) drivers/gpu/fw/main.asm -c pk_p3de -e 0x0020 | \
-		python3 -c 'import sys, re; nums=[int(x,0) for x in re.findall(r"0x[0-9a-fA-F]+|\b\d+\b", sys.stdin.read().split("{",1)[1])]; print("\n".join(f"    db 0x{w&0xFF:02X}, 0x{(w>>8)&0xFF:02X}" for w in nums))' > $@
+	@if command -v python3 >/dev/null 2>&1; then \
+		echo "p3de_fw.inc: python3"; $(GPU_FW_ASM) | $(PK2DB_PY) > $@; \
+	elif command -v awk >/dev/null 2>&1; then \
+		echo "p3de_fw.inc: awk"; $(GPU_FW_ASM) | $(PK2DB_AWK) > $@; \
+	else \
+		echo "error: $@ needs python3 or awk" >&2; exit 1; \
+	fi
+	@test -s $@ || { echo "error: $@ came out empty" >&2; exit 1; }
 
 # ------------------------------------------------------------------------------
 # Emulator
