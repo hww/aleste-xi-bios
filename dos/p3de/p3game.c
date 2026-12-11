@@ -1,4 +1,4 @@
-// === FILE: p3dual.c ===
+// === FILE: p3game.c ===
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,7 +6,7 @@
 #include <cpm.h>
 #include "drivers/kbd.h"
 #include "p3d_hw.h"
-#include "p3dual.h"
+#include "p3game.h"
 #include "p3d_shaders.h"
 #include "pk_p3de.h"
 #include "p3d_time.h"
@@ -137,12 +137,12 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
     (void)filename;
     memset(&fc, 0, sizeof(fc));
     fc.drive = 0;
-    memcpy(fc.name, "P3DUAL  ", 8);
+    memcpy(fc.name, "P3GAME  ", 8);
     memcpy(fc.ext, "BNK", 3);
     p3d_port_out(PORT_MMIO_PAGE, 0);
     if (bdos(15, (uint16_t)&fc) == 0xFF)
     {
-        printf("Error: Cannot open P3DUAL.BNK\n");
+        printf("Error: Cannot open P3GAME.BNK\n");
         return 0;
     }
     while (hdr_loaded < 512)
@@ -189,7 +189,7 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
         offset += 128;
     }
     bdos(16, (uint16_t)&fc);
-    printf("Loaded P3DUAL.BNK (%u bytes) directly into page 0x%02X\n", offset, target_page);
+    printf("Loaded P3GAME.BNK (%u bytes) directly into page 0x%02X\n", offset, target_page);
     return 1;
 }
 
@@ -230,8 +230,8 @@ int real_main(void)
     }
     call_pkt = (GpuShaderPacket *)(((uint16_t)pkt_pool + 1) & ~1);
     call_pkt_phys = p3d_phys(call_pkt);
-    printf("2. Loading compiled Table Bank (P3DUAL.BNK)...\n");
-    if (!load_table_bank_file("P3DUAL.BNK", TABLE_PAGE))
+    printf("2. Loading compiled Table Bank (P3GAME.BNK)...\n");
+    if (!load_table_bank_file("P3GAME.BNK", TABLE_PAGE))
         goto exit_prog;
     for (i = 0; i < ENEMY_COUNT; i++)
     {

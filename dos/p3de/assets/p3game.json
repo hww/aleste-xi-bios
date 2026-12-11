@@ -1,8 +1,8 @@
 {
   "bank_id": "0xC6",
-  "out_bin": "assets/build/p3dual.bnk",
-  "out_h":   "assets/build/p3dual.h",
-  "out_inc": "assets/build/p3dual.inc",
+  "out_bin": "assets/build/p3game.bnk",
+  "out_h":   "assets/build/p3game.h",
+  "out_inc": "assets/build/p3game.inc",
   "viewports": [
     { "name": "MAIN",   "rect": [0, 0, 319, 199], "bg_color": 1 },
     { "name": "SCREEN", "rect": [0, 0, 319, 199], "bg_color": 0 }
