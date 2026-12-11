@@ -155,6 +155,7 @@ static void test_scalar(void) {
  * ========================================================================= */
 static void test_vec3(void) {
     Vec3MathArgs args;
+  
     Vec3Pair *in_v  = (Vec3Pair *)work_buf;
     Vec3Out  *out_v = (Vec3Out *)(work_buf + 64);
     uint32_t phys_in  = p3d_phys(in_v);

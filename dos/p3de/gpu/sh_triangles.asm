@@ -29,11 +29,13 @@ sh_triangles:
 
         MOV     BANK, #4
         MOV     MODE_PAGE0, R24
-        LDI     R0, #0x1100
-        OR      R0, R30
-        MOV     MODE_PAGE1, R0
-        LDI     R0, #320
-        MOV     PITCH1, R0
+        
+    LDI     R0, #0x1100
+    OR      R0, R30
+    MOV     MODE_PAGE1, R0
+    LDI     R0, #320
+    MOV     PITCH1, R0
+
         MOV     PITCH0, #0
         MOV     BANK, #1
         MOV     DXI0, #1

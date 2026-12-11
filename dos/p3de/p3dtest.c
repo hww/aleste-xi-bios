@@ -78,6 +78,9 @@ int main(void) {
     uint8_t crtc_saved[22];
     uint8_t i, st;
     GpuArgs args;
+    args.fb_fmt = 0;
+    args.fb_pitch = 320;
+        
     static uint8_t dma_pool[2048];
     uint8_t* dma_buf = (uint8_t*)(((uint16_t)dma_pool + 1) & ~1);
     static const uint8_t spr_gfx[64] = {

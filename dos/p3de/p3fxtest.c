@@ -120,7 +120,8 @@ int real_main(void) {
     uint8_t crtc_saved[22];
     uint8_t i, st;
     GpuArgs args;
-
+    args.fb_fmt = 0;
+    args.fb_pitch = 320;
     p3d_port_out(PORT_MMIO_PAGE, 0);
     io_buf = (uint8_t *)(((uint16_t)io_pool + 1) & ~1);
     if (((uint16_t)io_buf & 0x3FFF) + 512 > 0x4000) io_buf += 256;
