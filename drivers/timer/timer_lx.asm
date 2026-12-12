@@ -336,6 +336,8 @@ arm_set:
     out (TMR_HI), a             ; arma, ENABLE = 1, FIRED = 0
     ret
 
+; -------------------------------------------------------------------
+
 SECTION DRV_DATA
 
 info:
@@ -354,3 +356,9 @@ per_us:       dw 0
 per_left:     dw 0
 per_over:     dw 0
 user_handler: dw 0
+
+if ($ & 1)
+    db 0
+endif
+
+; -------------------------------------------------------------------

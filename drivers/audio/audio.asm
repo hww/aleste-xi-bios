@@ -5,7 +5,7 @@
 
 module audio_driver
 
-include "../../inc/bios/undefined_method.inc"
+include "bios/undefined_method.inc"
 
 ; -----------------------------------------------------------------------------
 ; ПОЛИМОРФНАЯ VTABLE АУДИО
@@ -61,6 +61,9 @@ _audio_info:
 @name:
     db "AY-3-8910 Audio Driver", 0
 
+if ($ & 1)
+    db 0
+endif
 
 SECTION DRV_CODE
 
@@ -88,3 +91,7 @@ __audio_get_current_vtable:
 
 SECTION DRV_DATA
 current_driver: dw 0x0000
+
+if ($ & 1)
+    db 0
+endif

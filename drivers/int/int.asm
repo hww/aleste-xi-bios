@@ -22,7 +22,7 @@
 
 module int_driver
 
-include "../../inc/bios/undefined_method.inc"
+include "bios/undefined_method.inc"
 
 SECTION DRV_VTABLE
 ALIGN 32
@@ -65,3 +65,7 @@ __int_get_current_vtable:
 
 SECTION DRV_DATA
 current_driver: dw 0
+
+if ($ & 1)
+    db 0
+endif

@@ -51,6 +51,7 @@ PUBLIC OVL_ID_GPU
 defc OVL_ID_GPU = 1
 SECTION OVL_GPU_P1
 org 0x4000          ; GPU packet driver init/load + default P3D firmware
+align 2
 
 ; Scteen Manager
 PUBLIC OVL_ID_SCR

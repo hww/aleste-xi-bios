@@ -20,7 +20,7 @@ export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
 
 CC     = zcc
-CFLAGS = +z80 -vn -O3 --no-crt -m -Iinclude -I. -s -clib=sdcc_iy
+CFLAGS = +z80 -vn -O3 --no-crt -m -Iinclude -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -s -clib=sdcc_iy
 
 BUILD_DIR  = build
 OUTPUT_DIR = output
@@ -74,13 +74,16 @@ HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 # GPU
 # ------------------------------------------------------------------------------
 
-GPU_FW_SRC = $(wildcard drivers/gpu/fw/*.asm drivers/gpu/fw/*.inc)
-GPU_FW_INC = $(BUILD_DIR)/p3de_fw.inc
+GPU_FW_SRC  = $(wildcard drivers/gpu/fw/*.asm drivers/gpu/fw/*.inc)
+GPU_FW_INC  = $(BUILD_DIR)/p3de_fw.inc
+GPU_VEC_H   = $(BUILD_DIR)/gpu_vec.h
+GPU_VEC_INC = $(BUILD_DIR)/p3de_vec.inc
 
-$(GPU_FW_INC): $(GPU_FW_SRC) $(GPU_ASM_BIN)
+$(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC): $(GPU_FW_SRC) $(GPU_ASM_BIN)
 	mkdir -p $(BUILD_DIR)
-	./$(GPU_ASM_BIN) drivers/gpu/fw/main.asm -c pk_p3de -e 0x0020 | \
-		python3 -c 'import sys, re; nums=[int(x,0) for x in re.findall(r"0x[0-9a-fA-F]+|\b\d+\b", sys.stdin.read().split("{",1)[1])]; print("\n".join(f"    db 0x{w&0xFF:02X}, 0x{(w>>8)&0xFF:02X}" for w in nums))' > $@
+	./$(GPU_ASM_BIN) drivers/gpu/fw/main.asm -z __gpu_default_fw_blob -e 0x0020 \
+		-sz $(GPU_VEC_INC) -sc $(GPU_VEC_H) -n gpu_vec > $(GPU_FW_INC)
+
 
 # ------------------------------------------------------------------------------
 # Emulator
@@ -101,7 +104,7 @@ rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(ABI) $(ABI_ID)
 	$(MAKE) -C dos dos
 
-disk: $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX)
+disk: $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H)
 	$(MAKE) -C dos disk
 
 songs:
@@ -128,9 +131,9 @@ tools:
 	$(MAKE) -C tools
 
 inc: tools
-	$(MAKE) -C inc
+	$(MAKE) -C inc OUT_DIR=../$(BUILD_DIR)/inc
 
-p3pack:
+p3pack: $(GPU_VEC_H)
 	$(MAKE) -C tools/p3pack
 
 $(GPU_ASM_BIN): $(wildcard $(GPU_DEPS_DIR)/tools/*.cpp $(GPU_DEPS_DIR)/tools/*.h)
@@ -140,9 +143,9 @@ $(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm) $(GPU_ASM_BIN)
 	mkdir -p $(dir $@)
 	./$(GPU_ASM_BIN) $(GPU_DEPS_DIR)/boot/bootloader.asm > $@
 
-$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS) $(GPU_FW_INC)
+$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS) $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC)
 	$(MAKE) -C tools
-	$(MAKE) -C inc
+	$(MAKE) -C inc OUT_DIR=../$(BUILD_DIR)/inc
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 	./tools/mkrom $(BUILD) $(ROM) $(ABI) $(ABI_ID)
@@ -157,8 +160,9 @@ $(OUTPUT_DIR)/LX.ROM: $(ROM)
 # Native Emulator & Debug Helpers
 # ------------------------------------------------------------------------------
 $(EMU_BIN): $(EMU_SRC) $(GPU_BOOT_HEX)
-	cmake -S $(EMU_DIR) -B $(EMU_DIR)/build
+	cmake -S $(EMU_DIR) -B $(EMU_DIR)/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 	cmake --build $(EMU_DIR)/build -j
+
 
 preprocess:
 	mkdir -p $(BUILD_DIR)
@@ -166,7 +170,7 @@ preprocess:
 
 debug_vbuf:
 	mkdir -p $(BUILD_DIR)
-	$(CC) +z80 -vn -Iinclude -I. -clib=sdcc_iy -E src/drivers/vbuf.c -o $(BUILD_DIR)/vbuf.i
+	$(CC) +z80 -vn -Iinclude -I$(BUILD_DIR) -I. -clib=sdcc_iy -E src/drivers/vbuf.c -o $(BUILD_DIR)/vbuf.i
 	@echo "Preprocessed file: $(BUILD_DIR)/vbuf.i"
 
 clean:
@@ -175,4 +179,4 @@ clean:
 	$(MAKE) -C dos clean
 	$(MAKE) -C inc clean
 	$(MAKE) -C tools clean
-	$(MAKE) -C p3pack clean
+	$(MAKE) -C tools/p3pack clean

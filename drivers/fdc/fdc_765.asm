@@ -366,3 +366,7 @@ r_buf:   dw 0
 r_st:    ds 3
 r_to:    db 0
 r_iff:   db 0
+
+if ($ & 1)
+    db 0
+endif

@@ -55,6 +55,8 @@ __mmu_is_ctx_active: jp mmu_is_ctx_active_impl ; +42 optional: HL -> mmu_ctx_t -
 __mmu_get_sys_ctx:   jp mmu_get_sys_ctx_impl   ; +45 optional: -> HL = &mmu_sys_ctx
 __mmu_vtable_end:
 
+; -----------------------------------------------------------------------------
+
 SECTION DRV_DATA
 
 mmu_init_magic:     db 0
@@ -78,6 +80,12 @@ mmu_info_block:
     db 0, 0
 @name:
     db "ALESTE LX MMU HAL v1.2", 0
+
+if ($ & 1)
+    db 0
+endif
+
+; -----------------------------------------------------------------------------
 
 SECTION DRV_CODE
 

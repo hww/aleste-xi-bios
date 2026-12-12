@@ -49,6 +49,10 @@ defc OVL_F_DE_OUT   = 0x02
 defc OVL_F_HL_IN8   = 0x04
 defc OVL_F_HL_GLYPH = 0x08
 
+; -----------------------------------------------------------------------------
+; Данные драйвера
+; -----------------------------------------------------------------------------
+
 section DRV_DATA
 _ovl_seg_table:
 ovl_seg_table:  ds 4            ; id -> segment (mkrom)
@@ -61,6 +65,13 @@ ovl_res_af:     dw 0
 ovl_res_hl:     dw 0
 ovl_argde:      ds 12
 ovl_arghl:      ds 8
+
+
+if ($ & 1)
+    db 0
+endif
+
+; -----------------------------------------------------------------------------
 
 section DRV_CODE
 

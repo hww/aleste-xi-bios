@@ -1,6 +1,7 @@
 CC      ?= cc
-CFLAGS  ?= -O2 -Wall -Wextra -std=c99 -Idepts -I../../dos/p3de/build
-TARGET  := ../../build/p3pack
+BUILD   := ../../build
+CFLAGS  ?= -O2 -Wall -Wextra -std=c99 -Idepts -I$(BUILD)  -I../../include
+TARGET  := $(BUILD)/p3pack
 
 SRCS := main.c \
         mod_viewport.c \

@@ -106,6 +106,8 @@ __env_cur_id:         jp env_cur_id_impl      ; +27 cur_id
 __env_seg_copy:       jp env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
 __env_vtable_end:
 
+; -----------------------------------------------------------------------------
+
 SECTION DRV_DATA
 
 ; Kernel tables live in page 3 (08-mmu-api §9): during a syscall from a
@@ -115,8 +117,6 @@ env_table:          ds MAX_ENVS * ENV_DESC_SIZE
 env_htabs:          ds MAX_ENVS * HTAB_BYTES
 env_req_tmp:        ds 16
 env_sg_desc:        ds SG_HDR + 2 * SG_MAX_CHAIN   ; SEG_RANGE_COPY descriptor, handles -> segments
-
-SECTION DRV_DATA
 
 env_current_id:     db 0
 env_usp:            dw 0        ; the user's SP during a syscall
@@ -128,9 +128,16 @@ env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN
 env_isr_sp:         dw 0        ; SP when env_isr came in
 env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
 
+if ($ & 1)
+    db 0
+endif
+
+; -----------------------------------------------------------------------------
+
 ; The kernel stack of the syscalls. One for now: there is no scheduler yet,
 ; so a process only runs on top of its parent (LIFO). It sits in the free
 ; space after the vtable, so no ABI address moves.
+
 SECTION DRV_KSTACK
 env_kstack:         ds ENV_KSTACK_SIZE
 env_kstack_top:
@@ -154,6 +161,10 @@ env_info_block:
     db 0, 0
 @name:
     db "ALESTE LX ENV MANAGER v1.2", 0
+
+if ($ & 1)
+    db 0
+endif
 
 SECTION DRV_CODE
 

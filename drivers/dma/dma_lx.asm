@@ -52,6 +52,10 @@ info:
 info_name:
     db "DMA LX blitter v1.2", 0
 
+if ($ & 1)
+    db 0
+endif
+
 SECTION DRV_CODE
 
 dma_lx_detect:

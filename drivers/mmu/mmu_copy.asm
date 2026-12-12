@@ -34,6 +34,8 @@ PUBLIC mmu_seg_copy_impl
 defc SG_MAX_CHAIN = 8
 defc SG_HDR       = 9
 
+; -----------------------------------------------------------------------------
+
 SECTION DRV_DATA
 
 sg_hdr:     ds SG_HDR           ; copy of the header: n's, offsets, len, flags
@@ -46,6 +48,12 @@ sg_n:       dw 0                ; this piece
 sg_ticket:  db 0                ; last DMA ticket (0 = none yet)
 sg_count:   db 0                ; DMA requests sent
 sg_req:     ds 16               ; dma_req_t: src, dst, width, height=1, strides 0, key 0, mode 0 (copy)
+
+if ($ & 1)
+    db 0
+endif
+
+; -----------------------------------------------------------------------------
 
 SECTION DRV_CODE
 

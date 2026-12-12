@@ -223,3 +223,7 @@ info_name:
     db "INT LX PIC", 0
 
 handlers: ds 32
+
+if ($ & 1)
+    db 0
+endif

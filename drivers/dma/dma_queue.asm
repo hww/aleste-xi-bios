@@ -63,6 +63,10 @@ dmaq_info_block:
 @name:
     db "ALESTE LX DMA QUEUE v1.0", 0
 
+if ($ & 1)
+    db 0
+endif
+
 SECTION DRV_CODE
 
 dmaq_detect_impl:

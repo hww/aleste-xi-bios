@@ -4,7 +4,7 @@
 
 module vbuf
 
-include "../../inc/bios/undefined_method.inc"
+include "bios/undefined_method.inc"
 
 
 ; Метка начала таблицы (для копирования из драйверов)
@@ -113,5 +113,13 @@ __vbuf_get_current_vtable:
     ld hl, (current_driver)
     ret
 
+; -------------------------------------------------------------------
+
 section DRV_DATA
 current_driver: dw 0x0000
+
+if ($ & 1)
+    db 0
+endif
+
+; -------------------------------------------------------------------

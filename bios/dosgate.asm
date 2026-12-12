@@ -223,3 +223,7 @@ prog_sp:        dw 0
 isr_sp:         dw 0
 isr_stack:      ds 256
 isr_stack_top:
+
+if ($ & 1)
+    db 0
+endif

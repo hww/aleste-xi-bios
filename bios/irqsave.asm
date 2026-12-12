@@ -42,3 +42,7 @@ keep_off:
 
 SECTION DRV_DATA
 irq_was_on: db 0
+
+if ($ & 1)
+    db 0
+endif

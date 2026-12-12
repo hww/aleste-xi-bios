@@ -65,6 +65,8 @@ __mmu_mgr_release_seg:  jp mgr_release_seg_impl ; +33
 __mmu_seg_range_copy:   jp mmu_seg_copy_impl    ; +36 HL -> descriptor with segments (mmu_copy.asm)
 __mmu_mgr_vtable_end:
 
+; -----------------------------------------------------------------------------
+
 SECTION DRV_DATA
 
 seg_bitmap:         ds BITMAP_SIZE
@@ -97,6 +99,13 @@ mgr_info_block:
     db 0, 0
 @name:
     db "ALESTE LX MEM ALLOCATOR v1.2", 0
+
+
+if ($ & 1)
+    db 0
+endif
+
+; -------------------------------------------------------------------
 
 SECTION DRV_CODE
 

@@ -170,7 +170,10 @@ d8s_24:  call ovl_call
         db OVL_ID_VBUF, 0
         dw d8_clear_backbuf
 
+; -------------------------------------------------------------------
 ; ---- Datos
+; -------------------------------------------------------------------
+
 section DRV_DATA
 d8_mode_info:
     dw SCR_W, SCR_H
@@ -202,6 +205,12 @@ d8_err:     dw 0
 d8_rq:      ds 16
 d8_pix:     db 0
 d8_glyph:   ds 64
+
+if ($ & 1)
+    db 0
+endif
+
+; -------------------------------------------------------------------
 
 ; ---- The driver's code: an overlay (OVL_VBUF_P1, page 1, 4000h). Its state
 ; stays in DRV_DATA (resident): the overlay is mapped only during a call.
