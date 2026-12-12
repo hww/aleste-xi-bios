@@ -17,6 +17,14 @@
             "type": "shell",
             "command": "cmake -S emulator -B emulator/build -DCMAKE_BUILD_TYPE=Debug && cmake --build emulator/build",
             "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "start-alestelx-gdb",
+            "type": "shell",
+            "dependsOn": ["build", "build alestelx"],
+            "dependsOrder": "sequence",
+            "command": "(pkill -x alestelx || true); setsid ./emulator/build/alestelx --sym build/aleste.map --gdb 1234 -a output/LXDOS.DSK output/LX.ROM >/tmp/alestelx.log 2>&1 < /dev/null & sleep 1",
+            "problemMatcher": []
         }
     ]
 }

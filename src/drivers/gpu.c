@@ -27,7 +27,6 @@ uint8_t gpu_deinit(void) __naked {
     __endasm;
 }
 
-
 uint8_t gpu_command(uint8_t cmd, void *param) __naked {
     (void)cmd; (void)param;
     __asm
@@ -41,8 +40,9 @@ uint8_t gpu_command(uint8_t cmd, void *param) __naked {
         ld d, (hl)
         ex de, hl
         call __gpu_command
+        ld l, a
         ret c
-        xor a
+        ld l, #0
         ret
     __endasm;
 }

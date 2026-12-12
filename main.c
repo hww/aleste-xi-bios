@@ -137,13 +137,13 @@ static void cmd_p3d(void) {
     memset(&scene, 0, sizeof(scene));
     scene.hdr.signature  = 0x5033; /* 'P3' */
     scene.hdr.version    = 7;
-    scene.hdr.bank_id    = 0xC7;
+    scene.hdr.bank_id    = 0xF1;
     scene.hdr.dir_count  = 1;
     scene.hdr.dir_offset = sizeof(BankHeader);
 
     scene.dir.kind       = 1;      /* VIEWPORTS */
     scene.dir.count      = 1;
-    scene.dir.src_bank   = 0xC7;
+    scene.dir.src_bank   = 0xF1;
     scene.dir.src_offset = sizeof(BankHeader) + sizeof(TableDesc);
 
     scene.vp.max_x       = 319;
@@ -168,7 +168,7 @@ static void cmd_p3d(void) {
         display_pal_set(scene.vp.bg_color, (uint16_t)(scene.vp.bg_color * 0x111));
         dma_copy(dma_phys(&scene.vp.bg_color), 0xF10000UL + offsetof(P3dSceneBlock, vp.bg_color), 1);
 
-        rc_call = gpu_call(2, &args, sizeof(GpuArgs) / 2); /* SH_CLEAR */
+        rc_call = gpu_call(SH_CLEAR, &args, sizeof(GpuArgs) / 2);
         rc_wait = gpu_wait(50, &st);
 
         display_flip();

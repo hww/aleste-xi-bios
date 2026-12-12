@@ -53,12 +53,6 @@ defc GPU_ST_BUSY        = 0x01
 defc GPU_ST_DONE        = 0x02
 defc GPU_ST_ERROR       = 0x04
 
-; ---- Физическая карта оверлеев (как OVL_BASE в machine.cpp) ----
-; Оверлей (SECTION OVL_GPU_P1) всегда замаплен в окно 1 (0x4000..0x7FFF).
-; Его физический адрес фиксирован: 0xEC0000 + (addr_z80 - 0x4000).
-defc OVL_BASE           = 0xEC0000
-defc OVL_WIN1_START     = 0x4000
-
 ; =============================================================================
 ; РЕЗИДЕНТНАЯ ТАБЛИЦА ВЕКТОРОВ (DRV_VTABLE)
 ; =============================================================================
@@ -90,7 +84,9 @@ SECTION DRV_DATA
 gpu_state:          db GPU_STATE_ABSENT
 gpu_busy:           db 0
 gpu_flags:          db 0
-gpu_last_status:    db 0
+gpu_last_irq:       db 0        ; последний код из IRQ <code>
+gpu_irq_count:      dw 0        ; сколько раз GPU дёргал IRQ
+gpu_last_status:    db 0        ; итоговый код из HALT <code>
 gpu_hook:           dw 0
 gpu_wait_limit:     dw 200
 
@@ -257,19 +253,14 @@ gpu_start_impl:
 
 ; ---- gpu_call(A = entry_idx, HL = payload ptr, C = payload words)
 gpu_call_impl:
-    ld b, a
+    ld b, a                     ; B = entry_addr (прямой адрес в ROM, напр. 0x0022)
     ld a, (gpu_state)
     cp GPU_STATE_READY
     jr nz, @not_ready
     ld a, (gpu_busy)
     or a
     jr nz, @call_busy
-    ld a, (fw_vec_count)
-    ld d, a
-    ld a, b
-    cp d
-    jr nc, @bp_entry
-    bit 0, c
+    bit 0, c                    ; проверка чётности числа 16-бит слов
     jr nz, @bp_odd
     ld a, (fw_args_max)
     cp c
@@ -277,14 +268,12 @@ gpu_call_impl:
     push hl
     ld l, c
     ld h, 0
-    ld (gpu_pkt_buf + 0), hl
+    ld (gpu_pkt_buf + 0), hl    ; load_words
     ld hl, (fw_args_addr)
-    ld (gpu_pkt_buf + 2), hl
-    ld hl, (fw_vec_base)
-    ld e, b
-    ld d, 0
-    add hl, de
-    ld (gpu_pkt_buf + 4), hl
+    ld (gpu_pkt_buf + 2), hl    ; load_addr (0x0FE0)
+    ld l, b
+    ld h, 0
+    ld (gpu_pkt_buf + 4), hl    ; entry_addr = B (напрямую, без сложения!)
     pop hl
     ld a, c
     or a
@@ -325,34 +314,33 @@ gpu_call_impl:
 gpu_isr:
     in a, (MMU_PORT_MMIO_PAGE)
     push af
+    push hl                     ; <-- сохраняем HL прерванного кода
+
     ld a, MMIO_PAGE_GPU
     out (MMU_PORT_MMIO_PAGE), a
+
     in a, (GPU_REG_IRQ_ACK)
+    ld (gpu_last_irq), a
+
+    ld hl, (gpu_irq_count)
+    inc hl
+    ld (gpu_irq_count), hl
+
     in a, (GPU_REG_STATUS)
+    bit 7, a
+    jr z, @done_isr
     and GPU_RES_MASK
     ld (gpu_last_status), a
-    ld (stat_last), a
-    ld c, a
     xor a
     ld (gpu_busy), a
-    ld a, c
-    or a
-    ld a, GPU_ST_DONE
-    jr z, @status_ok
-    or GPU_ST_ERROR
-    ld hl, (stat_failed)
-    inc hl
-    ld (stat_failed), hl
-@status_ok:
-    ld (gpu_flags), a
+
+@done_isr:
+    pop hl                      ; <-- восстанавливаем HL перед выходом
     pop af
     out (MMU_PORT_MMIO_PAGE), a
-    ld hl, (gpu_hook)
-    ld a, h
-    or l
-    ret z
-    ld a, c
-    jp (hl)
+    ret
+
+
 
 ; =============================================================================
 ; КОД И ВСТРОЕННАЯ ПРОШИВКА В ОВЕРЛЕЕ (OVL_GPU_P1, окно 1 — 0x4000..0x7FFF)
@@ -444,9 +432,9 @@ gpu_init_ovl:
 ;   HL = адрес дескриптора прошивки (__gpu_default_fw)
 ;   Пакет прошивки (__gpu_default_fw_blob) уже собран ассемблером:
 ;   {total_words, rom_addr, entry, data...}.
-;   Пакет лежит в оверлее (окно 1, 0x4000..0x7FFF), физ. адрес:
-;   0xEC0000 + (addr_z80 - 0x4000) = 0xEBC000 + addr_z80.
-;   Никакого копирования/переключения банков не требуется.
+;   Поскольку мы уже внутри оверлея (окно 1, 0x4000..0x7FFF), __dma_phys
+;   сам переводит адрес HL в точный 24-битный физический адрес E:HL
+;   с учётом реального сегмента оверлея (ovl_seg_table[OVL_ID_GPU]).
 ; -----------------------------------------------------------------------------
 gpu_load_fw_desc:
     ld a, (gpu_busy)
@@ -484,14 +472,20 @@ gpu_load_fw_desc:
     add hl, de
     ld e, (hl)
     inc hl
-    ld d, (hl)              ; DE = image_off (адрес Z80 в окне 1)
-    ex de, hl               ; HL = image_off
+    ld d, (hl)              ; DE = image_off (адрес Z80 в окне 1: 0x4000..0x7FFF)
 
-    ; --- физ. адрес оверлея: 0xEC0000 + (HL - 0x4000) = 0xEBC000 + HL ---
-    ld de, OVL_BASE - OVL_WIN1_START
-    add hl, de              ; HL = младшие 16 бит физ. адреса
-    ld a, (OVL_BASE >> 16) & 0xFF
-    ld e, a                 ; E:HL = 0xEC:xxxx
+    ; --- перевести (порт MMU_PORT_BANK_1 + DE) в 0xEC:xxxx ---
+    in a, (MMU_PORT_BANK_1) ; младшие 2 бита = номер 16К-банка в 0xEC0000
+    rrca
+    rrca
+    and 0xC0                ; [15:14] внутри 64К-страницы 0xEC
+    ld b, a
+    ld a, d
+    and 0x3F                ; [13:0] смещения в окне 1
+    or b
+    ld h, a
+    ld l, e                 ; HL = младшие 16 бит физического адреса
+    ld e, 0xEC              ; E = 0xEC (страница оверлеев OVL_BASE)
 
     ; --- запустить прошивку ---
     call gpu_start_impl
@@ -514,6 +508,7 @@ gpu_load_fw_desc:
     ld a, ERR_CONFIG
     scf
     ret
+
 
 ; -----------------------------------------------------------------------------
 ; gpu_load_ovl — используется вектором __gpu_load (gpu_stub_load)

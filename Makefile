@@ -26,7 +26,7 @@ export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
 
 CC     = zcc
-CFLAGS = +z80 -vn -O3 --no-crt -m -Iinclude -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -s -clib=sdcc_iy
+CFLAGS = +z80 -vn -O3 --list --c-code-in-asm --no-crt -m -Iinclude -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -s -clib=sdcc_iy
 
 BUILD_DIR  = build
 OUTPUT_DIR = output

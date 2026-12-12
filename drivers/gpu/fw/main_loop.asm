@@ -76,5 +76,5 @@ epilogue_done:
         FLUSH   CH1
         FLUSH   CH2
         FLUSH   CH3
-        IRQ     0
+        IRQ     21
         HALT    1

@@ -46,6 +46,8 @@ bin
 build
 out
 output
+tmp/
+.tmp/
 
 # alestelx (emulator/): build folders
 emulator/build*/
@@ -57,6 +59,7 @@ emulator/lx/gpu/*.o
 # z88dk symbol files & temp files
 *.sym
 *.def
+*.lis
 
 # Python bytecode
 __pycache__/

@@ -1,26 +1,27 @@
 {
     "version": "0.2.0",
     "configurations": [
- {
+        {
             "name": "Debug Z80 BIOS (DeZog)",
             "type": "dezog",
             "request": "launch",
             "remoteType": "mame",
+            "preLaunchTask": "start-alestelx-gdb",
             "mame": {
                 "hostname": "localhost",
                 "port": 1234
             },
             "z88dk": [
                 {
-                    "path": "build/aleste.map",
-                    "mapFile": "build/aleste.map",
-                    "srcDirs": [
-                        ""
-                    ]
+                    "path": "build/aleste.lis",
+                    "mapFile": "build/aleste.map"
                 }
             ],
-            "rootFolder": "${workspaceFolder}"
+            "rootFolder": "${workspaceFolder}",
+            "startAutomatically": false
         },
+
+
         {
             "name": "Debug alestelx (LX-DOS)",
             "type": "cppdbg",

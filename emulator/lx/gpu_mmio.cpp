@@ -35,8 +35,10 @@ uint8_t GpuMmio::read(uint8_t reg) {
 }
 
 void GpuMmio::write(uint8_t reg, uint8_t val) {
+    if ((reg & 0x07) == 3 && val == 1) gpu_.set_trace(true);
     host_.write(reg & 0x07, val);
 }
+
 
 void GpuMmio::tick(int z80_cycles) {
     if (z80_cycles <= 0 || gpu_.halted()) return;
