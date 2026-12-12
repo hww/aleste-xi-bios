@@ -15,6 +15,12 @@
 #   make clean    Remove all build artifacts, generated headers, and host tools
 # ==============================================================================
 
+# Default goal: `make` builds everything even though some file rules (e.g. the
+# GPU firmware below) come before `all:`.
+.DEFAULT_GOAL := all
+# A recipe that fails never leaves a half-written target behind.
+.DELETE_ON_ERROR:
+
 Z88DK_PATH ?= /home/valery/z88dk
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
@@ -83,7 +89,6 @@ $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC): $(GPU_FW_SRC) $(GPU_ASM_BIN)
 	mkdir -p $(BUILD_DIR)
 	./$(GPU_ASM_BIN) drivers/gpu/fw/main.asm -z __gpu_default_fw_blob -e 0x0020 \
 		-sz $(GPU_VEC_INC) -sc $(GPU_VEC_H) -n gpu_vec > $(GPU_FW_INC)
-
 
 # ------------------------------------------------------------------------------
 # Emulator
