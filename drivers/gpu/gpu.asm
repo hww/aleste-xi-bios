@@ -53,6 +53,12 @@ defc GPU_ST_BUSY        = 0x01
 defc GPU_ST_DONE        = 0x02
 defc GPU_ST_ERROR       = 0x04
 
+; ---- Физическая карта оверлеев (как OVL_BASE в machine.cpp) ----
+; Оверлей (SECTION OVL_GPU_P1) всегда замаплен в окно 1 (0x4000..0x7FFF).
+; Его физический адрес фиксирован: 0xEC0000 + (addr_z80 - 0x4000).
+defc OVL_BASE           = 0xEC0000
+defc OVL_WIN1_START     = 0x4000
+
 ; =============================================================================
 ; РЕЗИДЕНТНАЯ ТАБЛИЦА ВЕКТОРОВ (DRV_VTABLE)
 ; =============================================================================
@@ -77,7 +83,7 @@ __gpu_wait:         jp gpu_stub_wait        ; +27 optional: DE = timeout ticks
 __gpu_status:       jp gpu_status_impl      ; +30 optional: -> A=flags, B=last_status
 
 ; =============================================================================
-; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA — только горячее состояние, 8 байт!)
+; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA — только горячее состояние)
 ; =============================================================================
 SECTION DRV_DATA
 
@@ -88,11 +94,12 @@ gpu_last_status:    db 0
 gpu_hook:           dw 0
 gpu_wait_limit:     dw 200
 
-
 ; ---- Резидентные буферы пакета и активного дескриптора (в ОЗУ DRV_CODE) ----
 ALIGN 2
 gpu_pkt_buf:        ds 32
 
+; ---- Дескриптор прошивки (структура GpuFwDesc, 18 байт) ----
+; Метки: fw_<field> — суффикс = имя поля из p3d_abi.h
 gpu_fw_desc:
 fw_sig:             dw 0
 fw_abi:             dw 0
@@ -106,12 +113,18 @@ fw_user_first:      db 0
 fw_image_bank:      db 0
 fw_reserved:        db 0
 
+; ---- Статистика ----
+; Метки: stat_<field> — суффикс = имя поля
 gpu_stats:
 stat_started:       dw 0
 stat_failed:        dw 0
 stat_last:          db 0
 stat_pad:           db 0
 stat_longest:       dw 0
+
+if ($ & 1)
+    db 0
+endif
 
 ; =============================================================================
 ; РЕЗИДЕНТНЫЙ КОД + РАБОЧИЙ БУФЕР (DRV_CODE)
@@ -255,12 +268,12 @@ gpu_call_impl:
     ld d, a
     ld a, b
     cp d
-    jr nc, @call_bad_param
+    jr nc, @bp_entry
     bit 0, c
-    jr nz, @call_bad_param
+    jr nz, @bp_odd
     ld a, (fw_args_max)
     cp c
-    jr c, @call_bad_param
+    jr c, @bp_max
     push hl
     ld l, c
     ld h, 0
@@ -293,10 +306,20 @@ gpu_call_impl:
     ld a, ERR_BUSY
     scf
     ret
-@call_bad_param:
-    ld a, ERR_INVALID_PARAM
+; ---- временная диагностика
+@bp_entry:
+    ld a, 0x71
     scf
     ret
+@bp_odd:
+    ld a, 0x72
+    scf
+    ret
+@bp_max:
+    ld a, 0x73
+    scf
+    ret
+
 
 ; ---- Top-half обработчик прерывания PIC линии 5
 gpu_isr:
@@ -331,9 +354,8 @@ gpu_isr:
     ld a, c
     jp (hl)
 
-
 ; =============================================================================
-; КОД И ВСТРОЕННАЯ ПРОШИВКА В ОВЕРЛЕЕ (OVL_GPU_P1, сегмент B1h)
+; КОД И ВСТРОЕННАЯ ПРОШИВКА В ОВЕРЛЕЕ (OVL_GPU_P1, окно 1 — 0x4000..0x7FFF)
 ; =============================================================================
 SECTION OVL_GPU_P1
 
@@ -347,20 +369,22 @@ gpu_name:
 
     ALIGN 2
 __gpu_default_fw:
-    dw 0x5033                   ; signature 'P3'
-    dw 0x0100                   ; abi_version 1.0
-    dw 0x0FE0                   ; load_limit
-    dw 0x0020                   ; vec_base
-    dw 0x0FE0                   ; args_addr
-    dw 12                       ; args_max (12 слов = 24 байта)
-    dw __gpu_default_fw_blob    ; image_off
-    db 32                       ; vec_count
-    db 2                        ; user_first
-    db 0                        ; image_bank (0 = перевести через __dma_phys)
-    db 0
+__gpu_default_fw_signature:  dw 0x5033                   ; signature 'P3'
+__gpu_default_fw_version:    dw 0x0100                   ; abi_version 1.0
+__gpu_default_fw_load_limit: dw 0x0FE0                   ; load_limit
+__gpu_default_fw_vec_base:   dw 0x0020                   ; vec_base
+__gpu_default_fw_args_addr:  dw 0x0FE0                   ; args_addr
+__gpu_default_fw_args_max:   dw 12                       ; args_max (12 слов = 24 байта)
+__gpu_default_fw_image_off:  dw __gpu_default_fw_blob    ; image_off
+__gpu_default_fw_vec_count:  db 32                       ; vec_count
+__gpu_default_fw_user_first: db 2                        ; user_first
+__gpu_default_fw_image_bank: db 0                        ; image_bank (0 = образ в оверлее)
+__gpu_default_fw_reserved:   db 0
 
     ALIGN 2
-__gpu_default_fw_blob:
+
+    ;; It is package with size, dst and run address
+    ;; and the label is: __gpu_default_fw_blob: 
     include "../../build/p3de_fw.inc"
 
 gpu_get_info_ovl:
@@ -415,10 +439,21 @@ gpu_init_ovl:
     scf
     ret
 
+; -----------------------------------------------------------------------------
+; gpu_load_fw_desc
+;   HL = адрес дескриптора прошивки (__gpu_default_fw)
+;   Пакет прошивки (__gpu_default_fw_blob) уже собран ассемблером:
+;   {total_words, rom_addr, entry, data...}.
+;   Пакет лежит в оверлее (окно 1, 0x4000..0x7FFF), физ. адрес:
+;   0xEC0000 + (addr_z80 - 0x4000) = 0xEBC000 + addr_z80.
+;   Никакого копирования/переключения банков не требуется.
+; -----------------------------------------------------------------------------
 gpu_load_fw_desc:
     ld a, (gpu_busy)
     or a
     jr nz, @fw_busy
+
+    ; --- проверить сигнатуру дескриптора ---
     ld e, (hl)
     inc hl
     ld d, (hl)
@@ -433,6 +468,8 @@ gpu_load_fw_desc:
     ld a, (hl)
     cp 1
     jr nz, @bad_cfg
+
+    ; --- скопировать дескриптор в gpu_fw_desc (для gpu_call_impl) ---
     dec hl
     dec hl
     dec hl
@@ -441,24 +478,34 @@ gpu_load_fw_desc:
     ld bc, 18
     ldir
     pop hl
-    ; Вычисляем физический адрес образа прошивки E:HL (из реального сегмента оверлея в окне 1)
-    ld a, (fw_image_bank)
-    or a
-    jr nz, @ext_bank
-    in a, (MMU_PORT_BANK_1)
-    ld hl, (fw_image_off)
-    call __mmu_seg_to_phys
-    jr @do_load
-@ext_bank:
-    ld e, a
-    ld hl, (fw_image_off)
-@do_load:
-    call gpu_load_ovl
+
+    ; --- взять image_off (fw_desc + 12) ---
+    ld de, 12
+    add hl, de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)              ; DE = image_off (адрес Z80 в окне 1)
+    ex de, hl               ; HL = image_off
+
+    ; --- физ. адрес оверлея: 0xEC0000 + (HL - 0x4000) = 0xEBC000 + HL ---
+    ld de, OVL_BASE - OVL_WIN1_START
+    add hl, de              ; HL = младшие 16 бит физ. адреса
+    ld a, (OVL_BASE >> 16) & 0xFF
+    ld e, a                 ; E:HL = 0xEC:xxxx
+
+    ; --- запустить прошивку ---
+    call gpu_start_impl
+    ret c
+
+    ; --- дождаться завершения ---
+    ld de, 0
+    call gpu_wait_ovl
     ret c
     ld a, GPU_STATE_READY
     ld (gpu_state), a
     xor a
     ret
+
 @fw_busy:
     ld a, ERR_BUSY
     scf
@@ -467,12 +514,22 @@ gpu_load_fw_desc:
     ld a, ERR_CONFIG
     scf
     ret
-    gpu_load_ovl:
+
+; -----------------------------------------------------------------------------
+; gpu_load_ovl — используется вектором __gpu_load (gpu_stub_load)
+;   E:HL = физ. адрес пакета (передаётся вызывающим)
+; -----------------------------------------------------------------------------
+gpu_load_ovl:
     call gpu_start_impl
     ret c
     ld de, 0
     jp gpu_wait_ovl
-    gpu_wait_ovl:
+
+; -----------------------------------------------------------------------------
+; gpu_wait_ovl — ожидание завершения (bit 7 в GPU_REG_STATUS)
+;   DE != 0 — таймаут в тиках, DE == 0 — gpu_wait_limit
+; -----------------------------------------------------------------------------
+gpu_wait_ovl:
     ld a, d
     or e
     jr nz, @has_to
@@ -517,7 +574,11 @@ gpu_load_fw_desc:
     ld b, a
     xor a
     ret
-    gpu_hw_reset:
+
+; -----------------------------------------------------------------------------
+; gpu_hw_reset — STOP + IRQ ACK
+; -----------------------------------------------------------------------------
+gpu_hw_reset:
     in a, (MMU_PORT_MMIO_PAGE)
     ld c, a
     ld a, MMIO_PAGE_GPU
@@ -530,7 +591,11 @@ gpu_load_fw_desc:
     xor a
     ld (gpu_busy), a
     ret
-    gpu_deinit_ovl:
+
+; -----------------------------------------------------------------------------
+; gpu_deinit_ovl
+; -----------------------------------------------------------------------------
+gpu_deinit_ovl:
     ld a, IRQ_LINE_GPU
     call __int_disable
     ld a, IRQ_LINE_GPU
@@ -543,7 +608,11 @@ gpu_load_fw_desc:
     ld (gpu_state), a
     xor a
     ret
-    gpu_command_ovl:
+
+; -----------------------------------------------------------------------------
+; gpu_command_ovl
+; -----------------------------------------------------------------------------
+gpu_command_ovl:
     cp CMD_RESET
     jr z, @cmd_reset
     cp CMD_STATUS

@@ -73,7 +73,7 @@ dump: $(GAME_BNK) ; $(P3PACK) --dump $(GAME_BNK)
 
 -include $(GAME_BNK).d
 
-INC_HDRS := $(wildcard ../../include/*.h ../../include/drivers/*.h) p3d_shaders.h p3d_math.h
+INC_HDRS := $(wildcard ../../include/*.h ../../include/drivers/*.h) p3d_shaders.h
 
 $(LINES_COM): p3lines.c $(OUT_PKTH) $(OUT_VECH) $(INC_HDRS) ../../build/bios_abi.asm ../../src/drivers/kbd.c
 	rm -f pk_p3de.h p3de_vec.h

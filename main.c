@@ -7,6 +7,8 @@
  * una consola de texto de 80x25.
  */
 #include <stdint.h>
+#include <stddef.h>
+#include <string.h>
 #include "drivers/mmu.h"
 #include "drivers/mmu_mem.h"
 #include "drivers/env.h"
@@ -20,6 +22,7 @@
 #include "drivers/vbuf8.h"
 #include "drivers/snd.h"
 #include "drivers/gpu.h"
+#include "drivers/p3d_abi.h"
 #include "drivers/display.h"
 #include "drivers/screen.h"
 #include "tune.h"
@@ -109,67 +112,82 @@ static void word(char* dst, const char* src, uint8_t max) {
 }
 
 /* ---- P3D: проверка драйверов GPU + Display и встроенной прошивки BIOS ---- */
-/* ---- P3D: проверка драйверов GPU + Display и встроенной прошивки BIOS ---- */
 static void cmd_p3d(void) {
-    static uint16_t args_w[12];
-    static uint16_t tbl_w[32];
-    uint8_t *args = (uint8_t *)args_w;
-    uint8_t *tbl_bank = (uint8_t *)tbl_w;
-    uint8_t st = 0, back, c;
+    static GpuArgs       args;
+    static P3dSceneBlock scene;
+    uint8_t st = 0, rc_call = 0, rc_wait = 0;
 
-    uint8_t e = gpu_init();
-    if (e != 0) {
+    /* 1. Инициализация драйверов с явной диагностикой */
+    uint8_t err = gpu_init();
+    if (err != 0) {
         con_puts("GPU init failed, err ");
-        con_puthex(e);
+        con_puthex(err);
         con_putc('\n');
         return;
     }
-    if (display_init() != 0) {
-        con_puts("Display init failed.\n");
+    err = display_init();
+    if (err != 0) {
+        con_puts("Display init failed, err ");
+        con_puthex(err);
+        con_putc('\n');
         return;
     }
 
-    /* Подготавливаем минимальный заголовок таблицы с 1 вьюпортом (0..319, 0..199) в банке 0xC6 */
-    for (c = 0; c < 64; c++) tbl_bank[c] = 0;
-    tbl_bank[0] = 0x33; tbl_bank[1] = 0x50; /* 'P3' */
-    tbl_bank[2] = 7; tbl_bank[3] = 0xC6;
-    tbl_bank[4] = 1; tbl_bank[6] = 0x10;
-    /* TableDesc[0]: kind=1 (VIEWPORTS), count=1, src_bank=0xC6, src_offset=0x0030 */
-    tbl_bank[0x10] = 1; tbl_bank[0x14] = 1;
-    tbl_bank[0x16] = 0xC6; tbl_bank[0x18] = 0x30;
-    /* Viewport[0] по смещению 0x30: min_x=0, max_x=319, min_y=0, max_y=199, bg_color=1 */
-    tbl_bank[0x32] = 0x3F; tbl_bank[0x33] = 0x01; /* 319 */
-    tbl_bank[0x36] = 199;
-    tbl_bank[0x3F] = 1; /* bg_color = 1 */
-    dma_copy(dma_phys(tbl_bank), 0xF18000UL, 64);
+    /* 2. Инициализация дескриптора сцены в начале 64К-страницы 0xC7 (0xC70000) */
+    memset(&scene, 0, sizeof(scene));
+    scene.hdr.signature  = 0x5033; /* 'P3' */
+    scene.hdr.version    = 7;
+    scene.hdr.bank_id    = 0xC7;
+    scene.hdr.dir_count  = 1;
+    scene.hdr.dir_offset = sizeof(BankHeader);
 
+    scene.dir.kind       = 1;      /* VIEWPORTS */
+    scene.dir.count      = 1;
+    scene.dir.src_bank   = 0xC7;
+    scene.dir.src_offset = sizeof(BankHeader) + sizeof(TableDesc);
+
+    scene.vp.max_x       = 319;
+    scene.vp.max_y       = 199;
+    scene.vp.bg_color    = 1;
+
+    dma_copy(dma_phys(&scene), 0xF10000UL, sizeof(scene));
+
+    /* 3. Настройка палитры и постоянных полей вызова */
     display_pal_set(0, 0x000);
     display_pal_set(1, 0x04C);
 
-    for (c = 0; c < 24; c++) args[c] = 0;
-    args[12] = 320 & 0xFF; args[13] = 320 >> 8; /* fb_pitch = 320 */
+    memset(&args, 0, sizeof(args));
+    args.fb_pitch   = 320;
+    args.table_page = 0xF1;
 
+    /* 4. Главный цикл рендера (не печатаем в текстовый VRAM во время графического режима) */
     while (!kbd_hit()) {
-        back = display_get_back();
-        args[16] = back;
-        args[17] = 0xC6;
-        tbl_bank[0x3F] = (uint8_t)((tbl_bank[0x3F] + 1) & 15);
-        display_pal_set(tbl_bank[0x3F], (uint16_t)(tbl_bank[0x3F] * 0x111));
-        dma_copy(dma_phys(&tbl_bank[0x3F]), 0xF18000UL + 0x3F, 1);
+        args.fb_page = display_get_back();
 
-        gpu_call(1, args, 12); /* SH_CLEAR */
-        gpu_wait(50, &st);
+        scene.vp.bg_color = (uint8_t)((scene.vp.bg_color + 1) & 15);
+        display_pal_set(scene.vp.bg_color, (uint16_t)(scene.vp.bg_color * 0x111));
+        dma_copy(dma_phys(&scene.vp.bg_color), 0xF10000UL + offsetof(P3dSceneBlock, vp.bg_color), 1);
+
+        rc_call = gpu_call(2, &args, sizeof(GpuArgs) / 2); /* SH_CLEAR */
+        rc_wait = gpu_wait(50, &st);
+
         display_flip();
         display_wait_vblank(10);
     }
     kbd_getc();
 
-    /* Возврат в текстовый режим консоли */
+    /* 5. Восстановление текстового режима и вывод итогового статуса */
     display_deinit();
-    crtc_set_mode(3);
+    int_set_handler(INT_LINE_VBLANK, on_vblank);
+    int_enable(INT_LINE_VBLANK);
+    vbuf8_text_mode();
     palette_set_color_12b(0, 0x0026);
     palette_set_color_12b(1, 0x0FFF);
-    con_clear();
+
+    con_puts("gpu_call=");  con_puthex(rc_call);
+    con_puts(" wait=");     con_puthex(rc_wait);
+    con_puts(" gpu_st=");   con_puthex(st);
+    con_putc('\n');
 }
 
 /* ---- Ordenes */

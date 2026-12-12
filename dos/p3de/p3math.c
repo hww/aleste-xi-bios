@@ -8,10 +8,9 @@
 #include <stdint.h>
 #include <cpm.h>
 #include "p3d_hw.h"
+#include "p3d_abi.h"
 #include "p3d_shaders.h"
-#include "p3d_math.h"
 #include "pk_p3de.h"
-#include "p3d_math.h"
 
 #define ARGS_ROM_ADDR 0x0FE0
 
