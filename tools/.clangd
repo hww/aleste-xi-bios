@@ -1,0 +1,6 @@
+CompileFlags:
+  Add:
+    - -I../../include
+    - -I../../build
+    - -Ip3pack
+    - -Ip3pack/depts

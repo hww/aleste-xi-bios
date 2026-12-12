@@ -11,6 +11,8 @@
 
 namespace lx {
 
+constexpr int Debugger::HIST_N; // или size_t, как в debugger.h
+
 Debugger::Debugger(Machine& mm) : m(mm) {
     m.break_check = [this](uint16_t pc) { return check(pc); };
 }

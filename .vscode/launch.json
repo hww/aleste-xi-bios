@@ -1,6 +1,26 @@
 {
     "version": "0.2.0",
     "configurations": [
+ {
+            "name": "Debug Z80 BIOS (DeZog)",
+            "type": "dezog",
+            "request": "launch",
+            "remoteType": "mame",
+            "mame": {
+                "hostname": "localhost",
+                "port": 1234
+            },
+            "z88dk": [
+                {
+                    "path": "build/aleste.map",
+                    "mapFile": "build/aleste.map",
+                    "srcDirs": [
+                        ""
+                    ]
+                }
+            ],
+            "rootFolder": "${workspaceFolder}"
+        },
         {
             "name": "Debug alestelx (LX-DOS)",
             "type": "cppdbg",

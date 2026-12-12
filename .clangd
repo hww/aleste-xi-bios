@@ -1,0 +1,16 @@
+If:
+  PathMatch: [emulator/.*, deps/lx-gpu-rtl/emul/.*, deps/lx-gpu-rtl/tools/.*]
+CompileFlags:
+  CompilationDatabase: emulator/build
+
+---
+If:
+  PathMatch: [tools/.*]
+CompileFlags:
+  Add: [-Iinclude, -Ibuild, -Itools/p3pack, -Itools/p3pack/depts]
+
+---
+If:
+  PathExclude: [emulator/.*, deps/lx-gpu-rtl/emul/.*, deps/lx-gpu-rtl/tools/.*, tools/.*]
+Diagnostics:
+  Suppress: '*'
