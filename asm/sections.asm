@@ -1,9 +1,10 @@
 ; Global memory layout (Aleste LX BIOS, fixed for linking)
+; Старший байт 24-битного ORG = номер 64К-блока (0x00..0xFF = 16 МБ)
 SECTION code_crt_start
-org 0x0000
+org 0xC00000
 
 SECTION code_compiler
-org 0x0200
+org 0xC00200
 
 ; Library code and data follow code_compiler (no org: chained)
 SECTION CODE
@@ -26,50 +27,35 @@ SECTION bss_user
 SECTION BSS_END
 
 SECTION DRV_CODE
-org 0xC000          ; 10.25 КБ (0xC000..0xE8FF)
+org 0xC0C000        ; 10.25 КБ (0xC0C000..0xC0E87F)
 
-; The font uses 1792 bytes (0x700): FONT_DATA starts at E900h so that DRV_CODE
-; gets the unused 256 bytes. Temporary, until the driver code overlays.
 SECTION FONT_DATA
-org 0xE880          ; 1.75 КБ (0xE880..0xEF7F)
+org 0xC0E880        ; 1.75 КБ (0xC0E880..0xC0EF7F)
 
 SECTION DRV_DATA
-org 0xEF80          ; 3.08 КБ (0xEF80..0xFBCF = 3152 байта)
+org 0xC0EF80        ; 3.08 КБ (0xC0EF80..0xC0FBCF)
 
-; Overlays (drivers/ovl/ovl.asm; naming by hww, 10-12-2026): a section
-; OVL_<NAME>_P<n> runs in the Z80 page n (P1 = 4000h: code), at most 16 KB,
-; and OVL_ID_<NAME> is its logical id. mkrom finds them by name, checks the
-; ORG and the size, puts each blob in the overlay area of LX.ROM (the second
-; 64 KB, loaded at EC0000h) and fills ovl_seg_table. Ids 0..3.
+; Overlays: 16К-сегменты в окне P1 (0x4000..0x7FFF), складываются mkrom с 0xEC0000
 PUBLIC OVL_ID_VBUF
 defc OVL_ID_VBUF = 0
 SECTION OVL_VBUF_P1
-org 0x4000          ; vbuf_64k8b (320x200x256)
+org 0xB04000
 
-; GPU Driver
 PUBLIC OVL_ID_GPU
 defc OVL_ID_GPU = 1
 SECTION OVL_GPU_P1
-org 0x4000          ; GPU packet driver init/load + default P3D firmware
-align 2
+org 0xB14000
 
-; Scteen Manager
 PUBLIC OVL_ID_SCR
 defc OVL_ID_SCR = 2
 SECTION OVL_SCR_P1
-org 0x4000          ; Screen Manager overlay (open/close/activate/palette)
+org 0xB24000
 
-; The kernel stack of the syscalls (drivers/mmu/env.asm): it has to be in
-; page 3, the only page that stays the system's while a program runs.
-; Declared before DRV_VTABLE so that the library sections still follow the
-; vtable, as before.
 SECTION DRV_KSTACK
-org 0xFF40          ; 189 B (0xFF40..0xFFFC): kernel and interrupt stacks
+org 0xC0FF40
 
-; FFFDh: the kernel's half of the syscall gate (mapper v3): the user's
-; OUT (F2h),A at FFFBh carries on here with the supervisor's map
 SECTION DRV_GATE
-org 0xFFFD          ; 3 B: JP env_syscall_impl
+org 0xC0FFFD
 
 SECTION DRV_VTABLE
-org 0xFBD0          ; 880 B (0xFBD0..0xFF3F)
+org 0xC0FBD0

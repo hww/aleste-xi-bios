@@ -135,8 +135,9 @@ int main(int argc, char **argv) {
         const char *sym = tok[0];
         unsigned int addr = (unsigned int)strtoul(tok[2] + 1, NULL, 16);
 
-        if (strcmp(sym, "_bios_abi_id") == 0) abi_at = (int)addr;
-        if (strcmp(sym, "_ovl_seg_table") == 0) ovl_table_at = (int)addr;
+        if (strcmp(sym, "_bios_abi_id") == 0) abi_at = (int)(addr & 0xFFFF);
+        if (strcmp(sym, "_ovl_seg_table") == 0) ovl_table_at = (int)(addr & 0xFFFF);
+
 
         // Автоматически читаем __<map_sec>_head из asm/sections.asm
         if (strncmp(sym, "__", 2) == 0 && ends_with(sym, "_head")) {
@@ -144,11 +145,12 @@ int main(int argc, char **argv) {
                 char expected[64];
                 snprintf(expected, sizeof(expected), "__%s_head", SECTIONS[i].map_sec);
                 if (strcmp(sym, expected) == 0) {
-                    SECTIONS[i].start = addr;
+                    SECTIONS[i].start = addr & 0xFFFF;
                     break;
                 }
             }
         }
+
 
         if (strncmp(sym, "__OVL_", 6) == 0 && (ends_with(sym, "_head") || ends_with(sym, "_size"))) {
             char sec[64];
@@ -165,7 +167,8 @@ int main(int argc, char **argv) {
                     if (!abi_buf) return 1;
                 }
                 abi_len += (size_t)snprintf(abi_buf + abi_len, abi_cap - abi_len,
-                                            "PUBLIC %s\ndefc %s = 0x%04X\n", sym, sym, addr);
+                                            "PUBLIC %s\ndefc %s = 0x%04X\n", sym, sym, addr & 0xFFFF);
+
                 sym_count++;
             }
         }
@@ -251,10 +254,10 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[BUILD FAILED] %s: the name must end in _P0.._P3\n", o->name);
             bad = 1;
         }
-        else if (o->head != (long)o->page * 0x4000)
+        else if ((o->head & 0xFFFF) != (long)o->page * 0x4000)
         {
             fprintf(stderr, "[BUILD FAILED] %s starts at %04lX, not %04X: is it declared with its ORG in asm/sections.asm?\n",
-                    o->name, o->head, o->page * 0x4000);
+                    o->name, o->head & 0xFFFF, o->page * 0x4000);
             bad = 1;
         }
         if (o->size > 0x4000)

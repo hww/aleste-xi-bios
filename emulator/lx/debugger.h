@@ -52,7 +52,9 @@ public:
     void remove_bp(uint16_t a) { bps.erase(a); }
     // disk a|b fichero, eject a|b: lo hace el programa principal (fichero "" = expulsar)
     std::function<void(int, const std::string&)> disk_hook;
-
+    void add_phys_bp(uint32_t phys) { pbps.insert(phys & 0xFFFFFF); }
+    void remove_phys_bp(uint32_t phys) { pbps.erase(phys & 0xFFFFFF); }
+    
 private:
     Machine& m;
     bool pause = false, quit = false;

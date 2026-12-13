@@ -93,3 +93,5 @@ dos/test/sys/envsys_u.bin
 
 # Any combined file
 combined_code.txt
+
+tools/aleste-dap

@@ -1,23 +1,35 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-TOOLS      = mkrom mkdos geninc
+TOOLS      = mkrom mkdos geninc mksld aleste-dap
 SUBDIRS    = msxdisk
 SUBDIR_BINS = msxdisk/make_msxdisk
 
-.PHONY: all clean $(SUBDIRS)
+DAP_SRC    = $(abspath ../.vscode/aleste-dap)
+WSL_EXT    = $(HOME)/.vscode-server/extensions/local.aleste-dap-0.1.0
 
-all: $(TOOLS) $(SUBDIRS)
+.PHONY: all clean install-dap $(SUBDIRS)
 
-# --- обычные инструменты (один .c → один бинарник) ---
+all: $(TOOLS) $(SUBDIRS) install-dap
+
 %: %.c
 	$(CC) $(CFLAGS) $< -o $@
 
-# --- подкаталоги со своим Makefile ---
+install-dap: aleste-dap
+	@if [ -d "$(HOME)/.vscode-server/extensions" ]; then \
+		ln -sfn "$(DAP_SRC)" "$(WSL_EXT)"; \
+	fi
+	@if command -v cmd.exe >/dev/null 2>&1; then \
+		WIN_HOME=$$(wslpath "$$(cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r')" 2>/dev/null); \
+		if [ -n "$$WIN_HOME" ] && [ -d "$$WIN_HOME/.vscode/extensions" ]; then \
+			rm -rf "$$WIN_HOME/.vscode/extensions/local.aleste-dap-0.1.0"; \
+			cp -r "$(DAP_SRC)" "$$WIN_HOME/.vscode/extensions/local.aleste-dap-0.1.0"; \
+		fi; \
+	fi
+
 $(SUBDIRS):
 	$(MAKE) -C $@
 
-# --- очистка ---
 clean:
 	rm -f $(TOOLS)
 	for d in $(SUBDIRS); do $(MAKE) -C $$d clean; done
