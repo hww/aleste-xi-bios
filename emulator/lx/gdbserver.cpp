@@ -209,9 +209,17 @@ void GdbServer::handle(const std::string& p) {
     case 'c':
         if (p.size() > 1) set_reg(11, (uint16_t)strtoul(p.c_str() + 1, nullptr, 16));
         dbg.set_paused(false); running = true; return;
-    case 's':
+    case 's': {
         if (p.size() > 1) set_reg(11, (uint16_t)strtoul(p.c_str() + 1, nullptr, 16));
-        dbg.step_quiet(); stop_reply(5); return;
+        uint16_t pc_before = reg(11);
+        uint8_t op = m.peek(pc_before);
+        int iff1 = z80ex_get_reg(m.cpu, regIFF1);
+        if (iff1 && op != 0xF3 && op != 0xFB) z80ex_set_reg(m.cpu, regIFF1, 0);
+        dbg.step_quiet();
+        if (iff1 && op != 0xF3 && op != 0xFB) z80ex_set_reg(m.cpu, regIFF1, iff1);
+        stop_reply(5);
+        return;
+    };
     case 'Z': case 'z': {
         int type = p[1] - '0';
         if (type != 0 && type != 1) { send(""); return; }          // solo de ejecucion

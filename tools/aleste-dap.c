@@ -1,5 +1,6 @@
 // tools/aleste-dap.c — Нативный DAP-адаптер для VS Code <-> alestelx (GDB RSP)
 // с 24-битными физическими адресами
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -83,10 +84,13 @@ static int gdb_sock = -1;
 static bool gdb_no_ack = false;
 static bool target_running = false;
 static int dap_seq = 1;
+static uint32_t temp_step_bp = 0;
 
 // Кэш последних регистров Z80: AF BC DE HL AF' BC' DE' HL' IX IY SP PC
 static uint16_t z80_regs[12];
 static uint32_t cur_phys_pc = 0xC00000;
+
+static void gdb_monitor(const char *mon_cmd);
 
 // -------------------- Утилиты строк и путей --------------------
 
@@ -134,8 +138,36 @@ static void make_abs_path(char *dst, size_t cap, const char *rel) {
     else snprintf(dst, cap, "%s/%s", workspace_root, tmp);
 }
 
-// -------------------- Преобразование в 24-битный физический адрес
-// --------------------
+static void sync_all_breakpoints(void) {
+    gdb_monitor("bc all");
+    for (int i = 0; i < n_active_bps; i++) {
+        char mcmd[64];
+        snprintf(mcmd, sizeof(mcmd), "b p:%06X", active_bps[i].phys);
+        gdb_monitor(mcmd);
+    }
+    if (temp_step_bp != 0) {
+        char mcmd[64];
+        snprintf(mcmd, sizeof(mcmd), "b p:%06X", temp_step_bp);
+        gdb_monitor(mcmd);
+    }
+}
+
+
+static uint32_t get_call_next_offset(uint8_t op) {
+    // CALL nn (0xCD) или условные CALL cc, nn
+    if (op == 0xCD || op == 0xC4 || op == 0xCC || op == 0xD4 ||
+        op == 0xDC || op == 0xE4 || op == 0xEC || op == 0xF4 || op == 0xFC) {
+        return 3;
+    }
+    // RST 00h..38h
+    if ((op & 0xC7) == 0xC7) {
+        return 1;
+    }
+    return 0;
+}
+
+
+// -------------------- Преобразование в 24-битный физический адрес --------------------
 
 static int get_ovl_id_by_hi(uint8_t hi) {
   for (int i = 0; i < novl; i++) {
@@ -609,6 +641,7 @@ static void gdb_monitor(const char *mon_cmd) {
   }
   gdb_cmd(hex_cmd, NULL, 0);
 }
+
 static int hexval(char c) {
   if (c >= '0' && c <= '9')
     return c - '0';
@@ -655,13 +688,30 @@ static void gdb_refresh_state(void) {
 }
 
 static uint8_t gdb_read_phys_byte(uint32_t phys) {
-  char cmd[64], resp[32];
-  snprintf(cmd, sizeof(cmd), "m%x,1", phys + 0x10000u);
-  gdb_cmd(cmd, resp, sizeof(resp));
-  if (strlen(resp) >= 2)
-    return (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
-  return 0xFF;
+    char cmd[64], resp[32];
+    snprintf(cmd, sizeof(cmd), "m%x,1", phys + 0x10000u);
+    gdb_cmd(cmd, resp, sizeof(resp));
+    if (strlen(resp) >= 2) {
+        return (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
+    }
+    return 0xFF;
 }
+
+static uint32_t find_next_c_line_phys(const char *file, int cur_line) {
+    uint32_t best_phys = 0;
+    int best_line = 0;
+    for (int i = 0; i < nlmap; i++) {
+        if (strcmp(lmap[i].file, file) != 0) continue;
+        if (lmap[i].line > cur_line && (best_line == 0 || lmap[i].line < best_line)) {
+            best_line = lmap[i].line;
+            best_phys = lmap[i].phys24;
+        }
+    }
+    // Если следующая строка слишком далеко (другая функция), не ставим точку в никуда
+    if (best_line > cur_line + 15) return 0;
+    return best_phys;
+}
+
 // -------------------- DAP JSON протокол (stdin/stdout) --------------------
 
 static void dap_send_json(const char *json) {
@@ -738,10 +788,12 @@ static void handle_dap_request(const char *msg) {
         dap_send_response(req_seq, cmd, true,
                           "{\"supportsConfigurationDoneRequest\":true,"
                           "\"supportsEvaluateForHovers\":true,"
-                          "\"supportsReadMemoryRequest\":true}");
+                          "\"supportsReadMemoryRequest\":true,"
+                          "\"supportsStepOutRequest\":true}");
         dap_send_event("initialized", NULL);
         return;
     }
+
 
     if (strcmp(cmd, "launch") == 0 || strcmp(cmd, "attach") == 0) {
         json_get_str(msg, "workspaceRoot", workspace_root, sizeof(workspace_root));
@@ -843,22 +895,75 @@ static void handle_dap_request(const char *msg) {
     if (strcmp(cmd, "stackTrace") == 0) {
         gdb_refresh_state();
         const LineMap *lm = lookup_phys_line(cur_phys_pc);
-        char body[2048];
+
+        // Ищем адрес возврата в стеке для второго кадра Call Stack (это заодно разблокирует Step Out в VS Code)
+        uint16_t sp = z80_regs[10];
+        uint32_t caller_phys = 0;
+        for (int off = 0; off < 24; off += 2) {
+            uint16_t addr = (uint16_t)(sp + off);
+            char mcmd[64], resp[32];
+            snprintf(mcmd, sizeof(mcmd), "m%x,2", (unsigned int)addr);
+            gdb_cmd(mcmd, resp, sizeof(resp));
+            if (strlen(resp) < 4) continue;
+            uint8_t lo = (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
+            uint8_t hi = (uint8_t)((hexval(resp[2]) << 4) | hexval(resp[3]));
+            uint16_t ret_pc = (uint16_t)(lo | (hi << 8));
+            if (ret_pc < 3) continue;
+            uint32_t cands[5] = {
+                0xC00000u + ret_pc,
+                ((ret_pc >> 14) == 1) ? (0xEC0000u + (ret_pc & 0x3FFF)) : 0,
+                ((ret_pc >> 14) == 1) ? (0xEC4000u + (ret_pc & 0x3FFF)) : 0,
+                ((ret_pc >> 14) == 1) ? (0xEC8000u + (ret_pc & 0x3FFF)) : 0,
+                ((ret_pc >> 14) == 1) ? (0xECC000u + (ret_pc & 0x3FFF)) : 0
+            };
+            for (int c = 0; c < 5; c++) {
+                uint32_t p = cands[c];
+                if (p == 0 || !lookup_phys_line(p)) continue;
+                uint8_t op3 = gdb_read_phys_byte(p - 3);
+                uint8_t op1 = gdb_read_phys_byte(p - 1);
+                if (get_call_next_offset(op3) == 3 || get_call_next_offset(op1) == 1) {
+                    caller_phys = p;
+                    break;
+                }
+            }
+            if (caller_phys != 0) break;
+        }
+
+        char frame0[1024], frame1[1024], body[2560];
         if (lm) {
             char abs_src[512];
             make_abs_path(abs_src, sizeof(abs_src), lm->file);
-            snprintf(body, sizeof(body),
-                     "{\"stackFrames\":[{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":%d,\"column\":1,"
-                     "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}],\"totalFrames\":1}",
-                     z80_regs[11], cur_phys_pc, lm->line, lm->file, abs_src);
+            snprintf(frame0, sizeof(frame0),
+                      "{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":%d,\"column\":1,"
+                      "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}",
+                      z80_regs[11], cur_phys_pc, lm->line, lm->file, abs_src);
         } else {
-            snprintf(body, sizeof(body),
-                     "{\"stackFrames\":[{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":0,\"column\":0}],\"totalFrames\":1}",
-                     z80_regs[11], cur_phys_pc);
+            snprintf(frame0, sizeof(frame0),
+                      "{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":0,\"column\":0}",
+                      z80_regs[11], cur_phys_pc);
+        }
+
+        if (caller_phys != 0) {
+            const LineMap *clm = lookup_phys_line(caller_phys);
+            if (clm) {
+                char abs_csrc[512];
+                make_abs_path(abs_csrc, sizeof(abs_csrc), clm->file);
+                snprintf(frame1, sizeof(frame1),
+                          ",{\"id\":2,\"name\":\"CALLER [p:%06X]\",\"line\":%d,\"column\":1,"
+                          "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}",
+                          caller_phys, clm->line, clm->file, abs_csrc);
+            } else {
+                snprintf(frame1, sizeof(frame1),
+                          ",{\"id\":2,\"name\":\"CALLER [p:%06X]\",\"line\":0,\"column\":0}", caller_phys);
+            }
+            snprintf(body, sizeof(body), "{\"stackFrames\":[%s%s],\"totalFrames\":2}", frame0, frame1);
+        } else {
+            snprintf(body, sizeof(body), "{\"stackFrames\":[%s],\"totalFrames\":1}", frame0);
         }
         dap_send_response(req_seq, cmd, true, body);
         return;
     }
+
 
     if (strcmp(cmd, "scopes") == 0) {
         dap_send_response(req_seq, cmd, true,
@@ -888,20 +993,107 @@ static void handle_dap_request(const char *msg) {
         return;
     }
 
-    if (strcmp(cmd, "next") == 0) {
+    if (strcmp(cmd, "next") == 0 || strcmp(cmd, "stepIn") == 0) {
+        bool is_over = (strcmp(cmd, "next") == 0);
         dap_send_response(req_seq, cmd, true, NULL);
-        gdb_monitor("n");
-        gdb_send_raw("c");
-        target_running = true;
+        gdb_refresh_state();
+        const LineMap *lm = lookup_phys_line(cur_phys_pc);
+
+        // 1. Ассемблер: строго 1 инструкция (с перешагиванием CALL при F10)
+        if (!lm || ends_with(lm->file, ".asm") || ends_with(lm->file, ".inc")) {
+            uint8_t op = gdb_read_phys_byte(cur_phys_pc);
+            uint32_t call_len = is_over ? get_call_next_offset(op) : 0;
+            if (call_len > 0) {
+                temp_step_bp = cur_phys_pc + call_len;
+                sync_all_breakpoints();
+                gdb_send_raw("c");
+                target_running = true;
+            } else {
+                char resp[128];
+                gdb_cmd("s", resp, sizeof(resp));
+                gdb_refresh_state();
+                dap_send_event("stopped", "{\"reason\":\"step\",\"threadId\":1}");
+            }
+            return;
+        }
+
+        // 2. C-код, Step Over (F10): ставим временный брейкпоинт прямо на следующую строку C
+        if (is_over) {
+            uint32_t next_phys = find_next_c_line_phys(lm->file, lm->line);
+            if (next_phys != 0 && next_phys != cur_phys_pc) {
+                temp_step_bp = next_phys;
+                sync_all_breakpoints();
+                gdb_send_raw("c");
+                target_running = true;
+                return;
+            }
+        }
+
+        // 3. C-код, Step Into (F11) или последняя строка функции: шагаем до смены строки/файла
+        char start_file[256];
+        snprintf(start_file, sizeof(start_file), "%s", lm->file);
+        int start_line = lm->line;
+
+        for (int guard = 0; guard < 200; guard++) {
+            char resp[128];
+            gdb_cmd("s", resp, sizeof(resp));
+            gdb_refresh_state();
+            const LineMap *cur = lookup_phys_line(cur_phys_pc);
+            if (!cur || cur->line != start_line || strcmp(cur->file, start_file) != 0) {
+                break;
+            }
+        }
+        dap_send_event("stopped", "{\"reason\":\"step\",\"threadId\":1}");
         return;
     }
 
-    if (strcmp(cmd, "stepIn") == 0) {
+        if (strcmp(cmd, "stepOut") == 0) {
         dap_send_response(req_seq, cmd, true, NULL);
-        char resp[128];
-        gdb_cmd("s", resp, sizeof(resp));
         gdb_refresh_state();
-        dap_send_event("stopped", "{\"reason\":\"step\",\"threadId\":1}");
+        uint16_t sp = z80_regs[10];
+        uint32_t target_ret_phys = 0;
+
+        for (int off = 0; off < 24; off += 2) {
+            uint16_t addr = (uint16_t)(sp + off);
+            char mcmd[64], resp[32];
+            snprintf(mcmd, sizeof(mcmd), "m%x,2", (unsigned int)addr);
+            gdb_cmd(mcmd, resp, sizeof(resp));
+            if (strlen(resp) < 4) continue;
+
+            uint8_t lo = (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
+            uint8_t hi = (uint8_t)((hexval(resp[2]) << 4) | hexval(resp[3]));
+            uint16_t ret_pc = (uint16_t)(lo | (hi << 8));
+            if (ret_pc < 3) continue;
+
+            uint32_t cands[5] = {
+                0xC00000u + ret_pc,
+                ((ret_pc >> 14) == 1) ? (0xEC0000u + (ret_pc & 0x3FFF)) : 0,
+                ((ret_pc >> 14) == 1) ? (0xEC4000u + (ret_pc & 0x3FFF)) : 0,
+                ((ret_pc >> 14) == 1) ? (0xEC8000u + (ret_pc & 0x3FFF)) : 0,
+                ((ret_pc >> 14) == 1) ? (0xECC000u + (ret_pc & 0x3FFF)) : 0
+            };
+
+            for (int c = 0; c < 5; c++) {
+                uint32_t p = cands[c];
+                if (p == 0 || !lookup_phys_line(p)) continue;
+                uint8_t op3 = gdb_read_phys_byte(p - 3);
+                uint8_t op1 = gdb_read_phys_byte(p - 1);
+                if (get_call_next_offset(op3) == 3 || get_call_next_offset(op1) == 1) {
+                    target_ret_phys = p;
+                    break;
+                }
+            }
+            if (target_ret_phys != 0) break;
+        }
+
+        if (target_ret_phys != 0) {
+            temp_step_bp = target_ret_phys;
+            sync_all_breakpoints();
+            gdb_send_raw("c");
+            target_running = true;
+        } else {
+            dap_send_event("stopped", "{\"reason\":\"step\",\"threadId\":1}");
+        }
         return;
     }
 
@@ -943,10 +1135,8 @@ static void handle_dap_request(const char *msg) {
     dap_send_response(req_seq, cmd, true, NULL);
 }
 
-int main(void) { setvbuf(stdin, NULL, _IONBF, 0);
+int main(void) {
     setvbuf(stdin, NULL, _IONBF, 0);
-    FILE *f = fopen("/tmp/dap_boot.log", "w");
-    if (f) { fprintf(f, "BOOT OK\n"); fclose(f); }
     char line[512];
     while (1) {
         fd_set rfds;
@@ -957,14 +1147,22 @@ int main(void) { setvbuf(stdin, NULL, _IONBF, 0);
             FD_SET(gdb_sock, &rfds);
             if (gdb_sock > maxfd) maxfd = gdb_sock;
         }
+
         if (select(maxfd + 1, &rfds, NULL, NULL, NULL) <= 0) continue;
 
         if (gdb_sock >= 0 && target_running && FD_ISSET(gdb_sock, &rfds)) {
             char resp[256];
             if (gdb_recv_packet(resp, sizeof(resp), 0) > 0 && resp[0] == 'T') {
                 target_running = false;
+                bool was_temp = (temp_step_bp != 0);
+                if (was_temp) {
+                    temp_step_bp = 0;
+                    sync_all_breakpoints();
+                }
                 gdb_refresh_state();
-                dap_send_event("stopped", "{\"reason\":\"breakpoint\",\"threadId\":1}");
+                dap_send_event("stopped", was_temp
+                    ? "{\"reason\":\"step\",\"threadId\":1}"
+                    : "{\"reason\":\"breakpoint\",\"threadId\":1}");
             }
         }
 
