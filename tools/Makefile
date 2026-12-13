@@ -1,7 +1,7 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-TOOLS      = mkrom mkdos geninc mksld aleste-dap
+TOOLS      = mkrom mkdos geninc aleste-dap
 SUBDIRS    = msxdisk
 SUBDIR_BINS = msxdisk/make_msxdisk
 

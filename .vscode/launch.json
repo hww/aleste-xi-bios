@@ -2,37 +2,6 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug Z80 BIOS (DeZog)",
-            "type": "dezog",
-            "request": "launch",
-            "remoteType": "cspect",
-            "preLaunchTask": "start-alestelx-dzrp",
-            "cspect": { "hostname": "127.0.0.1", "port": 11001 },
-            "memoryModel": "CUSTOM",
-            "customMemory": {
-                "slots": [
-                    { "name": "slot0", "range": ["0x0000", "0x3FFF"], "banks": [{ "index": [0, 255] }] },
-                    { "name": "slot1", "range": ["0x4000", "0x7FFF"], "banks": [{ "index": [0, 255] }] },
-                    { "name": "slot2", "range": ["0x8000", "0xBFFF"], "banks": [{ "index": [0, 255] }] },
-                    { "name": "slot3", "range": ["0xC000", "0xFFFF"], "banks": [{ "index": [0, 255] }] }
-                ]
-            },
-            "sjasmplus": [
-                {
-                    "path": "build/aleste.sld",
-                    "srcDirs": [
-                        ""
-                    ]
-                }
-            ],
-            "sourceFileMap": {
-                "/home/valery/projects": "/mnt/d/projects",
-                "/mnt/d/projects": "/home/valery/projects"
-            },
-            "rootFolder": "${workspaceFolder}",
-            "startAutomatically": false
-        },
-        {
             "name": "Debug Aleste LX (Native 24-bit)",
             "type": "aleste",
             "request": "launch",
