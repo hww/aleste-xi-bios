@@ -74,6 +74,26 @@ typedef struct {
 static ActiveBp active_bps[MAX_BPS];
 static int n_active_bps = 0;
 
+typedef struct {
+    char name[48];
+    char type_str[32];
+    int ix_off;
+    int size;
+} LocalVar;
+
+typedef struct {
+    char func_name[64];
+    char file[256];
+    uint32_t start_phys;
+    uint32_t end_phys;
+    LocalVar vars[24];
+    int nvars;
+} FuncFrame;
+
+#define MAX_FRAMES 512
+static FuncFrame frames[MAX_FRAMES];
+static int nframes = 0;
+
 static char workspace_root[512] = ".";
 static char map_path_cfg[512] = "build/aleste.map";
 static char build_dir_cfg[512] = "build";
@@ -356,6 +376,152 @@ static void add_line_map(const char *file, int line, uint32_t phys24) {
   nlmap++;
 }
 
+static int c_type_size(const char *t) {
+    if (strchr(t, '*')) return 2;
+    if (strstr(t, "32") || strstr(t, "long") || strstr(t, "float")) return 4;
+    if (strstr(t, "16") || strstr(t, "int") || strstr(t, "short")) return 2;
+    return 1;
+}
+
+static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_offs, int n_neg) {
+    if (!fr->file[0] || start_line <= 0) return;
+    char abs_c[512];
+    make_abs_path(abs_c, sizeof(abs_c), fr->file);
+    FILE *fc = fopen(abs_c, "r");
+    if (!fc) return;
+
+    char line[512];
+    int lno = 0;
+    char decl_buf[2048] = "";
+    bool in_sig = false, sig_done = false;
+    int brace_depth = 0;
+    int neg_idx = 0;
+
+    while (fgets(line, sizeof(line), fc)) {
+        lno++;
+        if (lno < start_line) continue;
+        if (lno > start_line + 120) break;
+
+        if (!sig_done) {
+            strncat(decl_buf, line, sizeof(decl_buf) - strlen(decl_buf) - 1);
+            if (strchr(line, '(')) in_sig = true;
+            if (in_sig && strchr(line, '{')) {
+                sig_done = true;
+                brace_depth = 1;
+                char *lp = strchr(decl_buf, '(');
+                char *rp = strrchr(decl_buf, ')');
+                if (lp && rp && rp > lp) {
+                    *rp = 0;
+                    char *args = lp + 1;
+                    while (*args && isspace((unsigned char)*args)) args++;
+                    if (strcmp(args, "void") != 0 && *args != 0) {
+                        int cur_off = 4;
+                        char *tok = strtok(args, ",");
+                        while (tok && fr->nvars < 24) {
+                            while (*tok && isspace((unsigned char)*tok)) tok++;
+                            char *end = tok + strlen(tok);
+                            while (end > tok && isspace((unsigned char)end[-1])) *--end = 0;
+                            char *id = end;
+                            while (id > tok && (isalnum((unsigned char)id[-1]) || id[-1] == '_')) id--;
+                            if (id > tok && *id) {
+                                LocalVar *lv = &fr->vars[fr->nvars++];
+                                snprintf(lv->name, sizeof(lv->name), "%s", id);
+                                snprintf(lv->type_str, sizeof(lv->type_str), "%.*s", (int)(id - tok), tok);
+                                lv->size = c_type_size(lv->type_str);
+                                lv->ix_off = cur_off;
+                                cur_off += lv->size;
+                            }
+                            tok = strtok(NULL, ",");
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        for (char *p = line; *p; p++) {
+            if (*p == '{') brace_depth++;
+            else if (*p == '}') brace_depth--;
+        }
+        if (brace_depth <= 0) break;
+
+        char *s = line;
+        while (*s && isspace((unsigned char)*s)) s++;
+        if (strncmp(s, "//", 2) == 0 || strncmp(s, "/*", 2) == 0 || *s == 0) continue;
+        if (strncmp(s, "static", 6) == 0 && isspace((unsigned char)s[6])) {
+            s += 6;
+            while (*s && isspace((unsigned char)*s)) s++;
+        }
+
+        static const char *kw[] = {
+            "uint8_t", "int8_t", "uint16_t", "int16_t",
+            "uint32_t", "int32_t", "char", "int", "long", "const "
+        };
+
+        bool is_decl = false;
+        for (size_t k = 0; k < sizeof(kw) / sizeof(kw[0]); k++) {
+            size_t kl = strlen(kw[k]);
+            if (strncmp(s, kw[k], kl) == 0 && (isspace((unsigned char)s[kl]) || s[kl] == '*')) {
+                is_decl = true;
+                break;
+            }
+        }
+        if (!is_decl) continue;
+
+        char *semi = strchr(s, ';');
+        if (!semi) continue;
+        *semi = 0;
+
+        // Ищем конец типа (до первого идентификатора)
+        char *p = s;
+        while (*p && !isspace((unsigned char)*p) && *p != '*') p++;
+        if (strncmp(s, "const", 5) == 0) {
+            while (*p && isspace((unsigned char)*p)) p++;
+            while (*p && !isspace((unsigned char)*p) && *p != '*') p++;
+        }
+        while (*p && (isspace((unsigned char)*p) || *p == '*')) p++;
+        if (!*p) continue;
+
+        char base_type[32];
+        snprintf(base_type, sizeof(base_type), "%.*s", (int)(p - s), s);
+        int sz = c_type_size(base_type);
+
+        // Разбираем список переменных через запятую (учитывая скобки в инициализаторах типа gpu_init())
+        char *cur = p;
+        while (*cur && fr->nvars < 24 && neg_idx < n_neg) {
+            while (*cur && (isspace((unsigned char)*cur) || *cur == '*')) cur++;
+            char *id_start = cur;
+            while (*cur && (isalnum((unsigned char)*cur) || *cur == '_')) cur++;
+            size_t id_len = (size_t)(cur - id_start);
+
+            // Пропускаем инициализатор до запятой верхнего уровня
+            int paren = 0;
+            while (*cur) {
+                if (*cur == '(') paren++;
+                else if (*cur == ')') paren--;
+                else if (*cur == ',' && paren <= 0) { cur++; break; }
+                cur++;
+            }
+
+            if (id_len > 0) {
+                LocalVar *lv = &fr->vars[fr->nvars++];
+                snprintf(lv->name, sizeof(lv->name), "%.*s", (int)id_len, id_start);
+                snprintf(lv->type_str, sizeof(lv->type_str), "%s", base_type);
+                lv->size = sz;
+                lv->ix_off = neg_offs[neg_idx++];
+            }
+        }
+    }
+    fclose(fc);
+}
+
+static const FuncFrame *lookup_phys_frame(uint32_t phys) {
+    for (int i = 0; i < nframes; i++) {
+        if (phys >= frames[i].start_phys && phys <= frames[i].end_phys) return &frames[i];
+    }
+    return NULL;
+}
+
 static void parse_lis_file(const char *lis_path) {
     FILE *f = fopen(lis_path, "r");
     if (!f) return;
@@ -371,6 +537,11 @@ static void parse_lis_file(const char *lis_path) {
     char c_file[256] = "";
     int c_line = 0;
 
+    FuncFrame *cur_fr = NULL;
+    int cur_fr_start_line = 0;
+    int neg_offs[24];
+    int n_neg = 0;
+
     char cur_asm_file[256];
     norm_rel_path(cur_asm_file, sizeof(cur_asm_file), lis_path);
     size_t blen = strlen(build_dir_cfg);
@@ -381,7 +552,6 @@ static void parse_lis_file(const char *lis_path) {
 
     char line[2048];
     while (fgets(line, sizeof(line), f)) {
-        // Заголовок смены файла в .asm.lis (начинается с 0-й колонки и заканчивается ':' без кода)
         if (line[0] != ' ' && line[0] != '\t' && line[0] != '\r' && line[0] != '\n') {
             char hdr[512];
             snprintf(hdr, sizeof(hdr), "%s", line);
@@ -406,6 +576,10 @@ static void parse_lis_file(const char *lis_path) {
         while (*src == ' ' || *src == '\t') src++;
 
         if (strncmp(src, "SECTION", 7) == 0 && isspace((unsigned char)src[7])) {
+            if (cur_fr && cur_fr_start_line > 0) {
+                parse_c_func_locals(cur_fr, cur_fr_start_line, neg_offs, n_neg);
+                cur_fr = NULL;
+            }
             const char *p = src + 7;
             while (*p == ' ' || *p == '\t') p++;
             int k = 0;
@@ -424,6 +598,25 @@ static void parse_lis_file(const char *lis_path) {
         if (src[0] == ';') {
             const char *p = src + 1;
             while (*p == ' ' || *p == '\t') p++;
+            if (strncmp(p, "Function ", 9) == 0 && nframes < MAX_FRAMES) {
+                if (cur_fr && cur_fr_start_line > 0) {
+                    parse_c_func_locals(cur_fr, cur_fr_start_line, neg_offs, n_neg);
+                }
+                cur_fr = &frames[nframes++];
+                memset(cur_fr, 0, sizeof(*cur_fr));
+                sscanf(p + 9, "%63s", cur_fr->func_name);
+                snprintf(cur_fr->file, sizeof(cur_fr->file), "%s", c_file);
+                cur_fr_start_line = c_line;
+                n_neg = 0;
+
+                char sym_fn[80];
+                uint32_t fn_raw = 0;
+                snprintf(sym_fn, sizeof(sym_fn), "_%s", cur_fr->func_name);
+                if (find_sym_raw(sym_fn, &fn_raw)) {
+                    cur_fr->start_phys = addr_to_phys24(fn_raw);
+                }
+                continue;
+            }
             const char *c1 = strchr(p, ':');
             if (c1 && isdigit((unsigned char)c1[1]) && strchr(c1 + 1, ':')) {
                 size_t flen = (size_t)(c1 - p);
@@ -464,6 +657,16 @@ static void parse_lis_file(const char *lis_path) {
             }
         }
 
+        if (cur_fr) {
+            const char *ixp = strstr(src, "(ix-");
+            if (ixp && isdigit((unsigned char)ixp[4])) {
+                int d = -atoi(ixp + 4);
+                bool seen = false;
+                for (int i = 0; i < n_neg; i++) if (neg_offs[i] == d) seen = true;
+                if (!seen && n_neg < 24) neg_offs[n_neg++] = d;
+            }
+        }
+
         if (!isxdigit((unsigned char)off_str[0]) || !isxdigit((unsigned char)bytes_str[0]))
             continue;
 
@@ -478,15 +681,21 @@ static void parse_lis_file(const char *lis_path) {
         if (!sec_valid || is_data) continue;
 
         uint32_t phys = addr_to_phys24(sec_base + off);
+        if (cur_fr) {
+            if (cur_fr->start_phys == 0 || phys < cur_fr->start_phys) cur_fr->start_phys = phys;
+            if (phys > cur_fr->end_phys) cur_fr->end_phys = phys + 4;
+        }
         if (c_file[0] != 0) {
             if (!ends_with(c_file, ".h")) add_line_map(c_file, c_line, phys);
         } else {
             if (!ends_with(cur_asm_file, ".inc")) add_line_map(cur_asm_file, lis_lnum, phys);
         }
     }
+    if (cur_fr && cur_fr_start_line > 0) {
+        parse_c_func_locals(cur_fr, cur_fr_start_line, neg_offs, n_neg);
+    }
     fclose(f);
 }
-
 
 static void scan_lis_dir(const char *dir) {
   DIR *d = opendir(dir);
@@ -967,24 +1176,110 @@ static void handle_dap_request(const char *msg) {
 
     if (strcmp(cmd, "scopes") == 0) {
         dap_send_response(req_seq, cmd, true,
-                          "{\"scopes\":[{\"name\":\"Z80 Registers\",\"variablesReference\":1,\"expensive\":false}]}");
+                          "{\"scopes\":["
+                          "{\"name\":\"Z80 Registers\",\"variablesReference\":1,\"expensive\":false},"
+                          "{\"name\":\"Locals (IX Frame)\",\"variablesReference\":2,\"expensive\":false},"
+                          "{\"name\":\"Module Globals\",\"variablesReference\":3,\"expensive\":false}"
+                          "]}");
         return;
     }
 
+
     if (strcmp(cmd, "variables") == 0) {
+        int vref = 1;
+        json_get_int(msg, "variablesReference", &vref);
         gdb_refresh_state();
-        const char *rnames[12] = {"AF","BC","DE","HL","AF'","BC'","DE'","HL'","IX","IY","SP","PC"};
-        char body[4096];
-        size_t pos = (size_t)snprintf(body, sizeof(body),
-                                      "{\"variables\":[{\"name\":\"PHYS_PC\",\"value\":\"0x%06X\",\"variablesReference\":0}", cur_phys_pc);
-        for (int i = 0; i < 12; i++) {
+
+        char body[16384];
+        size_t pos = (size_t)snprintf(body, sizeof(body), "{\"variables\":[");
+        bool first = true;
+
+        if (vref == 1) {
+            // 1. Регистры Z80 + физический PC
             pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                    ",{\"name\":\"%s\",\"value\":\"0x%04X\",\"variablesReference\":0}", rnames[i], z80_regs[i]);
+                                    "{\"name\":\"PHYS_PC\",\"value\":\"0x%06X\",\"variablesReference\":0}", cur_phys_pc);
+            const char *rnames[12] = {"AF","BC","DE","HL","AF'","BC'","DE'","HL'","IX","IY","SP","PC"};
+            for (int i = 0; i < 12; i++) {
+                pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                        ",{\"name\":\"%s\",\"value\":\"0x%04X\",\"variablesReference\":0}",
+                                        rnames[i], z80_regs[i]);
+            }
+         } else if (vref == 2) {
+            uint16_t ix = z80_regs[8];
+            const FuncFrame *fr = lookup_phys_frame(cur_phys_pc);
+            if (fr && fr->nvars > 0) {
+                for (int k = 0; k < fr->nvars; k++) {
+                    const LocalVar *lv = &fr->vars[k];
+                    uint16_t addr = (uint16_t)(ix + lv->ix_off);
+                    char mcmd[64], resp[32];
+                    snprintf(mcmd, sizeof(mcmd), "m%x,4", (unsigned int)addr);
+                    gdb_cmd(mcmd, resp, sizeof(resp));
+                    if (strlen(resp) < 8) continue;
+                    uint8_t b0 = (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
+                    uint8_t b1 = (uint8_t)((hexval(resp[2]) << 4) | hexval(resp[3]));
+                    uint8_t b2 = (uint8_t)((hexval(resp[4]) << 4) | hexval(resp[5]));
+                    uint8_t b3 = (uint8_t)((hexval(resp[6]) << 4) | hexval(resp[7]));
+                    uint32_t val = (uint32_t)b0 | ((uint32_t)b1 << 8) | ((uint32_t)b2 << 16) | ((uint32_t)b3 << 24);
+                    if (lv->size == 1) val &= 0xFFu;
+                    else if (lv->size == 2) val &= 0xFFFFu;
+
+                    pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                            "%s{\"name\":\"%s (%s)\",\"value\":\"0x%X (%u) [ix%+d]\",\"variablesReference\":0}",
+                                            first ? "" : ",", lv->name, lv->type_str, val, val, lv->ix_off);
+                    first = false;
+                    if (pos + 256 >= sizeof(body)) break;
+                }
+            } else {
+                int offs[] = {4, 6, 8, 10, -1, -2, -3, -4, -5, -6, -7, -8, -10, -12};
+                for (size_t k = 0; k < sizeof(offs) / sizeof(offs[0]); k++) {
+                    int d = offs[k];
+                    uint16_t addr = (uint16_t)(ix + d);
+                    char mcmd[64], resp[32];
+                    snprintf(mcmd, sizeof(mcmd), "m%x,2", (unsigned int)addr);
+                    gdb_cmd(mcmd, resp, sizeof(resp));
+                    if (strlen(resp) < 4) continue;
+                    uint8_t lo = (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
+                    uint8_t hi = (uint8_t)((hexval(resp[2]) << 4) | hexval(resp[3]));
+                    uint16_t w = (uint16_t)(lo | (hi << 8));
+                    pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                            "%s{\"name\":\"(ix%+d) [%04X]\",\"value\":\"0x%02X (word: 0x%04X / %u)\",\"variablesReference\":0}",
+                                            first ? "" : ",", d, addr, lo, w, w);
+                    first = false;
+                    if (pos + 256 >= sizeof(body)) break;
+                }
+            }
+        } else if (vref == 3) {
+            // 3. Глобальные и static переменные текущего файла (из .map)
+            const LineMap *lm = lookup_phys_line(cur_phys_pc);
+            const char *cur_file = lm ? lm->file : "";
+            for (int i = 0; i < nsym; i++) {
+                if (syms[i].is_const) continue;
+                // Показываем переменные текущего исходного файла (исключая строковые литералы ___str_ и метки l_)
+                if (cur_file[0] && strcmp(syms[i].file, cur_file) != 0) continue;
+                if (strncmp(syms[i].name, "___str_", 7) == 0 || strncmp(syms[i].name, "l_", 2) == 0) continue;
+                // Отфильтровываем функции (они лежат в кодовых секциях до 0x62E2 или 0xC000..0xE880)
+                uint16_t a16 = (uint16_t)(syms[i].addr_raw & 0xFFFF);
+                bool is_ram = (a16 >= 0x62E2 && a16 < 0xC000) || (a16 >= 0xEF80 && a16 < 0xFBD0);
+                if (!is_ram) continue;
+
+                uint8_t b0 = gdb_read_phys_byte(syms[i].phys24);
+                uint8_t b1 = gdb_read_phys_byte(syms[i].phys24 + 1);
+                uint16_t w = (uint16_t)(b0 | (b1 << 8));
+                const char *disp_name = (syms[i].name[0] == '_') ? syms[i].name + 1 : syms[i].name;
+
+                pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                        "%s{\"name\":\"%s\",\"value\":\"0x%02X (word: 0x%04X / %u) @p:%06X\",\"variablesReference\":0}",
+                                        first ? "" : ",", disp_name, b0, w, w, syms[i].phys24);
+                first = false;
+                if (pos + 256 >= sizeof(body)) break;
+            }
         }
+
         snprintf(body + pos, sizeof(body) - pos, "]}");
         dap_send_response(req_seq, cmd, true, body);
         return;
     }
+
 
     if (strcmp(cmd, "continue") == 0) {
         dap_send_response(req_seq, cmd, true, "{\"allThreadsContinued\":true}");
