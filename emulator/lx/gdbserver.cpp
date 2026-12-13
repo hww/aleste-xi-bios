@@ -82,7 +82,15 @@ void GdbServer::send(const std::string& d) {
     }
 }
 
-void GdbServer::stop_reply(int sig) { send("S" + hex8((uint8_t)sig)); }
+void GdbServer::stop_reply(int sig) {
+    uint16_t pc = reg(11), sp = reg(10);
+    char b[64];
+    snprintf(b, sizeof(b), "T%02x0b:%02x%02x;0a:%02x%02x;thread:01;",
+             sig, pc & 0xFF, pc >> 8, sp & 0xFF, sp >> 8);
+    send(b);
+}
+
+
 
 uint16_t GdbServer::reg(int n) { return (uint16_t)z80ex_get_reg(m.cpu, REGS[n]); }
 void GdbServer::set_reg(int n, uint16_t v) { z80ex_set_reg(m.cpu, REGS[n], v); }
@@ -154,6 +162,8 @@ void GdbServer::poll() {
 void GdbServer::handle(const std::string& p) {
     if (p.empty()) return;
     char c = p[0];
+    fprintf(stderr, "GDB RX: %s\n", p.c_str());
+    fflush(stderr);
     switch (c) {
     case '?': stop_reply(5); return;
     case 'g': send(read_regs()); return;

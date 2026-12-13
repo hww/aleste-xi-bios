@@ -26,7 +26,7 @@ export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
 
 CC     = zcc
-CFLAGS = +z80 -vn -O3 --list --c-code-in-asm --no-crt -m -Iinclude -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -s -clib=sdcc_iy
+CFLAGS = +z80 -vn -O3 --list --c-code-in-asm --no-crt -Iinclude -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -clib=sdcc_iy
 
 BUILD_DIR  = build
 OUTPUT_DIR = output
@@ -148,12 +148,29 @@ $(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm) $(GPU_ASM_BIN)
 	mkdir -p $(dir $@)
 	./$(GPU_ASM_BIN) $(GPU_DEPS_DIR)/boot/bootloader.asm > $@
 
-$(ROM): $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES) $(HEADERS) $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC)
+# ------------------------------------------------------------------------------
+
+ALL_SRC = $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
+OBJS    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(patsubst %.asm,$(BUILD_DIR)/%.o,$(ALL_SRC)))
+
+$(BUILD_DIR)/%.o: %.asm $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC) | inc
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+	@mv -f $(<).lis $(@:.o=.asm.lis)
+
+$(BUILD_DIR)/%.o: %.c $(HEADERS) $(GPU_VEC_H) | inc
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+	sed -i '1,3d' $(<).lis
+	mv -f $(<).lis $(@:.o=.c.lis)
+
+$(ROM): $(OBJS)
 	$(MAKE) -C tools
 	$(MAKE) -C inc OUT_DIR=../$(BUILD_DIR)/inc
-	mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -o $(BUILD) $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
+	$(CC) +z80 -vn --no-crt -m -clib=sdcc_iy -o $(BUILD) $(OBJS)
 	./tools/mkrom $(BUILD) $(ROM) $(ABI) $(ABI_ID)
+
+# ------------------------------------------------------------------------------
 
 $(ABI) $(ABI_ID): $(ROM)
 
