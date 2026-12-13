@@ -71,6 +71,53 @@ typedef struct {
     uint32_t phys;
 } ActiveBp;
 
+#define MAX_STRUCTS 128
+#define MAX_FIELDS  32
+#define MAX_VARTYPES 1024
+#define MAX_EXPAND  512
+
+typedef struct {
+    char name[48];
+    char type_str[32];
+    int offset;
+    int size;       // размер одного элемента (1, 2, 4 или sizeof вложенной структуры)
+    int array_len;  // 0 если не массив, иначе число элементов
+    int struct_idx; // >= 0 если поле само является структурой
+    bool is_ptr;
+} StructField;
+
+typedef struct {
+    char name[64];
+    int total_size;
+    StructField fields[MAX_FIELDS];
+    int nfields;
+} StructDef;
+
+typedef struct {
+    char name[64];
+    char type_str[32];
+    int struct_idx;
+    int array_len;
+    bool is_ptr;
+} VarTypeInfo;
+
+typedef struct {
+    uint32_t base_addr;
+    bool is_phys;
+    int struct_idx;
+    int elem_size;
+    int array_len;
+} ExpandNode;
+
+static StructDef structs[MAX_STRUCTS];
+static int nstructs = 0;
+
+static VarTypeInfo vartypes[MAX_VARTYPES];
+static int nvartypes = 0;
+
+static ExpandNode expand_nodes[MAX_EXPAND];
+static int expand_cursor = 0;
+
 static ActiveBp active_bps[MAX_BPS];
 static int n_active_bps = 0;
 
@@ -376,12 +423,306 @@ static void add_line_map(const char *file, int line, uint32_t phys24) {
   nlmap++;
 }
 
+static int find_struct_idx(const char *type_name) {
+    char clean[64];
+    const char *p = type_name;
+    while (*p && isspace((unsigned char)*p)) p++;
+    if (strncmp(p, "const", 5) == 0 && isspace((unsigned char)p[5])) {
+        p += 5;
+        while (*p && isspace((unsigned char)*p)) p++;
+    }
+    if (strncmp(p, "struct", 6) == 0 && isspace((unsigned char)p[6])) {
+        p += 6;
+        while (*p && isspace((unsigned char)*p)) p++;
+    }
+    int k = 0;
+    while (p[k] && (isalnum((unsigned char)p[k]) || p[k] == '_') && k < 63) {
+        clean[k] = p[k];
+        k++;
+    }
+    clean[k] = 0;
+    if (k == 0) return -1;
+    for (int i = 0; i < nstructs; i++) {
+        if (strcmp(structs[i].name, clean) == 0) return i;
+    }
+    return -1;
+}
+
 static int c_type_size(const char *t) {
     if (strchr(t, '*')) return 2;
+    int sidx = find_struct_idx(t);
+    if (sidx >= 0 && structs[sidx].total_size > 0) return structs[sidx].total_size;
     if (strstr(t, "32") || strstr(t, "long") || strstr(t, "float")) return 4;
     if (strstr(t, "16") || strstr(t, "int") || strstr(t, "short")) return 2;
     return 1;
 }
+
+static int alloc_expand_node(uint32_t base_addr, bool is_phys, int struct_idx, int elem_size, int array_len) {
+    int slot = expand_cursor % MAX_EXPAND;
+    expand_cursor++;
+    expand_nodes[slot].base_addr = base_addr;
+    expand_nodes[slot].is_phys = is_phys;
+    expand_nodes[slot].struct_idx = struct_idx;
+    expand_nodes[slot].elem_size = elem_size;
+    expand_nodes[slot].array_len = array_len;
+    return 1000 + slot;
+}
+
+static void sanitize_json_str(char *s) {
+    for (char *p = s; *p; p++) {
+        if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
+        else if (*p == '"' || *p == '\\') *p = '_';
+    }
+    // Сжимаем двойные пробелы и обрезаем края
+    char *dst = s;
+    bool prev_sp = true;
+    for (char *p = s; *p; p++) {
+        if (*p == ' ') {
+            if (!prev_sp) *dst++ = ' ';
+            prev_sp = true;
+        } else {
+            *dst++ = *p;
+            prev_sp = false;
+        }
+    }
+    if (dst > s && dst[-1] == ' ') dst--;
+    *dst = 0;
+}
+
+static void parse_struct_body(StructDef *sd, const char *body) {
+    int cur_off = 0;
+    const char *p = body;
+    while (*p && sd->nfields < MAX_FIELDS) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (!*p) break;
+
+        // Пропускаем блочные комментарии /* ... */
+        if (p[0] == '/' && p[1] == '*') {
+            const char *endc = strstr(p + 2, "*/");
+            if (!endc) break;
+            p = endc + 2;
+            continue;
+        }
+        // Пропускаем однострочные комментарии // ...
+        if (p[0] == '/' && p[1] == '/') {
+            const char *nl = strpbrk(p + 2, "\r\n");
+            if (!nl) break;
+            p = nl + 1;
+            continue;
+        }
+        // Пропускаем вложенные анонимные union/struct { ... }
+        if (strchr(p, '{') && (!strchr(p, ';') || strchr(p, '{') < strchr(p, ';'))) {
+            const char *b = strchr(p, '{') + 1;
+            int depth = 1;
+            while (*b && depth > 0) {
+                if (*b == '{') depth++;
+                else if (*b == '}') depth--;
+                b++;
+            }
+            const char *semi = strchr(b, ';');
+            if (!semi) break;
+            p = semi + 1;
+            continue;
+        }
+
+        const char *semi = strchr(p, ';');
+        if (!semi) break;
+
+        char stmt[256];
+        size_t slen = (size_t)(semi - p);
+        if (slen >= sizeof(stmt)) slen = sizeof(stmt) - 1;
+        memcpy(stmt, p, slen);
+        stmt[slen] = 0;
+        p = semi + 1;
+
+        // Удаляем /* ... */ внутри строки поля
+        char *c1;
+        while ((c1 = strstr(stmt, "/*")) != NULL) {
+            char *c2 = strstr(c1 + 2, "*/");
+            if (c2) memmove(c1, c2 + 2, strlen(c2 + 2) + 1);
+            else { *c1 = 0; break; }
+        }
+        char *cmt = strstr(stmt, "//");
+        if (cmt) *cmt = 0;
+
+        sanitize_json_str(stmt);
+        if (!stmt[0]) continue;
+
+        int arr_len = 0;
+        char *lbr = strchr(stmt, '[');
+        if (lbr) {
+            arr_len = atoi(lbr + 1);
+            if (arr_len <= 0) arr_len = 1;
+            *lbr = 0;
+            sanitize_json_str(stmt);
+        }
+
+        char *end = stmt + strlen(stmt);
+        char *id = end;
+        while (id > stmt && (isalnum((unsigned char)id[-1]) || id[-1] == '_')) id--;
+        if (id <= stmt || !*id) continue;
+
+        StructField *fld = &sd->fields[sd->nfields++];
+        snprintf(fld->name, sizeof(fld->name), "%s", id);
+        snprintf(fld->type_str, sizeof(fld->type_str), "%.*s", (int)(id - stmt), stmt);
+        sanitize_json_str(fld->name);
+        sanitize_json_str(fld->type_str);
+
+        fld->is_ptr = (strchr(fld->type_str, '*') != NULL);
+        fld->struct_idx = find_struct_idx(fld->type_str);
+        fld->size = c_type_size(fld->type_str);
+        fld->array_len = arr_len;
+        fld->offset = cur_off;
+
+        int total_fld_bytes = fld->size * (arr_len > 0 ? arr_len : 1);
+        cur_off += total_fld_bytes;
+    }
+    sd->total_size = cur_off;
+}
+
+
+static void parse_c_or_h_types(const char *filepath) {
+    FILE *f = fopen(filepath, "r");
+    if (!f) return;
+
+    fseek(f, 0, SEEK_END);
+    long fsz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (fsz <= 0 || fsz > 512 * 1024) { fclose(f); return; }
+
+    char *buf = (char *)malloc((size_t)fsz + 1);
+    if (!buf) { fclose(f); return; }
+    size_t got = fread(buf, 1, (size_t)fsz, f);
+    buf[got] = 0;
+    fclose(f);
+
+    // 1. Ищем typedef struct [Tag] { ... } TypeName; и struct TypeName { ... };
+    const char *p = buf;
+    while ((p = strstr(p, "struct")) != NULL) {
+        if (p > buf && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) { p += 6; continue; }
+        if (isalnum((unsigned char)p[6]) || p[6] == '_') { p += 6; continue; }
+
+        bool is_typedef = false;
+        const char *back = p;
+        while (back > buf && isspace((unsigned char)back[-1])) back--;
+        if (back - buf >= 7 && strncmp(back - 7, "typedef", 7) == 0) is_typedef = true;
+
+        const char *q = p + 6;
+        while (*q && isspace((unsigned char)*q)) q++;
+        char tag[64] = "";
+        int tk = 0;
+        while (q[tk] && (isalnum((unsigned char)q[tk]) || q[tk] == '_') && tk < 63) {
+            tag[tk] = q[tk];
+            tk++;
+        }
+        tag[tk] = 0;
+        q += tk;
+        while (*q && isspace((unsigned char)*q)) q++;
+
+        if (*q != '{') { p += 6; continue; }
+        const char *bstart = q + 1;
+        int depth = 1;
+        const char *b = bstart;
+        while (*b && depth > 0) {
+            if (*b == '{') depth++;
+            else if (*b == '}') depth--;
+            if (depth > 0) b++;
+        }
+        if (depth != 0) break;
+
+        char *body = (char *)malloc((size_t)(b - bstart) + 1);
+        if (body) {
+            memcpy(body, bstart, (size_t)(b - bstart));
+            body[b - bstart] = 0;
+
+            const char *after = b + 1;
+            while (*after && isspace((unsigned char)*after)) after++;
+            char tname[64] = "";
+            if (is_typedef) {
+                int nk = 0;
+                while (after[nk] && (isalnum((unsigned char)after[nk]) || after[nk] == '_') && nk < 63) {
+                    tname[nk] = after[nk];
+                    nk++;
+                }
+                tname[nk] = 0;
+            }
+            const char *final_name = is_typedef ? tname : tag;
+            if (final_name[0] && find_struct_idx(final_name) < 0 && nstructs < MAX_STRUCTS) {
+                StructDef *sd = &structs[nstructs++];
+                memset(sd, 0, sizeof(*sd));
+                snprintf(sd->name, sizeof(sd->name), "%s", final_name);
+                parse_struct_body(sd, body);
+            }
+            free(body);
+        }
+        p = b + 1;
+    }
+
+    // 2. Для .c файлов запоминаем типы глобальных и static переменных для сопоставления с .map
+    if (ends_with(filepath, ".c")) {
+        char *line = strtok(buf, "\r\n");
+        while (line) {
+            char *s = line;
+            while (*s && isspace((unsigned char)*s)) s++;
+            if (strncmp(s, "static", 6) == 0 && isspace((unsigned char)s[6])) {
+                s += 6;
+                while (*s && isspace((unsigned char)*s)) s++;
+            }
+            if (strncmp(s, "const", 5) == 0 && isspace((unsigned char)s[5])) {
+                s += 5;
+                while (*s && isspace((unsigned char)*s)) s++;
+            }
+            char *semi = strchr(s, ';');
+            if (semi && !strchr(s, '(') && nvartypes < MAX_VARTYPES) {
+                *semi = 0;
+                char *eq = strchr(s, '=');
+                if (eq) *eq = 0;
+                int arr_len = 0;
+                char *lbr = strchr(s, '[');
+                if (lbr) { arr_len = atoi(lbr + 1); *lbr = 0; }
+                char *end = s + strlen(s);
+                while (end > s && isspace((unsigned char)end[-1])) *--end = 0;
+                char *id = end;
+                while (id > s && (isalnum((unsigned char)id[-1]) || id[-1] == '_')) id--;
+                if (id > s && *id) {
+                    char tstr[32];
+                    snprintf(tstr, sizeof(tstr), "%.*s", (int)(id - s), s);
+                    char *te = tstr + strlen(tstr);
+                    while (te > tstr && isspace((unsigned char)te[-1])) *--te = 0;
+                    int sidx = find_struct_idx(tstr);
+                    bool is_ptr = (strchr(tstr, '*') != NULL);
+                    if (sidx >= 0 || arr_len > 0 || is_ptr) {
+                        VarTypeInfo *vt = &vartypes[nvartypes++];
+                        snprintf(vt->name, sizeof(vt->name), "%s", id);
+                        snprintf(vt->type_str, sizeof(vt->type_str), "%s", tstr);
+                        vt->struct_idx = sidx;
+                        vt->array_len = arr_len;
+                        vt->is_ptr = is_ptr;
+                    }
+                }
+            }
+            line = strtok(NULL, "\r\n");
+        }
+    }
+    free(buf);
+}
+
+static void scan_types_dir(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        char sub[512];
+        snprintf(sub, sizeof(sub), "%s/%s", dir, de->d_name);
+        struct stat st;
+        if (stat(sub, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) scan_types_dir(sub);
+        else if (ends_with(sub, ".h") || ends_with(sub, ".c")) parse_c_or_h_types(sub);
+    }
+    closedir(d);
+}
+
 
 static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_offs, int n_neg) {
     if (!fr->file[0] || start_line <= 0) return;
@@ -933,7 +1274,7 @@ static void dap_send_json(const char *json) {
 }
 
 static void dap_send_response(int req_seq, const char *cmd, bool success, const char *body_json) {
-    char buf[16384];
+    char buf[65536];
     if (body_json && body_json[0]) {
         snprintf(buf, sizeof(buf),
                  "{\"seq\":%d,\"type\":\"response\",\"request_seq\":%d,\"success\":%s,\"command\":\"%s\",\"body\":%s}",
@@ -987,6 +1328,125 @@ static bool json_get_str(const char *json, const char *key, char *out, size_t ca
     return true;
 }
 
+static void init_all_types(void) {
+    char abs_inc1[512], abs_inc2[512], abs_src[512], abs_main_c[512];
+    make_abs_path(abs_inc1, sizeof(abs_inc1), "include");
+    make_abs_path(abs_inc2, sizeof(abs_inc2), "build/inc");
+    make_abs_path(abs_src, sizeof(abs_src), "src");
+    make_abs_path(abs_main_c, sizeof(abs_main_c), "main.c");
+
+    scan_types_dir(abs_inc1);
+    scan_types_dir(abs_inc2);
+    scan_types_dir(abs_src);
+    parse_c_or_h_types(abs_main_c);
+}
+
+static void render_expand_node(int vref, char *body, size_t cap) {
+    size_t pos = (size_t)snprintf(body, cap, "{\"variables\":[");
+    bool first = true;
+    ExpandNode *en = &expand_nodes[vref - 1000];
+
+    if (en->array_len > 0) {
+        int lim = en->array_len > 64 ? 64 : en->array_len;
+        for (int idx = 0; idx < lim; idx++) {
+            uint32_t eaddr = en->base_addr + (uint32_t)(idx * en->elem_size);
+            if (en->struct_idx >= 0) {
+                int cref = alloc_expand_node(eaddr, en->is_phys, en->struct_idx, en->elem_size, 0);
+                pos += (size_t)snprintf(body + pos, cap - pos,
+                                        "%s{\"name\":\"[%d]\",\"value\":\"struct %s @%06X\",\"variablesReference\":%d}",
+                                        first ? "" : ",", idx, structs[en->struct_idx].name, eaddr, cref);
+            } else {
+                uint8_t b0 = en->is_phys ? gdb_read_phys_byte(eaddr) : 0;
+                uint8_t b1 = en->is_phys ? gdb_read_phys_byte(eaddr + 1) : 0;
+                if (!en->is_phys) {
+                    char mcmd[64], resp[32];
+                    snprintf(mcmd, sizeof(mcmd), "m%x,2", (unsigned int)(eaddr & 0xFFFF));
+                    gdb_cmd(mcmd, resp, sizeof(resp));
+                    if (strlen(resp) >= 4) {
+                        b0 = (uint8_t)((hexval(resp[0]) << 4) | hexval(resp[1]));
+                        b1 = (uint8_t)((hexval(resp[2]) << 4) | hexval(resp[3]));
+                    }
+                }
+                uint16_t w = (uint16_t)(b0 | (b1 << 8));
+                pos += (size_t)snprintf(body + pos, cap - pos,
+                                        "%s{\"name\":\"[%d]\",\"value\":\"0x%02X (word: 0x%04X / %u)\",\"variablesReference\":0}",
+                                        first ? "" : ",", idx, b0, w, w);
+            }
+            first = false;
+            if (pos + 256 >= cap) break;
+        }
+    } else if (en->struct_idx >= 0) {
+        StructDef *sd = &structs[en->struct_idx];
+        for (int f = 0; f < sd->nfields; f++) {
+            StructField *fld = &sd->fields[f];
+            uint32_t faddr = en->base_addr + (uint32_t)fld->offset;
+            uint8_t raw[4] = {0};
+            if (en->is_phys) {
+                for (int b = 0; b < 4; b++) raw[b] = gdb_read_phys_byte(faddr + (uint32_t)b);
+            } else {
+                char mcmd[64], resp[32];
+                snprintf(mcmd, sizeof(mcmd), "m%x,4", (unsigned int)(faddr & 0xFFFF));
+                gdb_cmd(mcmd, resp, sizeof(resp));
+                for (int b = 0; b < 4 && (b * 2 + 1) < (int)strlen(resp); b++) {
+                    raw[b] = (uint8_t)((hexval(resp[b * 2]) << 4) | hexval(resp[b * 2 + 1]));
+                }
+            }
+            uint32_t val = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) | ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
+            if (fld->size == 1) val &= 0xFFu;
+            else if (fld->size == 2) val &= 0xFFFFu;
+
+            int cref = 0;
+            if (fld->array_len > 0) {
+                cref = alloc_expand_node(faddr, en->is_phys, fld->struct_idx, fld->size, fld->array_len);
+            } else if (fld->struct_idx >= 0) {
+                uint32_t target = fld->is_ptr ? (val & 0xFFFFu) : faddr;
+                bool tphys = fld->is_ptr ? false : en->is_phys;
+                if (!fld->is_ptr || target != 0) {
+                    cref = alloc_expand_node(target, tphys, fld->struct_idx, fld->size, 0);
+                }
+            }
+            pos += (size_t)snprintf(body + pos, cap - pos,
+                                    "%s{\"name\":\"%s (%s)\",\"value\":\"0x%X (%u) [+%d]\",\"variablesReference\":%d}",
+                                    first ? "" : ",", fld->name, fld->type_str, val, val, fld->offset, cref);
+            first = false;
+            if (pos + 256 >= cap) break;
+        }
+    }
+    snprintf(body + pos, cap - pos, "]}");
+}
+
+static int get_var_expand_ref(const char *disp_name, const char *type_str, uint32_t addr, bool is_phys, uint32_t val) {
+    if (type_str && type_str[0]) {
+        int sidx = find_struct_idx(type_str);
+        if (sidx >= 0) {
+            bool is_ptr = (strchr(type_str, '*') != NULL);
+            uint32_t target = is_ptr ? (val & 0xFFFFu) : addr;
+            bool tphys = is_ptr ? false : is_phys;
+            if (!is_ptr || target != 0) {
+                return alloc_expand_node(target, tphys, sidx, structs[sidx].total_size, 0);
+            }
+        }
+    }
+    if (disp_name && disp_name[0]) {
+        for (int vt = 0; vt < nvartypes; vt++) {
+            size_t vlen = strlen(vartypes[vt].name);
+            if (strcmp(disp_name, vartypes[vt].name) == 0 ||
+                (strncmp(disp_name, vartypes[vt].name, vlen) == 0 && disp_name[vlen] == '_')) {
+                if (vartypes[vt].array_len > 0) {
+                    int esz = (vartypes[vt].struct_idx >= 0) ? structs[vartypes[vt].struct_idx].total_size : 1;
+                    if (esz <= 0) esz = 1;
+                    return alloc_expand_node(addr, is_phys, vartypes[vt].struct_idx, esz, vartypes[vt].array_len);
+                }
+                if (vartypes[vt].struct_idx >= 0) {
+                    return alloc_expand_node(addr, is_phys, vartypes[vt].struct_idx, structs[vartypes[vt].struct_idx].total_size, 0);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+
 static void handle_dap_request(const char *msg) {
     int req_seq = 0;
     char cmd[64] = "";
@@ -1003,7 +1463,6 @@ static void handle_dap_request(const char *msg) {
         return;
     }
 
-
     if (strcmp(cmd, "launch") == 0 || strcmp(cmd, "attach") == 0) {
         json_get_str(msg, "workspaceRoot", workspace_root, sizeof(workspace_root));
         json_get_str(msg, "mapFile", map_path_cfg, sizeof(map_path_cfg));
@@ -1011,9 +1470,18 @@ static void handle_dap_request(const char *msg) {
         json_get_str(msg, "host", gdb_host, sizeof(gdb_host));
         json_get_int(msg, "port", &gdb_port);
 
-        char abs_map[512], abs_build[512];
+        char abs_map[512], abs_build[512], abs_inc1[512], abs_inc2[512], abs_src[512], abs_main_c[512];
         make_abs_path(abs_map, sizeof(abs_map), map_path_cfg);
         make_abs_path(abs_build, sizeof(abs_build), build_dir_cfg);
+        make_abs_path(abs_inc1, sizeof(abs_inc1), "include");
+        make_abs_path(abs_inc2, sizeof(abs_inc2), "build/inc");
+        make_abs_path(abs_src, sizeof(abs_src), "src");
+        make_abs_path(abs_main_c, sizeof(abs_main_c), "main.c");
+
+        scan_types_dir(abs_inc1);
+        scan_types_dir(abs_inc2);
+        scan_types_dir(abs_src);
+        parse_c_or_h_types(abs_main_c);
 
         parse_map_file(abs_map);
         scan_lis_dir(abs_build);
@@ -1105,7 +1573,6 @@ static void handle_dap_request(const char *msg) {
         gdb_refresh_state();
         const LineMap *lm = lookup_phys_line(cur_phys_pc);
 
-        // Ищем адрес возврата в стеке для второго кадра Call Stack (это заодно разблокирует Step Out в VS Code)
         uint16_t sp = z80_regs[10];
         uint32_t caller_phys = 0;
         for (int off = 0; off < 24; off += 2) {
@@ -1143,13 +1610,13 @@ static void handle_dap_request(const char *msg) {
             char abs_src[512];
             make_abs_path(abs_src, sizeof(abs_src), lm->file);
             snprintf(frame0, sizeof(frame0),
-                      "{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":%d,\"column\":1,"
-                      "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}",
-                      z80_regs[11], cur_phys_pc, lm->line, lm->file, abs_src);
+                     "{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":%d,\"column\":1,"
+                     "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}",
+                     z80_regs[11], cur_phys_pc, lm->line, lm->file, abs_src);
         } else {
             snprintf(frame0, sizeof(frame0),
-                      "{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":0,\"column\":0}",
-                      z80_regs[11], cur_phys_pc);
+                     "{\"id\":1,\"name\":\"PC=%04X [p:%06X]\",\"line\":0,\"column\":0}",
+                     z80_regs[11], cur_phys_pc);
         }
 
         if (caller_phys != 0) {
@@ -1158,12 +1625,12 @@ static void handle_dap_request(const char *msg) {
                 char abs_csrc[512];
                 make_abs_path(abs_csrc, sizeof(abs_csrc), clm->file);
                 snprintf(frame1, sizeof(frame1),
-                          ",{\"id\":2,\"name\":\"CALLER [p:%06X]\",\"line\":%d,\"column\":1,"
-                          "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}",
-                          caller_phys, clm->line, clm->file, abs_csrc);
+                         ",{\"id\":2,\"name\":\"CALLER [p:%06X]\",\"line\":%d,\"column\":1,"
+                         "\"source\":{\"name\":\"%s\",\"path\":\"%s\"}}",
+                         caller_phys, clm->line, clm->file, abs_csrc);
             } else {
                 snprintf(frame1, sizeof(frame1),
-                          ",{\"id\":2,\"name\":\"CALLER [p:%06X]\",\"line\":0,\"column\":0}", caller_phys);
+                         ",{\"id\":2,\"name\":\"CALLER [p:%06X]\",\"line\":0,\"column\":0}", caller_phys);
             }
             snprintf(body, sizeof(body), "{\"stackFrames\":[%s%s],\"totalFrames\":2}", frame0, frame1);
         } else {
@@ -1172,7 +1639,6 @@ static void handle_dap_request(const char *msg) {
         dap_send_response(req_seq, cmd, true, body);
         return;
     }
-
 
     if (strcmp(cmd, "scopes") == 0) {
         dap_send_response(req_seq, cmd, true,
@@ -1184,18 +1650,22 @@ static void handle_dap_request(const char *msg) {
         return;
     }
 
-
     if (strcmp(cmd, "variables") == 0) {
         int vref = 1;
         json_get_int(msg, "variablesReference", &vref);
         gdb_refresh_state();
 
-        char body[16384];
+        char body[32768];
         size_t pos = (size_t)snprintf(body, sizeof(body), "{\"variables\":[");
         bool first = true;
 
+        if (vref >= 1000 && vref < 1000 + MAX_EXPAND) {
+            render_expand_node(vref, body, sizeof(body));
+            dap_send_response(req_seq, cmd, true, body);
+            return;
+        }
+
         if (vref == 1) {
-            // 1. Регистры Z80 + физический PC
             pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
                                     "{\"name\":\"PHYS_PC\",\"value\":\"0x%06X\",\"variablesReference\":0}", cur_phys_pc);
             const char *rnames[12] = {"AF","BC","DE","HL","AF'","BC'","DE'","HL'","IX","IY","SP","PC"};
@@ -1204,7 +1674,7 @@ static void handle_dap_request(const char *msg) {
                                         ",{\"name\":\"%s\",\"value\":\"0x%04X\",\"variablesReference\":0}",
                                         rnames[i], z80_regs[i]);
             }
-         } else if (vref == 2) {
+        } else if (vref == 2) {
             uint16_t ix = z80_regs[8];
             const FuncFrame *fr = lookup_phys_frame(cur_phys_pc);
             if (fr && fr->nvars > 0) {
@@ -1223,9 +1693,10 @@ static void handle_dap_request(const char *msg) {
                     if (lv->size == 1) val &= 0xFFu;
                     else if (lv->size == 2) val &= 0xFFFFu;
 
+                    int cref = get_var_expand_ref(lv->name, lv->type_str, (uint32_t)addr, false, val);
                     pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                            "%s{\"name\":\"%s (%s)\",\"value\":\"0x%X (%u) [ix%+d]\",\"variablesReference\":0}",
-                                            first ? "" : ",", lv->name, lv->type_str, val, val, lv->ix_off);
+                                            "%s{\"name\":\"%s (%s)\",\"value\":\"0x%X (%u) [ix%+d]\",\"variablesReference\":%d}",
+                                            first ? "" : ",", lv->name, lv->type_str, val, val, lv->ix_off, cref);
                     first = false;
                     if (pos + 256 >= sizeof(body)) break;
                 }
@@ -1249,27 +1720,49 @@ static void handle_dap_request(const char *msg) {
                 }
             }
         } else if (vref == 3) {
-            // 3. Глобальные и static переменные текущего файла (из .map)
             const LineMap *lm = lookup_phys_line(cur_phys_pc);
             const char *cur_file = lm ? lm->file : "";
+            int f_ok = 0;
+            uint16_t ram_start = (uint16_t)(find_sec_head("data_compiler", &f_ok) & 0xFFFF);
+            if (!f_ok) ram_start = 0x6000;
+            uint16_t ram_end = (uint16_t)(find_sec_head("BSS_END", &f_ok) & 0xFFFF);
+            if (!f_ok) ram_end = 0xC000;
+
             for (int i = 0; i < nsym; i++) {
                 if (syms[i].is_const) continue;
-                // Показываем переменные текущего исходного файла (исключая строковые литералы ___str_ и метки l_)
                 if (cur_file[0] && strcmp(syms[i].file, cur_file) != 0) continue;
                 if (strncmp(syms[i].name, "___str_", 7) == 0 || strncmp(syms[i].name, "l_", 2) == 0) continue;
-                // Отфильтровываем функции (они лежат в кодовых секциях до 0x62E2 или 0xC000..0xE880)
+
                 uint16_t a16 = (uint16_t)(syms[i].addr_raw & 0xFFFF);
-                bool is_ram = (a16 >= 0x62E2 && a16 < 0xC000) || (a16 >= 0xEF80 && a16 < 0xFBD0);
+                bool is_ram = (a16 >= ram_start && a16 <= ram_end) || (a16 >= 0xEF80 && a16 < 0xFBD0);
                 if (!is_ram) continue;
+
+                const char *raw_name = (syms[i].name[0] == '_') ? syms[i].name + 1 : syms[i].name;
+                char disp_name[128];
+                char short_var[64];
+                snprintf(disp_name, sizeof(disp_name), "%s", raw_name);
+                snprintf(short_var, sizeof(short_var), "%s", raw_name);
+
+                // Если это static-переменная функции SDCC (_func_var_10000_360), убираем суффикс _10000_360
+                char *u1 = strrchr(disp_name, '_');
+                if (u1 && isdigit((unsigned char)u1[1])) {
+                    char *u2 = u1 - 1;
+                    while (u2 > disp_name && *u2 != '_') u2--;
+                    if (*u2 == '_' && (u1 - u2) == 6 && isdigit((unsigned char)u2[1]) && strncmp(u2 + 2, "0000", 4) == 0) {
+                        *u2 = 0; // обрезали _10000_360, осталось "cmd_p3d_args"
+                        char *sep = strrchr(disp_name, '_');
+                        if (sep) snprintf(short_var, sizeof(short_var), "%s", sep + 1); // "args"
+                    }
+                }
 
                 uint8_t b0 = gdb_read_phys_byte(syms[i].phys24);
                 uint8_t b1 = gdb_read_phys_byte(syms[i].phys24 + 1);
                 uint16_t w = (uint16_t)(b0 | (b1 << 8));
-                const char *disp_name = (syms[i].name[0] == '_') ? syms[i].name + 1 : syms[i].name;
+                int cref = get_var_expand_ref(short_var, NULL, syms[i].phys24, true, w);
 
                 pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                        "%s{\"name\":\"%s\",\"value\":\"0x%02X (word: 0x%04X / %u) @p:%06X\",\"variablesReference\":0}",
-                                        first ? "" : ",", disp_name, b0, w, w, syms[i].phys24);
+                                        "%s{\"name\":\"%s\",\"value\":\"0x%02X (word: 0x%04X / %u) @p:%06X\",\"variablesReference\":%d}",
+                                        first ? "" : ",", disp_name, b0, w, w, syms[i].phys24, cref);
                 first = false;
                 if (pos + 256 >= sizeof(body)) break;
             }
@@ -1279,8 +1772,6 @@ static void handle_dap_request(const char *msg) {
         dap_send_response(req_seq, cmd, true, body);
         return;
     }
-
-
     if (strcmp(cmd, "continue") == 0) {
         dap_send_response(req_seq, cmd, true, "{\"allThreadsContinued\":true}");
         gdb_send_raw("c");
@@ -1294,7 +1785,6 @@ static void handle_dap_request(const char *msg) {
         gdb_refresh_state();
         const LineMap *lm = lookup_phys_line(cur_phys_pc);
 
-        // 1. Ассемблер: строго 1 инструкция (с перешагиванием CALL при F10)
         if (!lm || ends_with(lm->file, ".asm") || ends_with(lm->file, ".inc")) {
             uint8_t op = gdb_read_phys_byte(cur_phys_pc);
             uint32_t call_len = is_over ? get_call_next_offset(op) : 0;
@@ -1312,7 +1802,6 @@ static void handle_dap_request(const char *msg) {
             return;
         }
 
-        // 2. C-код, Step Over (F10): ставим временный брейкпоинт прямо на следующую строку C
         if (is_over) {
             uint32_t next_phys = find_next_c_line_phys(lm->file, lm->line);
             if (next_phys != 0 && next_phys != cur_phys_pc) {
@@ -1324,7 +1813,6 @@ static void handle_dap_request(const char *msg) {
             }
         }
 
-        // 3. C-код, Step Into (F11) или последняя строка функции: шагаем до смены строки/файла
         char start_file[256];
         snprintf(start_file, sizeof(start_file), "%s", lm->file);
         int start_line = lm->line;
@@ -1342,7 +1830,7 @@ static void handle_dap_request(const char *msg) {
         return;
     }
 
-        if (strcmp(cmd, "stepOut") == 0) {
+    if (strcmp(cmd, "stepOut") == 0) {
         dap_send_response(req_seq, cmd, true, NULL);
         gdb_refresh_state();
         uint16_t sp = z80_regs[10];
@@ -1417,7 +1905,8 @@ static void handle_dap_request(const char *msg) {
                 dap_send_response(req_seq, cmd, true, body);
                 return;
             }
-        }        dap_send_response(req_seq, cmd, false, "{\"message\":\"Symbol not found\"}");
+        }
+        dap_send_response(req_seq, cmd, false, "{\"message\":\"Symbol not found\"}");
         return;
     }
 
