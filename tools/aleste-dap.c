@@ -157,6 +157,8 @@ static bool gdb_no_ack = false;
 static bool target_running = false;
 static int dap_seq = 1;
 static uint32_t temp_step_bp = 0;
+static char step_start_file[256] = "";
+static int step_start_line = 0;
 
 // Кэш последних регистров Z80: AF BC DE HL AF' BC' DE' HL' IX IY SP PC
 static uint16_t z80_regs[12];
@@ -286,7 +288,7 @@ static int get_ovl_id_by_hi(uint8_t hi) {
  *    - Если старший байт уже указывает на реальный физический блок (например, 0xC0..0xFF
  *      или 0x01..0xAF), адрес используется напрямую без смещения.
  */
-static uint32_t addr_to_phys24(uint32_t addr24) {
+static uint32_t addr_to_phys24(uint32_t addr24, uint32_t base) {
     uint16_t a16 = (uint16_t)(addr24 & 0xFFFF);
     uint8_t hi = (uint8_t)((addr24 >> 16) & 0xFF);
 
@@ -297,7 +299,7 @@ static uint32_t addr_to_phys24(uint32_t addr24) {
         }
     }
     if (hi == 0x00) {
-        return 0xC00000u + a16;
+        return base + a16;
     }
     return addr24 & 0xFFFFFFu;
 }
@@ -429,7 +431,7 @@ static void parse_map_file(const char *path, uint32_t base, const char *src_dir)
 
   for (int i = sym_start; i < nsym; i++) {
     if (!syms[i].is_const)
-      syms[i].phys24 = addr_to_phys24(syms[i].addr_raw) - 0xC00000u + base;
+      syms[i].phys24 = addr_to_phys24(syms[i].addr_raw, base);
   }
 }
 
@@ -896,6 +898,7 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
     char cur_sec[64] = "";
     uint32_t sec_base = 0;
     int sec_valid = 0;
+    bool has_sym_base = false;
     int is_data = 0;
 
     uint32_t pending_sym_addr = 0;
@@ -955,8 +958,8 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
                 k++;
             }
             cur_sec[k] = 0;
-            sec_base = 0;
-            sec_valid = 0;
+            sec_base = find_sec_head(cur_sec, &sec_valid);
+            has_sym_base = false;
             is_data = is_data_section(cur_sec);
             has_pending_sym = 0;
             continue;
@@ -980,7 +983,7 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
                 uint32_t fn_raw = 0;
                 snprintf(sym_fn, sizeof(sym_fn), "_%s", cur_fr->func_name);
                 if (find_sym_raw(sym_fn, &fn_raw)) {
-                    cur_fr->start_phys = addr_to_phys24(fn_raw) - 0xC00000u + base;
+                    cur_fr->start_phys = addr_to_phys24(fn_raw, base);
                 }
                 continue;
             }
@@ -1009,7 +1012,7 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
             continue;
         }
 
-        if (!sec_valid && (isalpha((unsigned char)src[0]) || src[0] == '_')) {
+        if (!has_sym_base && (isalpha((unsigned char)src[0]) || src[0] == '_')) {
             const char *colon = strchr(src, ':');
             const char *semi = strchr(src, ';');
             if (colon && (!semi || colon < semi)) {
@@ -1024,6 +1027,7 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
                             uint32_t off = (uint32_t)strtoul(off_str, NULL, 16);
                             sec_base = raw_addr - off;
                             sec_valid = 1;
+                            has_sym_base = true;
                             is_data = is_data_section(cur_sec);
                             has_pending_sym = 0;
                         } else {
@@ -1052,13 +1056,14 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
         if (has_pending_sym) {
             sec_base = pending_sym_addr - off;
             sec_valid = 1;
+            has_sym_base = true;
             is_data = is_data_section(cur_sec);
             has_pending_sym = 0;
         }
 
         if (!sec_valid || is_data) continue;
 
-        uint32_t phys = addr_to_phys24(sec_base + off) - 0xC00000u + base;
+        uint32_t phys = addr_to_phys24(sec_base + off, base);
         if (cur_fr) {
             if (cur_fr->start_phys == 0 || phys < cur_fr->start_phys) cur_fr->start_phys = phys;
             if (phys > cur_fr->end_phys) cur_fr->end_phys = phys + 4;
@@ -1074,6 +1079,7 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
     }
     fclose(f);
 }
+
 
 static void scan_lis_dir(const char *dir, uint32_t base, const char *src_dir) {
   DIR *d = opendir(dir);
@@ -1661,7 +1667,7 @@ static void handle_dap_request(const char *msg) {
                 memcpy(obj_buf, obj, olen);
                 obj_buf[olen] = 0;
 
-                char m_rel[256] = "", d_rel[256] = "", b_str[64] = "0xC00000";
+                char m_rel[256] = "", d_rel[256] = "", b_str[64] = "0";
                 json_get_str(obj_buf, "map", m_rel, sizeof(m_rel));
                 json_get_str(obj_buf, "dir", d_rel, sizeof(d_rel));
                 json_get_str(obj_buf, "base", b_str, sizeof(b_str));
@@ -2058,9 +2064,11 @@ static void handle_dap_request(const char *msg) {
         bool is_over = (strcmp(cmd, "next") == 0);
         dap_send_response(req_seq, cmd, true, NULL);
         gdb_refresh_state();
+        uint32_t start_phys = cur_phys_pc;
         const LineMap *lm = lookup_phys_line(cur_phys_pc);
 
         if (!lm || ends_with(lm->file, ".asm") || ends_with(lm->file, ".inc")) {
+            step_start_line = 0;
             uint8_t op = gdb_read_phys_byte(cur_phys_pc);
             uint32_t call_len = is_over ? get_call_next_offset(op) : 0;
             if (call_len > 0) {
@@ -2069,38 +2077,42 @@ static void handle_dap_request(const char *msg) {
                 gdb_send_raw("c");
                 target_running = true;
             } else {
-                char resp[128];
-                gdb_cmd("s", resp, sizeof(resp));
-                gdb_refresh_state();
+                for (int g = 0; g < 8; g++) {
+                    char resp[128];
+                    gdb_cmd("s", resp, sizeof(resp));
+                    gdb_refresh_state();
+                    if (cur_phys_pc != start_phys) break;
+                }
                 dap_send_event("stopped", "{\"reason\":\"step\",\"threadId\":1}");
             }
             return;
-        }
-
-        if (is_over) {
-            uint32_t next_phys = find_next_c_line_phys(lm->file, lm->line);
-            if (next_phys != 0 && next_phys != cur_phys_pc) {
-                temp_step_bp = next_phys;
-                sync_all_breakpoints();
-                gdb_send_raw("c");
-                target_running = true;
-                return;
-            }
         }
 
         char start_file[256];
         snprintf(start_file, sizeof(start_file), "%s", lm->file);
         int start_line = lm->line;
 
-        for (int guard = 0; guard < 200; guard++) {
+        for (int guard = 0; guard < 1000; guard++) {
+            uint8_t op = gdb_read_phys_byte(cur_phys_pc);
+            uint32_t call_len = is_over ? get_call_next_offset(op) : 0;
+            if (call_len > 0) {
+                snprintf(step_start_file, sizeof(step_start_file), "%s", start_file);
+                step_start_line = start_line;
+                temp_step_bp = cur_phys_pc + call_len;
+                sync_all_breakpoints();
+                gdb_send_raw("c");
+                target_running = true;
+                return;
+            }
             char resp[128];
             gdb_cmd("s", resp, sizeof(resp));
             gdb_refresh_state();
             const LineMap *cur = lookup_phys_line(cur_phys_pc);
-            if (!cur || cur->line != start_line || strcmp(cur->file, start_file) != 0) {
+            if (cur && (cur->line != start_line || strcmp(cur->file, start_file) != 0)) {
                 break;
             }
         }
+        step_start_line = 0;
         dap_send_event("stopped", "{\"reason\":\"step\",\"threadId\":1}");
         return;
     }
@@ -2108,10 +2120,20 @@ static void handle_dap_request(const char *msg) {
     if (strcmp(cmd, "stepOut") == 0) {
         dap_send_response(req_seq, cmd, true, NULL);
         gdb_refresh_state();
+        step_start_line = 0;
         uint16_t sp = z80_regs[10];
         uint32_t target_ret_phys = 0;
 
-        for (int off = 0; off < 24; off += 2) {
+        bool is_sup = (mmu_regs[0] & 0x01) != 0;
+        uint8_t slots = is_sup ? (uint8_t)(mmu_regs[1] & 0xFF) : (uint8_t)(mmu_regs[1] >> 8);
+        uint8_t banks[8] = {
+            (uint8_t)(mmu_regs[2] & 0xFF), (uint8_t)(mmu_regs[2] >> 8),
+            (uint8_t)(mmu_regs[3] & 0xFF), (uint8_t)(mmu_regs[3] >> 8),
+            (uint8_t)(mmu_regs[4] & 0xFF), (uint8_t)(mmu_regs[4] >> 8),
+            (uint8_t)(mmu_regs[5] & 0xFF), (uint8_t)(mmu_regs[5] >> 8)
+        };
+
+        for (int off = 0; off < 32; off += 2) {
             uint16_t addr = (uint16_t)(sp + off);
             char mcmd[64], resp[32];
             snprintf(mcmd, sizeof(mcmd), "m%x,2", (unsigned int)addr);
@@ -2123,7 +2145,13 @@ static void handle_dap_request(const char *msg) {
             uint16_t ret_pc = (uint16_t)(lo | (hi << 8));
             if (ret_pc < 3) continue;
 
-            uint32_t cands[5] = {
+            int win = (ret_pc >> 14) & 3;
+            uint8_t slot = (slots >> (win * 2)) & 3;
+            uint8_t bank = banks[(is_sup ? 0 : 4) + win];
+            uint32_t mapped_phys = ((uint32_t)slot << 22) | ((uint32_t)bank << 14) | (ret_pc & 0x3FFF);
+
+            uint32_t cands[6] = {
+                mapped_phys,
                 0xC00000u + ret_pc,
                 ((ret_pc >> 14) == 1) ? (0xEC0000u + (ret_pc & 0x3FFF)) : 0,
                 ((ret_pc >> 14) == 1) ? (0xEC4000u + (ret_pc & 0x3FFF)) : 0,
@@ -2131,7 +2159,7 @@ static void handle_dap_request(const char *msg) {
                 ((ret_pc >> 14) == 1) ? (0xECC000u + (ret_pc & 0x3FFF)) : 0
             };
 
-            for (int c = 0; c < 5; c++) {
+            for (int c = 0; c < 6; c++) {
                 uint32_t p = cands[c];
                 if (p == 0 || !lookup_phys_line(p)) continue;
                 uint8_t op3 = gdb_read_phys_byte(p - 3);
@@ -2160,8 +2188,6 @@ static void handle_dap_request(const char *msg) {
         if (gdb_sock >= 0) send(gdb_sock, "\x03", 1, 0);
         return;
     }
-
-
 
     if (strcmp(cmd, "evaluate") == 0) {
         char expr[128] = "";
@@ -2245,9 +2271,31 @@ int main(void) {
                     sync_all_breakpoints();
                 }
                 gdb_refresh_state();
+                if (was_temp && step_start_line > 0) {
+                    for (int guard = 0; guard < 64; guard++) {
+                        const LineMap *cur = lookup_phys_line(cur_phys_pc);
+                        if (!cur || cur->line != step_start_line || strcmp(cur->file, step_start_file) != 0) {
+                            break;
+                        }
+                        uint8_t op = gdb_read_phys_byte(cur_phys_pc);
+                        uint32_t call_len = get_call_next_offset(op);
+                        if (call_len > 0) {
+                            temp_step_bp = cur_phys_pc + call_len;
+                            sync_all_breakpoints();
+                            gdb_send_raw("c");
+                            target_running = true;
+                            goto next_iter;
+                        }
+                        char sresp[128];
+                        gdb_cmd("s", sresp, sizeof(sresp));
+                        gdb_refresh_state();
+                    }
+                    step_start_line = 0;
+                }
                 dap_send_event("stopped", was_temp
                     ? "{\"reason\":\"step\",\"threadId\":1}"
                     : "{\"reason\":\"breakpoint\",\"threadId\":1}");
+            next_iter:;
             }
         }
 

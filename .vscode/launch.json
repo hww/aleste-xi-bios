@@ -16,7 +16,7 @@
                 "DRV_DATA", "DRV_KSTACK", "IGNORE"
             ],
             "modules": [
-                { "map": "build/aleste.map", "dir": "build", "base": "0xC00000" }
+                { "map": "build/aleste.map", "dir": "build", "base": "0x000000" }
             ],
         },
         {
@@ -28,7 +28,7 @@
             "host": "127.0.0.1",
             "port": 2345,
             "modules": [
-                { "map": "build/aleste.map", "dir": "build", "base": "0xC00000" },
+                { "map": "build/aleste.map", "dir": "build", "base": "0x000000" },
                 { "map": "dos/p3de/P3TEST.map", "dir": "dos/p3de/p3test.c.lis", "base": "0xF40000" }
             ],
             "dataSections": [
