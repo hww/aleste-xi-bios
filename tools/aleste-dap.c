@@ -450,12 +450,15 @@ static int find_struct_idx(const char *type_name) {
 
 static int c_type_size(const char *t) {
     if (strchr(t, '*')) return 2;
+    if (strstr(t, "8")) return 1;
     int sidx = find_struct_idx(t);
     if (sidx >= 0 && structs[sidx].total_size > 0) return structs[sidx].total_size;
     if (strstr(t, "32") || strstr(t, "long") || strstr(t, "float")) return 4;
     if (strstr(t, "16") || strstr(t, "int") || strstr(t, "short")) return 2;
     return 1;
 }
+
+
 
 static int alloc_expand_node(uint32_t base_addr, bool is_phys, int struct_idx, int elem_size, int array_len) {
     int slot = expand_cursor % MAX_EXPAND;
@@ -829,7 +832,7 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
 
         // Разбираем список переменных через запятую (учитывая скобки в инициализаторах типа gpu_init())
         char *cur = p;
-        while (*cur && fr->nvars < 24 && neg_idx < n_neg) {
+        while (*cur && fr->nvars < 24) {
             while (*cur && (isspace((unsigned char)*cur) || *cur == '*')) cur++;
             char *id_start = cur;
             while (*cur && (isalnum((unsigned char)*cur) || *cur == '_')) cur++;
@@ -849,8 +852,9 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
                 snprintf(lv->name, sizeof(lv->name), "%.*s", (int)id_len, id_start);
                 snprintf(lv->type_str, sizeof(lv->type_str), "%s", base_type);
                 lv->size = sz;
-                lv->ix_off = neg_offs[neg_idx++];
+                lv->ix_off = (neg_idx < n_neg) ? neg_offs[neg_idx++] : 0;
             }
+
         }
     }
     fclose(fc);
@@ -1341,6 +1345,40 @@ static void init_all_types(void) {
     parse_c_or_h_types(abs_main_c);
 }
 
+
+static void format_struct_summary(int sidx, uint32_t base_addr, bool is_phys, char *out, size_t cap) {
+    if (sidx < 0 || sidx >= nstructs) { out[0] = 0; return; }
+    StructDef *sd = &structs[sidx];
+    size_t pos = (size_t)snprintf(out, cap, "{ ");
+    for (int f = 0; f < sd->nfields && pos + 64 < cap; f++) {
+        StructField *fld = &sd->fields[f];
+        uint32_t faddr = base_addr + (uint32_t)fld->offset;
+        uint8_t raw[4] = {0};
+        if (is_phys) {
+            for (int b = 0; b < 4; b++) raw[b] = gdb_read_phys_byte(faddr + (uint32_t)b);
+        } else {
+            char mcmd[64], resp[32];
+            snprintf(mcmd, sizeof(mcmd), "m%x,4", (unsigned int)(faddr & 0xFFFF));
+            gdb_cmd(mcmd, resp, sizeof(resp));
+            for (int b = 0; b < 4 && (b * 2 + 1) < (int)strlen(resp); b++) {
+                raw[b] = (uint8_t)((hexval(resp[b * 2]) << 4) | hexval(resp[b * 2 + 1]));
+            }
+        }
+        uint32_t val = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) | ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
+        if (fld->size == 1) val &= 0xFFu;
+        else if (fld->size == 2) val &= 0xFFFFu;
+
+        if (fld->struct_idx >= 0 && !fld->is_ptr && fld->array_len == 0) {
+            char sub[256];
+            format_struct_summary(fld->struct_idx, faddr, is_phys, sub, sizeof(sub));
+            pos += (size_t)snprintf(out + pos, cap - pos, "%s%s=%s", f == 0 ? "" : ", ", fld->name, sub);
+        } else {
+            pos += (size_t)snprintf(out + pos, cap - pos, "%s%s=0x%X", f == 0 ? "" : ", ", fld->name, val);
+        }
+    }
+    snprintf(out + pos, cap - pos, " }");
+}
+
 static void render_expand_node(int vref, char *body, size_t cap) {
     size_t pos = (size_t)snprintf(body, cap, "{\"variables\":[");
     bool first = true;
@@ -1352,9 +1390,11 @@ static void render_expand_node(int vref, char *body, size_t cap) {
             uint32_t eaddr = en->base_addr + (uint32_t)(idx * en->elem_size);
             if (en->struct_idx >= 0) {
                 int cref = alloc_expand_node(eaddr, en->is_phys, en->struct_idx, en->elem_size, 0);
+                char summary[512];
+                format_struct_summary(en->struct_idx, eaddr, en->is_phys, summary, sizeof(summary));
                 pos += (size_t)snprintf(body + pos, cap - pos,
-                                        "%s{\"name\":\"[%d]\",\"value\":\"struct %s @%06X\",\"variablesReference\":%d}",
-                                        first ? "" : ",", idx, structs[en->struct_idx].name, eaddr, cref);
+                                        "%s{\"name\":\"[%d]\",\"value\":\"%s @%06X\",\"variablesReference\":%d}",
+                                        first ? "" : ",", idx, summary, eaddr, cref);
             } else {
                 uint8_t b0 = en->is_phys ? gdb_read_phys_byte(eaddr) : 0;
                 uint8_t b1 = en->is_phys ? gdb_read_phys_byte(eaddr + 1) : 0;
@@ -1396,24 +1436,35 @@ static void render_expand_node(int vref, char *body, size_t cap) {
             else if (fld->size == 2) val &= 0xFFFFu;
 
             int cref = 0;
+            char val_str[640];
             if (fld->array_len > 0) {
                 cref = alloc_expand_node(faddr, en->is_phys, fld->struct_idx, fld->size, fld->array_len);
+                snprintf(val_str, sizeof(val_str), "0x%X (%u) [+%d]", val, val, fld->offset);
             } else if (fld->struct_idx >= 0) {
                 uint32_t target = fld->is_ptr ? (val & 0xFFFFu) : faddr;
                 bool tphys = fld->is_ptr ? false : en->is_phys;
                 if (!fld->is_ptr || target != 0) {
                     cref = alloc_expand_node(target, tphys, fld->struct_idx, fld->size, 0);
+                    char summary[512];
+                    format_struct_summary(fld->struct_idx, target, tphys, summary, sizeof(summary));
+                    snprintf(val_str, sizeof(val_str), "%s [+%d]", summary, fld->offset);
+                } else {
+                    snprintf(val_str, sizeof(val_str), "NULL [+%d]", fld->offset);
                 }
+            } else {
+                snprintf(val_str, sizeof(val_str), "0x%X (%u) [+%d]", val, val, fld->offset);
             }
+
             pos += (size_t)snprintf(body + pos, cap - pos,
-                                    "%s{\"name\":\"%s (%s)\",\"value\":\"0x%X (%u) [+%d]\",\"variablesReference\":%d}",
-                                    first ? "" : ",", fld->name, fld->type_str, val, val, fld->offset, cref);
+                                    "%s{\"name\":\"%s (%s)\",\"value\":\"%s\",\"variablesReference\":%d}",
+                                    first ? "" : ",", fld->name, fld->type_str, val_str, cref);
             first = false;
             if (pos + 256 >= cap) break;
         }
     }
     snprintf(body + pos, cap - pos, "]}");
 }
+
 
 static int get_var_expand_ref(const char *disp_name, const char *type_str, uint32_t addr, bool is_phys, uint32_t val) {
     if (type_str && type_str[0]) {
@@ -1680,6 +1731,23 @@ static void handle_dap_request(const char *msg) {
             if (fr && fr->nvars > 0) {
                 for (int k = 0; k < fr->nvars; k++) {
                     const LocalVar *lv = &fr->vars[k];
+                    if (lv->ix_off == 0) {
+                        uint8_t reg_a = (uint8_t)(z80_regs[0] >> 8);
+                        uint8_t reg_l = (uint8_t)(z80_regs[3] & 0xFF);
+                        uint16_t reg_hl = z80_regs[3];
+                        if (lv->size == 1) {
+                            pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                                    "%s{\"name\":\"%s (%s)\",\"value\":\"A=0x%02X (%u) / L=0x%02X (%u) [reg]\",\"variablesReference\":0}",
+                                                    first ? "" : ",", lv->name, lv->type_str, reg_a, reg_a, reg_l, reg_l);
+                        } else {
+                            pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                                    "%s{\"name\":\"%s (%s)\",\"value\":\"HL=0x%04X (%u) [reg]\",\"variablesReference\":0}",
+                                                    first ? "" : ",", lv->name, lv->type_str, reg_hl, reg_hl);
+                        }
+                        first = false;
+                        if (pos + 256 >= sizeof(body)) break;
+                        continue;
+                    }
                     uint16_t addr = (uint16_t)(ix + lv->ix_off);
                     char mcmd[64], resp[32];
                     snprintf(mcmd, sizeof(mcmd), "m%x,4", (unsigned int)addr);
@@ -1694,9 +1762,18 @@ static void handle_dap_request(const char *msg) {
                     else if (lv->size == 2) val &= 0xFFFFu;
 
                     int cref = get_var_expand_ref(lv->name, lv->type_str, (uint32_t)addr, false, val);
+                    char val_str[1024];
+                    if (cref >= 1000 && expand_nodes[cref - 1000].struct_idx >= 0 && expand_nodes[cref - 1000].array_len == 0) {
+                        char summary[900];
+                        format_struct_summary(expand_nodes[cref - 1000].struct_idx, expand_nodes[cref - 1000].base_addr, false, summary, sizeof(summary));
+                        snprintf(val_str, sizeof(val_str), "%s [ix%+d]", summary, lv->ix_off);
+                    } else {
+                        snprintf(val_str, sizeof(val_str), "0x%X (%u) [ix%+d]", val, val, lv->ix_off);
+                    }
+
                     pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                            "%s{\"name\":\"%s (%s)\",\"value\":\"0x%X (%u) [ix%+d]\",\"variablesReference\":%d}",
-                                            first ? "" : ",", lv->name, lv->type_str, val, val, lv->ix_off, cref);
+                                            "%s{\"name\":\"%s (%s)\",\"value\":\"%s\",\"variablesReference\":%d}",
+                                            first ? "" : ",", lv->name, lv->type_str, val_str, cref);
                     first = false;
                     if (pos + 256 >= sizeof(body)) break;
                 }
@@ -1743,15 +1820,14 @@ static void handle_dap_request(const char *msg) {
                 snprintf(disp_name, sizeof(disp_name), "%s", raw_name);
                 snprintf(short_var, sizeof(short_var), "%s", raw_name);
 
-                // Если это static-переменная функции SDCC (_func_var_10000_360), убираем суффикс _10000_360
                 char *u1 = strrchr(disp_name, '_');
                 if (u1 && isdigit((unsigned char)u1[1])) {
                     char *u2 = u1 - 1;
                     while (u2 > disp_name && *u2 != '_') u2--;
                     if (*u2 == '_' && (u1 - u2) == 6 && isdigit((unsigned char)u2[1]) && strncmp(u2 + 2, "0000", 4) == 0) {
-                        *u2 = 0; // обрезали _10000_360, осталось "cmd_p3d_args"
+                        *u2 = 0;
                         char *sep = strrchr(disp_name, '_');
-                        if (sep) snprintf(short_var, sizeof(short_var), "%s", sep + 1); // "args"
+                        if (sep) snprintf(short_var, sizeof(short_var), "%s", sep + 1);
                     }
                 }
 
@@ -1760,9 +1836,18 @@ static void handle_dap_request(const char *msg) {
                 uint16_t w = (uint16_t)(b0 | (b1 << 8));
                 int cref = get_var_expand_ref(short_var, NULL, syms[i].phys24, true, w);
 
+                char val_str[1024];
+                if (cref >= 1000 && expand_nodes[cref - 1000].struct_idx >= 0 && expand_nodes[cref - 1000].array_len == 0) {
+                    char summary[900];
+                    format_struct_summary(expand_nodes[cref - 1000].struct_idx, syms[i].phys24, true, summary, sizeof(summary));
+                    snprintf(val_str, sizeof(val_str), "%s @p:%06X", summary, syms[i].phys24);
+                } else {
+                    snprintf(val_str, sizeof(val_str), "0x%02X (word: 0x%04X / %u) @p:%06X", b0, w, w, syms[i].phys24);
+                }
+
                 pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                        "%s{\"name\":\"%s\",\"value\":\"0x%02X (word: 0x%04X / %u) @p:%06X\",\"variablesReference\":%d}",
-                                        first ? "" : ",", disp_name, b0, w, w, syms[i].phys24, cref);
+                                        "%s{\"name\":\"%s\",\"value\":\"%s\",\"variablesReference\":%d}",
+                                        first ? "" : ",", disp_name, val_str, cref);
                 first = false;
                 if (pos + 256 >= sizeof(body)) break;
             }
@@ -1772,6 +1857,7 @@ static void handle_dap_request(const char *msg) {
         dap_send_response(req_seq, cmd, true, body);
         return;
     }
+    
     if (strcmp(cmd, "continue") == 0) {
         dap_send_response(req_seq, cmd, true, "{\"allThreadsContinued\":true}");
         gdb_send_raw("c");
