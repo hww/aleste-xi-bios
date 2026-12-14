@@ -11,9 +11,15 @@ playing sound as usual.
 
 Possible clients:
 
-- **DeZog** (Z80 debugging extension for VS Code): visual debugging with the
-  source code, registers, memory, stack and disassembly. It connects as it
-  does to MAME.
+- **`aleste-dap` (recommended for VS Code):** a native C-based Debug Adapter
+  Protocol (DAP) bridge (`tools/aleste-dap.c`) built specifically for Aleste LX.
+  It translates 24-bit physical addresses (`0x000000`–`0xFFFFFF`), maps 16 KB
+  overlays (`0xEC0000+`), supports C/ASM source stepping, and inspects Z80
+  registers, local stack frames, and structs/arrays.
+- **DeZog** (Z80 debugging extension for VS Code): visual debugging with
+  registers, memory, and disassembly over the `mame` remote type (limited to
+  flat 16-bit addressing; does not parse 24-bit `z88dk` `.map` files or
+  paged overlays).
 - **GDB** built with Z80 support, from the command line.
 - Any tool that speaks RSP (IDA, your own scripts...). `tests/gdb_rsp_test.py`
   is a minimal Python client that works both as an example and as a test.
@@ -128,6 +134,51 @@ goes to the emulator's terminal**, not to the debugger's. The most useful:
 | `monitor disk a other.dsk` | change the floppy |
 
 See `README.md` for the full list.
+
+## With VS Code (`aleste-dap`, native 24-bit debugging)
+
+`aleste-dap` connects VS Code directly to `alestelx --gdb 2345` using physical
+execution breakpoints (`monitor b p:...`) and physical memory reads (`0x10000`
+offset), so breakpoints and stepping work across banked and overlay code
+regardless of which MMU slot or window is mapped at runtime.
+
+### Setup and launch
+
+1. Build the host tools and install the local VS Code extension:
+
+       make -C tools
+
+   (On Windows with WSL, `tools/Makefile` automatically installs the extension
+   to `%USERPROFILE%\.vscode\extensions\aleste-dap` and creates `run_wsl.cmd`.)
+2. Reload the VS Code window (`Developer: Reload Window`) once after installation.
+3. Select **`Debug Aleste LX (Native 24-bit)`** in the Run and Debug panel and
+   press **F5**. VS Code automatically builds the ROM, starts `alestelx --gdb 2345`,
+   and pauses at reset (`PC = 0000`).
+
+### 24-bit address mapping (`z88dk` `.map` / `.lis` -> physical)
+
+The 24-bit physical address space (`0x000000`–`0xFFFFFF`) encodes `[slot:2 | blk64k:6 | win16k:2 | offset:14]`:
+
+| Code region | Linker `ORG` (`sections.asm`) | Physical address in `LX.ROM` |
+|---|---|---|
+| Resident BIOS (`0x0000`–`0xFFFF`) | `0xC00000`–`0xC0FFFD` | `0xC00000`–`0xC0FFFF` |
+| Overlay `OVL_VBUF_P1` (`id = 0`) | `0xB04000` (window `P1`) | `0xEC0000`–`0xEC3FFF` |
+| Overlay `OVL_GPU_P1` (`id = 1`) | `0xB14000` (window `P1`) | `0xEC4000`–`0xEC7FFF` |
+| Overlay `OVL_SCR_P1` (`id = 2`) | `0xB24000` (window `P1`) | `0xEC8000`–`0xECBFFF` |
+
+### Features supported in `aleste-dap`
+
+- **Breakpoints:** C (`*.c`), Z80 assembly (`*.asm`), and 16 KB overlays (`OVL_*_P1`),
+  resolved via `build/aleste.map` and `build/**/*.lis`.
+- **Stepping:** source-line `Step Over` (`F10`), `Step Into` (`F11`), and
+  `Step Out` (`Shift+F11`) for C functions; single-instruction stepping (with
+  `CALL`/`RST` step-over) for assembly.
+- **Variables & Watch:**
+  - `Z80 Registers` (including `PHYS_PC`).
+  - `Locals (IX Frame)` (stack arguments/locals with C names and types, plus
+    function-scoped `static` variables).
+  - `Module Globals` (file-scoped globals/statics with expandable structs and arrays).
+  - Hover evaluation and `Watch` expressions for symbols and constants.
 
 ## With DeZog (VS Code)
 

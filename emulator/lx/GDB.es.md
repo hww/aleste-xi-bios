@@ -11,12 +11,20 @@ sonando como siempre.
 
 Clientes posibles:
 
-- **DeZog** (extensión de VS Code para Z80): depuración visual con el código
-  fuente, registros, memoria, pila y desensamblado. Se conecta como a MAME.
-- **GDB** compilado con soporte de Z80, desde la línea de órdenes.
-- Cualquier herramienta que hable RSP (IDA, scripts propios...). En
-  `tests/gdb_rsp_test.py` hay un cliente mínimo en Python que sirve de
-  ejemplo y de prueba.
+- **`aleste-dap` (recomendado para VS Code):** un puente nativo en C para el
+  *Debug Adapter Protocol* (DAP) (`tools/aleste-dap.c`), creado específicamente
+  para el Aleste LX. Traduce direcciones físicas de 24 bits (`0x000000`–`0xFFFFFF`),
+  mapea los *overlays* de 16 KB (`0xEC0000+`), soporta paso a paso a nivel de
+  código fuente en C y ensamblador, e inspecciona registros del Z80, variables
+  locales en pila y estructuras/arrays.
+- **DeZog** (extensión de depuración Z80 para VS Code): depuración visual con
+  registros, memoria y desensamblado usando el tipo remoto `mame` (limitado a
+  direccionamiento plano de 16 bits; no procesa archivos `.map` de 24 bits de
+  `z88dk` ni *overlays* paginados).
+- **GDB** compilado con soporte para Z80, desde la línea de comandos.
+- Cualquier herramienta que hable RSP (IDA, tus propios scripts...).
+  `tests/gdb_rsp_test.py` es un cliente mínimo en Python que sirve tanto de
+  ejemplo como de prueba.
 
 ## Arrancar el emulador con el servidor
 
@@ -128,6 +136,55 @@ en la terminal del emulador**, no en la del depurador. Las más útiles:
 | `monitor disk a otro.dsk` | cambiar el disco |
 
 Ver `README.md` para la lista completa.
+
+## Con VS Code (`aleste-dap`, depuración nativa de 24 bits)
+
+`aleste-dap` conecta VS Code directamente con `alestelx --gdb 2345` mediante
+puntos de parada físicos (`monitor b p:...`) y lecturas de memoria física
+(desplazamiento `0x10000`), de modo que los puntos de parada y el paso a paso
+funcionan en código paginado y en *overlays* sin importar qué *slot* o ventana
+de la MMU esté mapeada en tiempo de ejecución.
+
+### Configuración y arranque
+
+1. Compila las herramientas del anfitrión e instala la extensión local de VS Code:
+
+       make -C tools
+
+   (En Windows con WSL, `tools/Makefile` instala automáticamente la extensión
+   en `%USERPROFILE%\.vscode\extensions\aleste-dap` y genera `run_wsl.cmd`.)
+2. Recarga la ventana de VS Code (`Developer: Reload Window`) una vez tras la
+   instalación.
+3. Selecciona **`Debug Aleste LX (Native 24-bit)`** en el panel *Run and Debug* y
+   pulsa **F5**. VS Code compila la ROM automáticamente, inicia `alestelx --gdb 2345`
+   y detiene la ejecución en el reset (`PC = 0000`).
+
+### Mapeo de direcciones de 24 bits (`.map` / `.lis` de `z88dk` -> física)
+
+El espacio de direcciones físicas de 24 bits (`0x000000`–`0xFFFFFF`) codifica `[slot:2 | blk64k:6 | win16k:2 | offset:14]`:
+
+| Región de código | `ORG` del enlazador (`sections.asm`) | Dirección física en `LX.ROM` |
+|---|---|---|
+| BIOS residente (`0x0000`–`0xFFFF`) | `0xC00000`–`0xC0FFFD` | `0xC00000`–`0xC0FFFF` |
+| *Overlay* `OVL_VBUF_P1` (`id = 0`) | `0xB04000` (ventana `P1`) | `0xEC0000`–`0xEC3FFF` |
+| *Overlay* `OVL_GPU_P1` (`id = 1`) | `0xB14000` (ventana `P1`) | `0xEC4000`–`0xEC7FFF` |
+| *Overlay* `OVL_SCR_P1` (`id = 2`) | `0xB24000` (ventana `P1`) | `0xEC8000`–`0xECBFFF` |
+
+### Funcionalidades soportadas en `aleste-dap`
+
+- **Puntos de parada (*breakpoints*):** código en C (`*.c`), ensamblador Z80 (`*.asm`)
+  y *overlays* de 16 KB (`OVL_*_P1`), resueltos mediante `build/aleste.map` y
+  `build/**/*.lis`.
+- **Ejecución paso a paso:** `Step Over` (`F10`), `Step Into` (`F11`) y
+  `Step Out` (`Shift+F11`) por línea de código fuente en funciones C; paso por
+  instrucción única (con salto sobre `CALL`/`RST`) en ensamblador.
+- **Variables e inspección (*Watch*):**
+  - `Z80 Registers` (incluyendo `PHYS_PC`).
+  - `Locals (IX Frame)` (argumentos y variables locales en pila con nombres y tipos
+    de C, además de variables `static` locales a la función).
+  - `Module Globals` (variables globales y `static` del módulo con estructuras y
+    *arrays* desplegables).
+  - Evaluación al pasar el cursor (*hover*) y expresiones en `Watch` para símbolos y constantes.
 
 ## Con DeZog (VS Code)
 
