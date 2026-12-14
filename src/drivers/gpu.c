@@ -93,3 +93,4 @@ uint8_t gpu_wait(uint16_t timeout_ticks, uint8_t *status_out) __naked {
         ret
     __endasm;
 }
+

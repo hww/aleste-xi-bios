@@ -112,6 +112,21 @@ static void word(char* dst, const char* src, uint8_t max) {
 }
 
 /* ---- P3D: проверка драйверов GPU + Display и встроенной прошивки BIOS ---- */
+/*
+defc MM_KERNEL_PAGE   = 0xC0            ; kernel image (old place)
+defc MM_KERNEL_SEG    = 0x00
+
+defc MM_SYS_SEG       = 0xC0            ; LX-DOS: 3 banks (F00000h)
+defc MM_TPA_SEG       = 0xD0            ; TPA: 3 banks (F40000h)
+
+defc MM_TEXT_PAGE     = 0xFD            ; text screen: CRTC R19
+defc MM_TEXT_SEG      = 0xF4            ; the same, as a segment (FD0000h)
+defc MM_GFX8_PAGE0    = 0xFA            ; 8-bit screen, front (CRTC R19)
+defc MM_GFX8_PAGE1    = 0xFB            ; 8-bit screen, back
+defc MM_GFX8_SEG      = 0xE8            ; both, as segments: E8h-EFh
+defc MM_TABLES_SEG    = 0xF4            ; VIDEO_TABLES block: F4h-F7h
+defc MM_OVL_SEG       = 0xB0            ; OVERLAYS: B0h-B3h (EC0000h), the 2nd 64 KB of LX.ROM
+*/
 static void cmd_p3d(void) {
     static GpuArgs       args;
     static P3dSceneBlock scene;
@@ -133,50 +148,78 @@ static void cmd_p3d(void) {
         return;
     }
 
-    /* 2. Инициализация дескриптора сцены в начале 64К-страницы 0xC7 (0xC70000) */
+    /* 2. Выделяем 64 КБ (4 сегмента) через MMU, чтобы сцена лежала с offset = 0x0000 */
+    uint8_t tbl_seg = mmu_alloc(4);
+    if (tbl_seg == 0xFF) {
+        con_puts("MMU alloc failed\n");
+        return;
+    }
+    uint8_t  tbl_page = (uint8_t)((tbl_seg >> 2) | 0xC0);
+    uint16_t tbl_off  = (uint16_t)((tbl_seg & 0x03) << 14);
+    uint32_t tbl_phys = ((uint32_t)tbl_page << 16) | tbl_off;
+
+    /* 3. Инициализация дескриптора сцены */
     memset(&scene, 0, sizeof(scene));
     scene.hdr.signature  = 0x5033; /* 'P3' */
     scene.hdr.version    = 7;
-    scene.hdr.bank_id    = 0xF1;
+    scene.hdr.bank_id    = tbl_page;
     scene.hdr.dir_count  = 1;
-    scene.hdr.dir_offset = sizeof(BankHeader);
+    scene.hdr.dir_offset = tbl_off + sizeof(BankHeader);
 
     scene.dir.kind       = 1;      /* VIEWPORTS */
     scene.dir.count      = 1;
-    scene.dir.src_bank   = 0xF1;
-    scene.dir.src_offset = sizeof(BankHeader) + sizeof(TableDesc);
+    scene.dir.src_bank   = tbl_page;
+    scene.dir.src_offset = tbl_off + sizeof(BankHeader) + sizeof(TableDesc);
 
     scene.vp.max_x       = 319;
     scene.vp.max_y       = 199;
     scene.vp.bg_color    = 1;
 
-    dma_copy(dma_phys(&scene), 0xF10000UL, sizeof(scene));
+    dma_copy(dma_phys(&scene), tbl_phys, sizeof(scene));
 
-    /* 3. Настройка палитры и постоянных полей вызова */
+    /* 4. Заранее заполняем плавную замкнутую палитру (индексы 1..96: 0x0RGB) */
     display_pal_set(0, 0x000);
-    display_pal_set(1, 0x04C);
+    for (uint8_t i = 0; i < 96; i++) {
+        uint8_t phase = i >> 4;       /* 0..5 */
+        uint8_t step  = i & 0x0F;     /* 0..15 */
+        uint8_t r = 0, g = 0, b = 0;
+        switch (phase) {
+            case 0: r = 15;        g = step;      b = 0;         break;
+            case 1: r = 15 - step; g = 15;        b = 0;         break;
+            case 2: r = 0;         g = 15;        b = step;      break;
+            case 3: r = 0;         g = 15 - step; b = 15;        break;
+            case 4: r = step;      g = 0;         b = 15;        break;
+            case 5: r = 15;        g = 0;         b = 15 - step; break;
+        }
+        display_pal_set((uint8_t)(i + 1), (uint16_t)((r << 8) | (g << 4) | b));
+    }
 
     memset(&args, 0, sizeof(args));
     args.fb_pitch   = 320;
-    args.table_page = 0xF1;
+    args.table_page = tbl_page;
 
-    /* 4. Главный цикл рендера (не печатаем в текстовый VRAM во время графического режима) */
+    /* 5. Главный цикл плавного перелива */
+    uint8_t color_idx = 1;
     while (!kbd_hit()) {
         args.fb_page = display_get_back();
 
-        scene.vp.bg_color = (uint8_t)((scene.vp.bg_color + 1) & 15);
-        display_pal_set(scene.vp.bg_color, (uint16_t)(scene.vp.bg_color * 0x111));
-        dma_copy(dma_phys(&scene.vp.bg_color), 0xF10000UL + offsetof(P3dSceneBlock, vp.bg_color), 1);
+        scene.vp.bg_color = color_idx;
+        color_idx++;
+        if (color_idx > 96) color_idx = 1;
+
+        dma_copy(dma_phys(&scene.vp.bg_color), tbl_phys + offsetof(P3dSceneBlock, vp.bg_color), 1);
 
         rc_call = gpu_call(SH_CLEAR, &args, sizeof(GpuArgs) / 2);
         rc_wait = gpu_wait(50, &st);
 
         display_flip();
-        display_wait_vblank(10);
+        display_wait_vblank(1);
     }
     kbd_getc();
 
-    /* 5. Восстановление текстового режима и вывод итогового статуса */
+    mmu_free(tbl_seg, 4);
+
+    /* 6. Восстановление текстового режима и вывод итогового статуса */
     display_deinit();
     int_set_handler(INT_LINE_VBLANK, on_vblank);
     int_enable(INT_LINE_VBLANK);
@@ -189,6 +232,8 @@ static void cmd_p3d(void) {
     con_puts(" gpu_st=");   con_puthex(st);
     con_putc('\n');
 }
+
+
 
 /* ---- Ordenes */
 static void cmd_help(void) {

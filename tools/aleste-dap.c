@@ -753,6 +753,7 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
             if (in_sig && strchr(line, '{')) {
                 sig_done = true;
                 brace_depth = 1;
+                bool is_fastcall = (strstr(decl_buf, "__z88dk_fastcall") != NULL);
                 char *lp = strchr(decl_buf, '(');
                 char *rp = strrchr(decl_buf, ')');
                 if (lp && rp && rp > lp) {
@@ -773,7 +774,7 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
                                 snprintf(lv->name, sizeof(lv->name), "%s", id);
                                 snprintf(lv->type_str, sizeof(lv->type_str), "%.*s", (int)(id - tok), tok);
                                 lv->size = c_type_size(lv->type_str);
-                                lv->ix_off = cur_off;
+                                lv->ix_off = (is_fastcall && cur_off == 4) ? 0 : cur_off;
                                 cur_off += lv->size;
                             }
                             tok = strtok(NULL, ",");
@@ -793,10 +794,8 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
         char *s = line;
         while (*s && isspace((unsigned char)*s)) s++;
         if (strncmp(s, "//", 2) == 0 || strncmp(s, "/*", 2) == 0 || *s == 0) continue;
-        if (strncmp(s, "static", 6) == 0 && isspace((unsigned char)s[6])) {
-            s += 6;
-            while (*s && isspace((unsigned char)*s)) s++;
-        }
+        // Пропускаем локальные static-переменные (они лежат в глобальной памяти, а не на стеке IX)
+        if (strncmp(s, "static", 6) == 0 && isspace((unsigned char)s[6])) continue;
 
         static const char *kw[] = {
             "uint8_t", "int8_t", "uint16_t", "int16_t",
@@ -817,7 +816,6 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
         if (!semi) continue;
         *semi = 0;
 
-        // Ищем конец типа (до первого идентификатора)
         char *p = s;
         while (*p && !isspace((unsigned char)*p) && *p != '*') p++;
         if (strncmp(s, "const", 5) == 0) {
@@ -831,7 +829,6 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
         snprintf(base_type, sizeof(base_type), "%.*s", (int)(p - s), s);
         int sz = c_type_size(base_type);
 
-        // Разбираем список переменных через запятую (учитывая скобки в инициализаторах типа gpu_init())
         char *cur = p;
         while (*cur && fr->nvars < 24) {
             while (*cur && (isspace((unsigned char)*cur) || *cur == '*')) cur++;
@@ -839,7 +836,6 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
             while (*cur && (isalnum((unsigned char)*cur) || *cur == '_')) cur++;
             size_t id_len = (size_t)(cur - id_start);
 
-            // Пропускаем инициализатор до запятой верхнего уровня
             int paren = 0;
             while (*cur) {
                 if (*cur == '(') paren++;
@@ -855,11 +851,11 @@ static void parse_c_func_locals(FuncFrame *fr, int start_line, const int *neg_of
                 lv->size = sz;
                 lv->ix_off = (neg_idx < n_neg) ? neg_offs[neg_idx++] : 0;
             }
-
         }
     }
     fclose(fc);
 }
+
 
 static const FuncFrame *lookup_phys_frame(uint32_t phys) {
     for (int i = 0; i < nframes; i++) {
@@ -1510,6 +1506,51 @@ static void handle_dap_request(const char *msg) {
         return;
     }
 
+    if (strcmp(cmd, "readMemory") == 0) {
+        char mref_str[64] = "";
+        int offset = 0, count = 0;
+        json_get_str(msg, "memoryReference", mref_str, sizeof(mref_str));
+        json_get_int(msg, "offset", &offset);
+        json_get_int(msg, "count", &count);
+        if (count <= 0) count = 16;
+        if (count > 2048) count = 2048;
+
+        uint32_t base = (uint32_t)strtoul(mref_str, NULL, 0) + (uint32_t)offset;
+        uint8_t raw[2048];
+        for (int i = 0; i < count; i += 256) {
+            int chunk = (count - i > 256) ? 256 : (count - i);
+            char mcmd[64], resp[1024];
+            snprintf(mcmd, sizeof(mcmd), "m%x,%x", (unsigned int)(base + (uint32_t)i), (unsigned int)chunk);
+            gdb_cmd(mcmd, resp, sizeof(resp));
+            for (int b = 0; b < chunk; b++) {
+                if ((b * 2 + 1) < (int)strlen(resp)) {
+                    raw[i + b] = (uint8_t)((hexval(resp[b * 2]) << 4) | hexval(resp[b * 2 + 1]));
+                } else {
+                    raw[i + b] = 0xFF;
+                }
+            }
+        }
+
+        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        char encoded[4096];
+        size_t ep = 0;
+        for (int i = 0; i < count && ep + 5 < sizeof(encoded); i += 3) {
+            uint32_t v = (uint32_t)raw[i] << 16;
+            if (i + 1 < count) v |= (uint32_t)raw[i + 1] << 8;
+            if (i + 2 < count) v |= (uint32_t)raw[i + 2];
+            encoded[ep++] = b64[(v >> 18) & 0x3F];
+            encoded[ep++] = b64[(v >> 12) & 0x3F];
+            encoded[ep++] = (i + 1 < count) ? b64[(v >> 6) & 0x3F] : '=';
+            encoded[ep++] = (i + 2 < count) ? b64[v & 0x3F] : '=';
+        }
+        encoded[ep] = 0;
+
+        char body[8192];
+        snprintf(body, sizeof(body), "{\"address\":\"0x%X\",\"unreadableBytes\":0,\"data\":\"%s\"}", base, encoded);
+        dap_send_response(req_seq, cmd, true, body);
+        return;
+    }
+    
     if (strcmp(cmd, "launch") == 0 || strcmp(cmd, "attach") == 0) {
         json_get_str(msg, "workspaceRoot", workspace_root, sizeof(workspace_root));
         json_get_str(msg, "mapFile", map_path_cfg, sizeof(map_path_cfg));
@@ -1718,9 +1759,10 @@ static void handle_dap_request(const char *msg) {
             const char *rnames[12] = {"AF","BC","DE","HL","AF'","BC'","DE'","HL'","IX","IY","SP","PC"};
             for (int i = 0; i < 12; i++) {
                 pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                        ",{\"name\":\"%s\",\"value\":\"0x%04X\",\"variablesReference\":0}",
-                                        rnames[i], z80_regs[i]);
+                                        ",{\"name\":\"%s\",\"value\":\"0x%04X\",\"variablesReference\":0,\"memoryReference\":\"0x%04X\"}",
+                                        rnames[i], z80_regs[i], z80_regs[i]);
             }
+
             uint8_t ctrl = (uint8_t)(mmu_regs[0] & 0xFF);
             uint8_t pg = (uint8_t)(mmu_regs[0] >> 8);
             char cflags[6] = "LHNXS";
@@ -1866,9 +1908,10 @@ static void handle_dap_request(const char *msg) {
                     snprintf(val_str, sizeof(val_str), "0x%02X (word: 0x%04X / %u) @p:%06X", b0, w, w, syms[i].phys24);
                 }
 
-                pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
-                                        "%s{\"name\":\"%s\",\"value\":\"%s\",\"variablesReference\":%d}",
-                                        first ? "" : ",", disp_name, val_str, cref);
+                 pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                        "%s{\"name\":\"%s\",\"value\":\"%s\",\"variablesReference\":%d,\"memoryReference\":\"0x%04X\"}",
+                                        first ? "" : ",", disp_name, val_str, cref, a16);
+
                 first = false;
                 if (pos + 256 >= sizeof(body)) break;
             }
@@ -1996,6 +2039,30 @@ static void handle_dap_request(const char *msg) {
     if (strcmp(cmd, "evaluate") == 0) {
         char expr[128] = "";
         json_get_str(msg, "expression", expr, sizeof(expr));
+
+        if (strncmp(expr, "m ", 2) == 0 || strncmp(expr, "pm ", 3) == 0) {
+            bool is_phys = (expr[0] == 'p');
+            char *p = expr + (is_phys ? 3 : 2);
+            uint32_t addr = (uint32_t)strtoul(p, &p, 16);
+            int len = (*p) ? (int)strtol(p, NULL, 0) : 16;
+            if (len <= 0) len = 16;
+            if (len > 64) len = 64;
+
+            char mcmd[64], resp[256];
+            snprintf(mcmd, sizeof(mcmd), "m%x,%x", (unsigned int)(is_phys ? addr + 0x10000u : (addr & 0xFFFFu)), (unsigned int)len);
+            gdb_cmd(mcmd, resp, sizeof(resp));
+
+            char out[512];
+            size_t op = (size_t)snprintf(out, sizeof(out), "%s%06X: ", is_phys ? "p:" : "z80:", is_phys ? addr : (addr & 0xFFFFu));
+            for (int i = 0; i < len && (i * 2 + 1) < (int)strlen(resp) && op + 4 < sizeof(out); i++) {
+                op += (size_t)snprintf(out + op, sizeof(out) - op, "%c%c ", resp[i * 2], resp[i * 2 + 1]);
+            }
+            char body[768];
+            snprintf(body, sizeof(body), "{\"result\":\"%s\",\"variablesReference\":0}", out);
+            dap_send_response(req_seq, cmd, true, body);
+            return;
+        }
+
         for (int i = 0; i < nsym; i++) {
             if (strcmp(syms[i].name, expr) == 0 || (syms[i].name[0] == '_' && strcmp(syms[i].name + 1, expr) == 0)) {
                 char body[512];

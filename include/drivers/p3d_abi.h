@@ -23,8 +23,9 @@ typedef struct {
     uint8_t  remap_tbl;
     uint8_t  blend_tbl;
     uint8_t  shaders_tbl;
-    uint8_t  _r[5];
+    uint8_t  _r[21];  /* добиваем BankHeader до 32 байт (слово 0x0010 = начало Directory) */
 } BankHeader;
+
 
 typedef struct {
     uint16_t kind;

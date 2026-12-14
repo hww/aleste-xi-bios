@@ -144,17 +144,14 @@ disp_flip_impl:
     scf
     ret
 
-; ---- display_get_back(): -> E = первый банк заднего буфера, B = кол-во банков (1)
+; ---- display_get_back(): -> E = физ. 64К-страница заднего буфера (MM_GFX8_PAGE0/1), B = 4
 disp_get_back_impl:
     ld a, (disp_back)
-    and 0x3F
-    add a, a
-    add a, a
-    or 0xC0                     ; 0xFA -> 0xE8 (0xFA0000), 0xFB -> 0xEC (0xFB0000)
     ld e, a
     ld b, 4
     xor a
     ret
+
 
 ; ---- display_status(): -> A = flags (DISP_ST_FLIP_PENDING), DE = frame_cnt
 disp_status_impl:

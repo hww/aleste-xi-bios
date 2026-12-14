@@ -73,7 +73,7 @@ __gpu_start:        jp gpu_start_impl       ; +15 optional: E:HL = packet
 __gpu_poll:         jp gpu_poll_impl        ; +18 optional: -> CF=0, B=status или ERR_BUSY
 __gpu_call:         jp gpu_call_impl        ; +21 optional: A=entry, HL=payload, C=words
 __gpu_load:         jp gpu_stub_load        ; +24 optional: E:HL = image packet (blocking)
-__gpu_wait:         jp gpu_stub_wait        ; +27 optional: DE = timeout ticks
+__gpu_wait:         jp gpu_wait_impl        ; +27 optional: DE = timeout ticks
 __gpu_status:       jp gpu_status_impl      ; +30 optional: -> A=flags, B=last_status
 
 ; =============================================================================
@@ -189,6 +189,63 @@ gpu_poll_impl:
 @still_busy:
     ld a, ERR_BUSY
     scf
+    ret
+    
+; ---- gpu_wait(DE = timeout ticks): -> CF=0, A=0, B=last_status | CF=1, A=ERR_TIMEOUT
+gpu_wait_impl:
+    ld a, d
+    or e
+    jr nz, @has_to
+    ld de, (gpu_wait_limit)
+@has_to:
+    ld bc, 2000
+@spin:
+    ld a, (gpu_busy)
+    or a
+    jr z, @done
+    in a, (MMU_PORT_MMIO_PAGE)
+    push af
+    ld a, MMIO_PAGE_GPU
+    out (MMU_PORT_MMIO_PAGE), a
+    in a, (GPU_REG_STATUS)
+    bit 7, a
+    jr z, @still_run
+    and GPU_RES_MASK
+    ld (gpu_last_status), a
+    xor a
+    ld (gpu_busy), a
+    pop af
+    out (MMU_PORT_MMIO_PAGE), a
+    jr @done
+@still_run:
+    pop af
+    out (MMU_PORT_MMIO_PAGE), a
+    dec bc
+    ld a, b
+    or c
+    jr nz, @spin
+    dec de
+    ld a, d
+    or e
+    jr nz, @has_to
+    in a, (MMU_PORT_MMIO_PAGE)
+    ld c, a
+    ld a, MMIO_PAGE_GPU
+    out (MMU_PORT_MMIO_PAGE), a
+    ld a, GPU_CMD_STOP
+    out (GPU_REG_CMD), a
+    in a, (GPU_REG_IRQ_ACK)
+    ld a, c
+    out (MMU_PORT_MMIO_PAGE), a
+    xor a
+    ld (gpu_busy), a
+    ld a, ERR_TIMEOUT
+    scf
+    ret
+@done:
+    ld a, (gpu_last_status)
+    ld b, a
+    xor a
     ret
 
 ; ---- gpu_start(E:HL = physical packet address)
@@ -485,7 +542,8 @@ gpu_load_fw_desc:
     or b
     ld h, a
     ld l, e                 ; HL = младшие 16 бит физического адреса
-    ld e, 0xEC              ; E = 0xEC (страница оверлеев OVL_BASE)
+    ld e, ((MM_OVL_SEG >> 2) | 0xC0)    ; физическая 64К-страница оверлеев (0xEC)
+
 
     ; --- запустить прошивку ---
     call gpu_start_impl

@@ -32,3 +32,8 @@ defc MM_GFX8_PAGE1    = 0xFB            ; 8-bit screen, back
 defc MM_GFX8_SEG      = 0xE8            ; both, as segments: E8h-EFh
 defc MM_TABLES_SEG    = 0xF4            ; VIDEO_TABLES block: F4h-F7h
 defc MM_OVL_SEG       = 0xB0            ; OVERLAYS: B0h-B3h (EC0000h), the 2nd 64 KB of LX.ROM
+
+defc MM_TABLES_PAGE   = ((MM_TABLES_SEG >> 2) | 0xC0)   ; 0xFD (FD0000h)
+defc MM_OVL_PAGE      = ((MM_OVL_SEG >> 2) | 0xC0)      ; 0xEC (EC0000h)
+defc MM_GFX8_SEG0     = MM_GFX8_SEG                     ; 0xE8..0xEB (FA0000h)
+defc MM_GFX8_SEG1     = MM_GFX8_SEG + 4                 ; 0xEC..0xEF (FB0000h)
