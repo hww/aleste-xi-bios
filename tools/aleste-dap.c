@@ -155,6 +155,7 @@ static uint32_t temp_step_bp = 0;
 
 // Кэш последних регистров Z80: AF BC DE HL AF' BC' DE' HL' IX IY SP PC
 static uint16_t z80_regs[12];
+static uint16_t mmu_regs[7]; // [0]=ctrl/page, [1]=slots S/U, [2]=SB01, [3]=SB23, [4]=UB01, [5]=UB23, [6]=gate
 static uint32_t cur_phys_pc = 0xC00000;
 
 static void gdb_monitor(const char *mon_cmd);
@@ -1213,32 +1214,27 @@ static void gdb_refresh_state(void) {
         uint8_t hi = (uint8_t)((hexval(resp[i * 4 + 2]) << 4) | hexval(resp[i * 4 + 3]));
         z80_regs[i] = (uint16_t)(lo | (hi << 8));
     }
+    for (int i = 0; i < 7 && ((12 + i) * 4 + 3) < (int)strlen(resp); i++) {
+        int off = (12 + i) * 4;
+        uint8_t lo = (uint8_t)((hexval(resp[off]) << 4) | hexval(resp[off + 1]));
+        uint8_t hi = (uint8_t)((hexval(resp[off + 2]) << 4) | hexval(resp[off + 3]));
+        mmu_regs[i] = (uint16_t)(lo | (hi << 8));
+    }
+
     uint16_t pc = z80_regs[11];
+    int win = (pc >> 14) & 3;
+    bool is_sup = (mmu_regs[0] & 0x01) != 0;
+    uint8_t slots = is_sup ? (uint8_t)(mmu_regs[1] & 0xFF) : (uint8_t)(mmu_regs[1] >> 8);
+    uint8_t slot = (slots >> (win * 2)) & 3;
 
-    for (int i = 0; i < n_active_bps; i++) {
-        if ((active_bps[i].phys & 0x3FFF) == (pc & 0x3FFF)) {
-            cur_phys_pc = active_bps[i].phys;
-            return;
-        }
-    }
-
-    uint32_t res_phys = 0xC00000u + pc;
-    if (lookup_phys_line(res_phys)) {
-        cur_phys_pc = res_phys;
-        return;
-    }
-
-    if ((pc >> 14) == 1) {
-        for (int ov = 0; ov < 4; ov++) {
-            uint32_t ov_phys = 0xEC0000u + ((uint32_t)ov << 14) + (pc & 0x3FFF);
-            if (lookup_phys_line(ov_phys)) {
-                cur_phys_pc = ov_phys;
-                return;
-            }
-        }
-    }
-
-    cur_phys_pc = res_phys;
+    uint8_t banks[8] = {
+        (uint8_t)(mmu_regs[2] & 0xFF), (uint8_t)(mmu_regs[2] >> 8),
+        (uint8_t)(mmu_regs[3] & 0xFF), (uint8_t)(mmu_regs[3] >> 8),
+        (uint8_t)(mmu_regs[4] & 0xFF), (uint8_t)(mmu_regs[4] >> 8),
+        (uint8_t)(mmu_regs[5] & 0xFF), (uint8_t)(mmu_regs[5] >> 8)
+    };
+    uint8_t bank = banks[(is_sup ? 0 : 4) + win];
+    cur_phys_pc = ((uint32_t)slot << 22) | ((uint32_t)bank << 14) | (pc & 0x3FFF);
 }
 
 static uint8_t gdb_read_phys_byte(uint32_t phys) {
@@ -1725,6 +1721,31 @@ static void handle_dap_request(const char *msg) {
                                         ",{\"name\":\"%s\",\"value\":\"0x%04X\",\"variablesReference\":0}",
                                         rnames[i], z80_regs[i]);
             }
+            uint8_t ctrl = (uint8_t)(mmu_regs[0] & 0xFF);
+            uint8_t pg = (uint8_t)(mmu_regs[0] >> 8);
+            char cflags[6] = "LHNXS";
+            for (int b = 0; b < 5; b++) {
+                if (!(ctrl & (0x10 >> b))) cflags[b] = '-';
+            }
+            const char *pg_tag = "---";
+            switch (pg) {
+                case 0x00: pg_tag = "PIC"; break;
+                case 0x02: pg_tag = "VID"; break;
+                case 0x03: pg_tag = "GPU"; break;
+                case 0x06: pg_tag = "DMA"; break;
+                case 0x07: pg_tag = "MS2"; break;
+                case 0x08: pg_tag = "KBD"; break;
+                case 0x09: pg_tag = "FDC"; break;
+            }
+            pos += (size_t)snprintf(body + pos, sizeof(body) - pos,
+                                    ",{\"name\":\"MMU_MODE\",\"value\":\"ctrl=0x%02X [%s] pg=%02X(%s) gate=%04X\",\"variablesReference\":0}"
+                                    ",{\"name\":\"MMU_SUPER\",\"value\":\"slots=0x%02X banks=[%02X %02X %02X %02X]\",\"variablesReference\":0}"
+                                    ",{\"name\":\"MMU_USER\",\"value\":\"slots=0x%02X banks=[%02X %02X %02X %02X]\",\"variablesReference\":0}",
+                                    ctrl, cflags, pg, pg_tag, mmu_regs[6],
+                                    mmu_regs[1] & 0xFF, mmu_regs[2] & 0xFF, mmu_regs[2] >> 8, mmu_regs[3] & 0xFF, mmu_regs[3] >> 8,
+                                    mmu_regs[1] >> 8, mmu_regs[4] & 0xFF, mmu_regs[4] >> 8, mmu_regs[5] & 0xFF, mmu_regs[5] >> 8);
+
+
         } else if (vref == 2) {
             uint16_t ix = z80_regs[8];
             const FuncFrame *fr = lookup_phys_frame(cur_phys_pc);

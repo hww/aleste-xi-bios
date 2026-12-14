@@ -31,6 +31,10 @@ static const char* TARGET_XML =
     "<reg name=\"de'\" bitsize=\"16\" type=\"int\"/><reg name=\"hl'\" bitsize=\"16\" type=\"int\"/>"
     "<reg name=\"ix\" bitsize=\"16\" type=\"int\"/><reg name=\"iy\" bitsize=\"16\" type=\"int\"/>"
     "<reg name=\"sp\" bitsize=\"16\" type=\"data_ptr\"/><reg name=\"pc\" bitsize=\"16\" type=\"code_ptr\"/>"
+    "<reg name=\"mmu_ctrl\" bitsize=\"16\" type=\"int\"/><reg name=\"mmu_slots\" bitsize=\"16\" type=\"int\"/>"
+    "<reg name=\"mmu_sb01\" bitsize=\"16\" type=\"int\"/><reg name=\"mmu_sb23\" bitsize=\"16\" type=\"int\"/>"
+    "<reg name=\"mmu_ub01\" bitsize=\"16\" type=\"int\"/><reg name=\"mmu_ub23\" bitsize=\"16\" type=\"int\"/>"
+    "<reg name=\"mmu_gate\" bitsize=\"16\" type=\"int\"/>"
     "</feature></target>";
 
 static const Z80_REG_T REGS[12] = {regAF, regBC, regDE, regHL, regAF_, regBC_, regDE_, regHL_,
@@ -92,12 +96,28 @@ void GdbServer::stop_reply(int sig) {
 
 
 
-uint16_t GdbServer::reg(int n) { return (uint16_t)z80ex_get_reg(m.cpu, REGS[n]); }
-void GdbServer::set_reg(int n, uint16_t v) { z80ex_set_reg(m.cpu, REGS[n], v); }
+uint16_t GdbServer::reg(int n) {
+    if (n < 12) return (uint16_t)z80ex_get_reg(m.cpu, REGS[n]);
+    const uint8_t* b = m.banks();
+    switch (n) {
+    case 12: return (uint16_t)(((m.mmu_ctrl() & ~1u) | (m.is_supervisor() ? 1u : 0u)) | ((uint16_t)m.mmio_pg() << 8));
+    case 13: return (uint16_t)(m.super_slots() | ((uint16_t)m.user_slots() << 8));
+    case 14: return (uint16_t)(b[0] | ((uint16_t)b[1] << 8));
+    case 15: return (uint16_t)(b[2] | ((uint16_t)b[3] << 8));
+    case 16: return (uint16_t)(b[4] | ((uint16_t)b[5] << 8));
+    case 17: return (uint16_t)(b[6] | ((uint16_t)b[7] << 8));
+    case 18: return m.gate();
+    default: return 0;
+    }
+}
+
+void GdbServer::set_reg(int n, uint16_t v) {
+    if (n < 12) z80ex_set_reg(m.cpu, REGS[n], v);
+}
 
 std::string GdbServer::read_regs() {
     std::string r;
-    for (int i = 0; i < 12; i++) { uint16_t v = reg(i); r += hex8(v & 0xFF) + hex8(v >> 8); }
+    for (int i = 0; i < 19; i++) { uint16_t v = reg(i); r += hex8(v & 0xFF) + hex8(v >> 8); }
     return r;
 }
 
@@ -175,7 +195,7 @@ void GdbServer::handle(const std::string& p) {
         send("OK"); return;
     case 'p': {
         int n = (int)strtol(p.c_str() + 1, nullptr, 16);
-        if (n < 12) { uint16_t v = reg(n); send(hex8(v & 0xFF) + hex8(v >> 8)); }
+        if (n < 19) { uint16_t v = reg(n); send(hex8(v & 0xFF) + hex8(v >> 8)); }
         else send("0000");
         return;
     }

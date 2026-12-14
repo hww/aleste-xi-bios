@@ -90,6 +90,9 @@ dos/test/gpu/sprite.inc
 dos/test/gpu/sprite_data.inc
 dos/test/mag/pal.inc
 dos/test/sys/envsys_u.bin
+dos/test/gpu/packet.inc
+dos/test/mag/frame.inc
+dos/test/mag/title.inc
 
 # Any combined file
 combined_code.txt
