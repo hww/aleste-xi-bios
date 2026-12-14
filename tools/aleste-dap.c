@@ -144,6 +144,11 @@ static int nframes = 0;
 static char workspace_root[512] = ".";
 static char map_path_cfg[512] = "build/aleste.map";
 static char build_dir_cfg[512] = "build";
+static bool is_com_mode = false;
+
+static uint32_t dyn_phys_base = 0;      // 0 = обычный режим BIOS (0xC00000 / 0xEC0000), иначе база в 24-бит (напр. 0xF40000)
+static char dyn_src_prefix[256] = "";   // папка загруженного .map (напр. "dos/p3de")
+
 static char gdb_host[128] = "127.0.0.1";
 static int gdb_port = 2345;
 
@@ -160,6 +165,16 @@ static uint32_t cur_phys_pc = 0xC00000;
 
 static void gdb_monitor(const char *mon_cmd);
 
+static char data_secs[32][64];
+static int ndata_secs = 0;
+
+static bool is_data_section(const char *sec) {
+    if (!sec || !sec[0]) return false;
+    for (int i = 0; i < ndata_secs; i++) {
+        if (strcmp(data_secs[i], sec) == 0) return true;
+    }
+    return false;
+}
 // -------------------- Утилиты строк и путей --------------------
 
 static int ends_with(const char *s, const char *suf) {
@@ -302,7 +317,7 @@ static uint32_t find_sec_head(const char *sec_name, int *found) {
 }
 
 static int find_sym_raw(const char *name, uint32_t *out) {
-  for (int i = 0; i < nsym; i++) {
+  for (int i = nsym - 1; i >= 0; i--) {
     if (!syms[i].is_const && strcmp(syms[i].name, name) == 0) {
       *out = syms[i].addr_raw;
       return 1;
@@ -311,11 +326,14 @@ static int find_sym_raw(const char *name, uint32_t *out) {
   return 0;
 }
 
-static void parse_map_file(const char *path) {
+
+static void parse_map_file(const char *path, uint32_t base, const char *src_dir) {
   FILE *f = fopen(path, "r");
   if (!f)
     return;
-  nsec = novl = nsym = 0;
+  nsec = 0;
+  int ovl_start = novl;
+  int sym_start = nsym;
 
   char line[1024];
   while (fgets(line, sizeof(line), f)) {
@@ -384,7 +402,13 @@ static void parse_map_file(const char *path) {
     if (colon) {
       *colon = 0;
       s->line = atoi(colon + 1);
-      norm_rel_path(s->file, sizeof(s->file), fields[5]);
+      if (src_dir && src_dir[0] && !strchr(fields[5], '/') && !strchr(fields[5], '\\')) {
+        char prefixed[512];
+        snprintf(prefixed, sizeof(prefixed), "%s/%s", src_dir, fields[5]);
+        norm_rel_path(s->file, sizeof(s->file), prefixed);
+      } else {
+        norm_rel_path(s->file, sizeof(s->file), fields[5]);
+      }
     } else {
       s->file[0] = 0;
       s->line = 0;
@@ -396,18 +420,19 @@ static void parse_map_file(const char *path) {
     char sym[128], val[32];
     if (sscanf(line, "%127s = %31s", sym, val) != 2 || val[0] != '$')
       continue;
-    for (int i = 0; i < novl; i++) {
+    for (int i = ovl_start; i < novl; i++) {
       if (strcmp(sym, ovls[i].id_sym) == 0)
         ovls[i].id = (int)strtol(val + 1, NULL, 16);
     }
   }
   fclose(f);
 
-  for (int i = 0; i < nsym; i++) {
+  for (int i = sym_start; i < nsym; i++) {
     if (!syms[i].is_const)
-      syms[i].phys24 = addr_to_phys24(syms[i].addr_raw);
+      syms[i].phys24 = addr_to_phys24(syms[i].addr_raw) - 0xC00000u + base;
   }
 }
+
 
 static void add_line_map(const char *file, int line, uint32_t phys24) {
   if (nlmap >= MAX_LINES || line <= 0)
@@ -864,7 +889,7 @@ static const FuncFrame *lookup_phys_frame(uint32_t phys) {
     return NULL;
 }
 
-static void parse_lis_file(const char *lis_path) {
+static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_dir) {
     FILE *f = fopen(lis_path, "r");
     if (!f) return;
 
@@ -930,9 +955,9 @@ static void parse_lis_file(const char *lis_path) {
                 k++;
             }
             cur_sec[k] = 0;
-            sec_base = find_sec_head(cur_sec, &sec_valid);
-            is_data = (strcmp(cur_sec, "bss_compiler") == 0 || strcmp(cur_sec, "DRV_DATA") == 0 ||
-                       strcmp(cur_sec, "DRV_KSTACK") == 0 || strcmp(cur_sec, "IGNORE") == 0);
+            sec_base = 0;
+            sec_valid = 0;
+            is_data = is_data_section(cur_sec);
             has_pending_sym = 0;
             continue;
         }
@@ -955,7 +980,7 @@ static void parse_lis_file(const char *lis_path) {
                 uint32_t fn_raw = 0;
                 snprintf(sym_fn, sizeof(sym_fn), "_%s", cur_fr->func_name);
                 if (find_sym_raw(sym_fn, &fn_raw)) {
-                    cur_fr->start_phys = addr_to_phys24(fn_raw);
+                    cur_fr->start_phys = addr_to_phys24(fn_raw) - 0xC00000u + base;
                 }
                 continue;
             }
@@ -966,14 +991,25 @@ static void parse_lis_file(const char *lis_path) {
                     char raw[256];
                     memcpy(raw, p, flen);
                     raw[flen] = 0;
-                    norm_rel_path(c_file, sizeof(c_file), raw);
+                    if (src_dir && src_dir[0] && !strchr(raw, '/') && !strchr(raw, '\\')) {
+                        char prefixed[512], abs_chk[512];
+                        snprintf(prefixed, sizeof(prefixed), "%s/%s", src_dir, raw);
+                        make_abs_path(abs_chk, sizeof(abs_chk), prefixed);
+                        if (access(abs_chk, F_OK) == 0) {
+                            norm_rel_path(c_file, sizeof(c_file), prefixed);
+                        } else {
+                            norm_rel_path(c_file, sizeof(c_file), raw);
+                        }
+                    } else {
+                        norm_rel_path(c_file, sizeof(c_file), raw);
+                    }
                     c_line = atoi(c1 + 1);
                 }
             }
             continue;
         }
 
-        if (isalpha((unsigned char)src[0]) || src[0] == '_') {
+        if (!sec_valid && (isalpha((unsigned char)src[0]) || src[0] == '_')) {
             const char *colon = strchr(src, ':');
             const char *semi = strchr(src, ';');
             if (colon && (!semi || colon < semi)) {
@@ -988,7 +1024,7 @@ static void parse_lis_file(const char *lis_path) {
                             uint32_t off = (uint32_t)strtoul(off_str, NULL, 16);
                             sec_base = raw_addr - off;
                             sec_valid = 1;
-                            is_data = 0;
+                            is_data = is_data_section(cur_sec);
                             has_pending_sym = 0;
                         } else {
                             pending_sym_addr = raw_addr;
@@ -1016,13 +1052,13 @@ static void parse_lis_file(const char *lis_path) {
         if (has_pending_sym) {
             sec_base = pending_sym_addr - off;
             sec_valid = 1;
-            is_data = 0;
+            is_data = is_data_section(cur_sec);
             has_pending_sym = 0;
         }
 
         if (!sec_valid || is_data) continue;
 
-        uint32_t phys = addr_to_phys24(sec_base + off);
+        uint32_t phys = addr_to_phys24(sec_base + off) - 0xC00000u + base;
         if (cur_fr) {
             if (cur_fr->start_phys == 0 || phys < cur_fr->start_phys) cur_fr->start_phys = phys;
             if (phys > cur_fr->end_phys) cur_fr->end_phys = phys + 4;
@@ -1039,7 +1075,7 @@ static void parse_lis_file(const char *lis_path) {
     fclose(f);
 }
 
-static void scan_lis_dir(const char *dir) {
+static void scan_lis_dir(const char *dir, uint32_t base, const char *src_dir) {
   DIR *d = opendir(dir);
   if (!d)
     return;
@@ -1053,12 +1089,13 @@ static void scan_lis_dir(const char *dir) {
     if (stat(sub, &st) != 0)
       continue;
     if (S_ISDIR(st.st_mode))
-      scan_lis_dir(sub);
+      scan_lis_dir(sub, base, src_dir);
     else if (ends_with(sub, ".lis"))
-      parse_lis_file(sub);
+      parse_lis_file(sub, base, src_dir);
   }
   closedir(d);
 }
+
 static uint32_t lookup_line_phys(const char *file, int req_line, int *actual_line) {
     char rel[256];
     norm_rel_path(rel, sizeof(rel), file);
@@ -1095,14 +1132,28 @@ static uint32_t lookup_line_phys(const char *file, int req_line, int *actual_lin
 static const LineMap *lookup_phys_line(uint32_t phys) {
   const LineMap *best = NULL;
   uint32_t best_diff = 0xFFFFFFFFu;
+  bool best_has_bp = false;
+
   for (int i = 0; i < nlmap; i++) {
-    if (lmap[i].phys24 <= phys && (phys - lmap[i].phys24) < best_diff) {
-      best_diff = phys - lmap[i].phys24;
-      best = &lmap[i];
+    if (lmap[i].phys24 <= phys && (phys - lmap[i].phys24) < 64) {
+      uint32_t diff = phys - lmap[i].phys24;
+      bool has_bp = false;
+      for (int b = 0; b < n_active_bps; b++) {
+        if (strcmp(active_bps[b].file, lmap[i].file) == 0) {
+          has_bp = true;
+          break;
+        }
+      }
+      if (!best || (has_bp && !best_has_bp) || (has_bp == best_has_bp && diff < best_diff)) {
+        best = &lmap[i];
+        best_diff = diff;
+        best_has_bp = has_bp;
+      }
     }
   }
-  return (best && best_diff < 64) ? best : NULL;
+  return best;
 }
+
 // -------------------- GDB RSP клиент --------------------
 static int gdb_connect(void) {
   int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -1558,9 +1609,29 @@ static void handle_dap_request(const char *msg) {
         json_get_str(msg, "host", gdb_host, sizeof(gdb_host));
         json_get_int(msg, "port", &gdb_port);
 
-        char abs_map[512], abs_build[512], abs_inc1[512], abs_inc2[512], abs_src[512], abs_main_c[512];
-        make_abs_path(abs_map, sizeof(abs_map), map_path_cfg);
-        make_abs_path(abs_build, sizeof(abs_build), build_dir_cfg);
+        ndata_secs = 0;
+        const char *darr = strstr(msg, "\"dataSections\"");
+        if (darr) darr = strchr(darr, '[');
+        if (darr) {
+            const char *p = darr + 1;
+            const char *end_d = strchr(p, ']');
+            while (*p && end_d && p < end_d && ndata_secs < 32) {
+                while (*p && *p != '"' && p < end_d) p++;
+                if (!*p || p >= end_d) break;
+                p++;
+                int k = 0;
+                while (*p && *p != '"' && k < 63) data_secs[ndata_secs][k++] = *p++;
+                data_secs[ndata_secs][k] = 0;
+                if (k > 0) ndata_secs++;
+                if (*p == '"') p++;
+            }
+        }
+        if (ndata_secs == 0) {
+            const char *def[] = {"bss_compiler", "data_compiler", "rodata_compiler", "DRV_DATA", "DRV_KSTACK", "IGNORE"};
+            for (int i = 0; i < 6; i++) snprintf(data_secs[ndata_secs++], 64, "%s", def[i]);
+        }
+
+        char abs_inc1[512], abs_inc2[512], abs_src[512], abs_main_c[512];
         make_abs_path(abs_inc1, sizeof(abs_inc1), "include");
         make_abs_path(abs_inc2, sizeof(abs_inc2), "build/inc");
         make_abs_path(abs_src, sizeof(abs_src), "src");
@@ -1571,8 +1642,61 @@ static void handle_dap_request(const char *msg) {
         scan_types_dir(abs_src);
         parse_c_or_h_types(abs_main_c);
 
-        parse_map_file(abs_map);
-        scan_lis_dir(abs_build);
+        nsec = novl = nsym = nlmap = nframes = 0;
+
+        const char *marr = strstr(msg, "\"modules\"");
+        if (marr) marr = strchr(marr, '[');
+        if (marr) {
+            const char *p = marr + 1;
+            const char *end_arr = strchr(p, ']');
+            while (*p && end_arr && p < end_arr) {
+                const char *obj = strchr(p, '{');
+                if (!obj || obj > end_arr) break;
+                const char *end_obj = strchr(obj, '}');
+                if (!end_obj || end_obj > end_arr) break;
+
+                char obj_buf[1024];
+                size_t olen = (size_t)(end_obj - obj + 1);
+                if (olen >= sizeof(obj_buf)) olen = sizeof(obj_buf) - 1;
+                memcpy(obj_buf, obj, olen);
+                obj_buf[olen] = 0;
+
+                char m_rel[256] = "", d_rel[256] = "", b_str[64] = "0xC00000";
+                json_get_str(obj_buf, "map", m_rel, sizeof(m_rel));
+                json_get_str(obj_buf, "dir", d_rel, sizeof(d_rel));
+                json_get_str(obj_buf, "base", b_str, sizeof(b_str));
+                uint32_t base = (uint32_t)strtoul(b_str, NULL, 0);
+
+                if (m_rel[0]) {
+                    char abs_m[512], abs_d[512];
+                    make_abs_path(abs_m, sizeof(abs_m), m_rel);
+                    make_abs_path(abs_d, sizeof(abs_d), d_rel[0] ? d_rel : ".");
+                    parse_map_file(abs_m, base, d_rel);
+                    if (ends_with(abs_d, ".lis")) {
+                        char parent[256];
+                        snprintf(parent, sizeof(parent), "%s", d_rel);
+                        char *sl = strrchr(parent, '/');
+                        if (sl) *sl = 0; else parent[0] = 0;
+                        if (parent[0]) {
+                            char abs_parent[512];
+                            make_abs_path(abs_parent, sizeof(abs_parent), parent);
+                            scan_types_dir(abs_parent);
+                        }
+                        parse_lis_file(abs_d, base, parent);
+                    } else if (d_rel[0]) {
+                        scan_types_dir(abs_d);
+                        scan_lis_dir(abs_d, base, d_rel);
+                    }
+                }
+                p = end_obj + 1;
+            }
+        } else {
+            char abs_map[512], abs_build[512];
+            make_abs_path(abs_map, sizeof(abs_map), map_path_cfg);
+            make_abs_path(abs_build, sizeof(abs_build), build_dir_cfg);
+            parse_map_file(abs_map, 0xC00000u, "");
+            scan_lis_dir(abs_build, 0xC00000u, "");
+        }
 
         for (int attempt = 0; attempt < 50; attempt++) {
             if (gdb_connect() == 0) break;
@@ -1591,6 +1715,7 @@ static void handle_dap_request(const char *msg) {
         dap_send_event("stopped", "{\"reason\":\"entry\",\"threadId\":1}");
         return;
     }
+
 
     if (strcmp(cmd, "configurationDone") == 0) {
         dap_send_response(req_seq, cmd, true, NULL);
@@ -2036,6 +2161,8 @@ static void handle_dap_request(const char *msg) {
         return;
     }
 
+
+
     if (strcmp(cmd, "evaluate") == 0) {
         char expr[128] = "";
         json_get_str(msg, "expression", expr, sizeof(expr));
@@ -2110,7 +2237,7 @@ int main(void) {
 
         if (gdb_sock >= 0 && target_running && FD_ISSET(gdb_sock, &rfds)) {
             char resp[256];
-            if (gdb_recv_packet(resp, sizeof(resp), 0) > 0 && resp[0] == 'T') {
+            if (gdb_recv_packet(resp, sizeof(resp), 200) > 0 && resp[0] == 'T') {
                 target_running = false;
                 bool was_temp = (temp_step_bp != 0);
                 if (was_temp) {

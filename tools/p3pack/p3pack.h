@@ -29,7 +29,7 @@ enum {
     TBL_PARTICLES = 14
 };
 
-#include "../../dos/p3de/p3d_abi.h"
+#include "../../include/drivers/p3d_abi.h"
 
 typedef struct {
     char name[64];

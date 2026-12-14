@@ -152,7 +152,6 @@ disp_get_back_impl:
     xor a
     ret
 
-
 ; ---- display_status(): -> A = flags (DISP_ST_FLIP_PENDING), DE = frame_cnt
 disp_status_impl:
     di
@@ -199,12 +198,16 @@ disp_vblank_isr:
     ld (disp_back), a
     xor a
     ld (disp_flip_pend), a
+    in a, (MMU_PORT_MMIO_PAGE)
+    push af
     ld a, MMIO_PAGE_CRTC
     out (MMU_PORT_MMIO_PAGE), a
     ld a, CRTC_REG_HIGH_ADDRESS
     out (CRTC_PORT_ADDR), a
     ld a, c
     out (CRTC_PORT_DATA), a
+    pop af
+    out (MMU_PORT_MMIO_PAGE), a
 @no_flip:
     ld hl, (disp_hook)
     ld a, h

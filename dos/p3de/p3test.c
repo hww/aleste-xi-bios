@@ -1,88 +1,44 @@
-// === FILE: p3dtest.c ===
+// === FILE: p3dtest.c (System BIOS ABI version) ===
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
-#include "p3d_hw.h"
-#include "p3d_abi.h"
-#include "p3d_shaders.h"
-#include "pk_p3de.h"
-
-#define ARGS_ROM_ADDR 0x0FE0
-#define TABLE_PAGE    0xC6
-#define FB_PAGE       0xC5
+#include "p3d_sys.h"
+#include "drivers/gpu.h"
+#include "drivers/display.h"
+#include "drivers/dma.h"
+#include "drivers/mmu.h"
+#include "drivers/mmu_mem.h"
+#include "drivers/kbd.h"
+#include "drivers/p3d_abi.h"
+#include "drivers/p3d_shaders.h"
 
 #define TBL_VIEWPORTS 1
 #define TBL_SPRITES   3
 #define TBL_TEXT      8
 #define TBL_FONT      9
 
-#define DMA_UPLOAD(src, bank, off, bytes) do { \
-    memcpy(dma_buf, (src), (bytes)); \
-    p3d_dma_copy(p3d_phys(dma_buf), (bank), (off), ((bytes) + 1) / 2); \
-} while (0)
-
-
-typedef struct {
-    uint16_t load_words;
-    uint16_t load_addr;
-    uint16_t entry_addr;
-    uint16_t src_bank;
-    uint16_t src_offset;
-    uint16_t dst_bank;
-    uint16_t dst_offset;
-    uint16_t word_count;
-    uint16_t _pad;
-} GpuCopyPacket;
-
-static uint8_t          pkt_pool[64];
-static GpuShaderPacket* call_pkt;
-static uint32_t         call_pkt_phys;
-
-static uint8_t p3d_call(uint8_t shader_id, const GpuArgs* args) {
-    uint8_t st;
-    call_pkt->load_words      = sizeof(GpuArgs) / 2;
-    call_pkt->load_addr       = ARGS_ROM_ADDR;
-    call_pkt->entry_addr      = shader_id;
-    call_pkt->args            = *args;
-    call_pkt->args.fb_page    = FB_PAGE;
-    call_pkt->args.table_page = TABLE_PAGE;
-    p3d_gpu_start(call_pkt_phys);
-    st = p3d_gpu_wait();
-    if (st & 0x7F) {
-        printf("GPU shader %u error: %u\n", shader_id, st & 0x7F);
+static uint8_t run_shader(uint8_t shader_id, GpuArgs *args, uint8_t fb_page, uint8_t table_page) {
+    uint8_t st = 0, rc;
+    args->fb_page    = fb_page;
+    args->table_page = table_page;
+    rc = gpu_call(shader_id, args, sizeof(GpuArgs) / 2);
+    if (rc != 0) {
+        printf("gpu_call(0x%02X) err: 0x%02X\n", shader_id, rc);
+        return rc;
     }
-    return st;
-}
-
-static uint8_t p3d_dma_copy(uint32_t src_phys, uint8_t dst_bank, uint16_t dst_offset, uint16_t words) {
-    uint8_t st;
-    GpuCopyPacket* cp = (GpuCopyPacket*)call_pkt;
-    cp->load_words = 6;
-    cp->load_addr  = ARGS_ROM_ADDR;
-    cp->entry_addr = SH_COPY;
-    cp->src_bank   = (uint8_t)(src_phys >> 16);
-    cp->src_offset = (uint16_t)(src_phys & 0xFFFF);
-    cp->dst_bank   = dst_bank;
-    cp->dst_offset = dst_offset;
-    cp->word_count = words;
-    cp->_pad       = 0;
-    p3d_gpu_start(call_pkt_phys);
-    st = p3d_gpu_wait();
-    if (st & 0x7F) {
-        printf("GPU SH_COPY error: %u\n", st & 0x7F);
+    rc = gpu_wait(50, &st);
+    if (rc != 0) {
+        printf("gpu_wait(0x%02X) timeout\n", shader_id);
+        return rc;
     }
-    return st;
+    return 0;
 }
 
 int main(void) {
-    uint8_t crtc_saved[22];
-    uint8_t i, st;
+    uint8_t err, tbl_seg, tbl_page, fb_page;
+    uint32_t tbl_phys;
     GpuArgs args;
-    args.fb_fmt = 0;
-    args.fb_pitch = 320;
-        
-    static uint8_t dma_pool[2048];
-    uint8_t* dma_buf = (uint8_t*)(((uint16_t)dma_pool + 1) & ~1);
+
     static const uint8_t spr_gfx[64] = {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00,
         0x00,0x0F,0x0C,0x0C,0x0C,0x0C,0x0F,0x00,
@@ -94,27 +50,29 @@ int main(void) {
         0x00,0x00,0x0F,0x0F,0x0F,0x0F,0x00,0x00
     };
 
-    if (((uint16_t)dma_buf & 0x3FFF) + 1024 > 0x4000) {
-        dma_buf += 1024;
+    printf("1. Initializing system GPU & Display drivers...\n");
+    err = gpu_init();
+    if (err != 0) {
+        printf("gpu_init failed: 0x%02X\n", err);
+        return 1;
+    }
+    err = display_init();
+    if (err != 0) {
+        printf("display_init failed: 0x%02X\n", err);
+        return 1;
     }
 
-    printf("1. Loading firmware...\n");
-    {
-        static uint16_t fw_pool[4400];
-        uint16_t* fw_aligned = (uint16_t*)(((uint16_t)fw_pool + 1) & ~1);
-        if (((uint16_t)fw_aligned & 0x3FFF) + sizeof(pk_p3de) > 0x4000) {
-            fw_aligned += 2200;
-        }
-        memcpy(fw_aligned, pk_p3de, sizeof(pk_p3de));
-        p3d_gpu_start(p3d_phys(fw_aligned));
+    /* Выделяем 64 КБ (4 сегмента) через системный MMU для размещения таблиц сцены */
+    tbl_seg = mmu_alloc(4);
+    if (tbl_seg == 0xFF) {
+        printf("mmu_alloc(4) failed\n");
+        display_deinit();
+        return 1;
     }
-    st = p3d_gpu_wait();
-    if (st & 0x7F) return 1;
+    tbl_page = (uint8_t)((tbl_seg >> 2) | 0xC0);
+    tbl_phys = (uint32_t)tbl_page << 16;
 
-    call_pkt = (GpuShaderPacket*)(((uint16_t)pkt_pool + 1) & ~1);
-    call_pkt_phys = p3d_phys(call_pkt);
-
-    printf("2. Uploading tables to 0x%02X via SH_COPY...\n", TABLE_PAGE);
+    printf("2. Uploading scene tables to 0x%06lX via system DMA...\n", tbl_phys);
     {
         static BankHeader hdr;
         static TableDesc  dir[4];
@@ -127,42 +85,42 @@ int main(void) {
         memset(&hdr, 0, sizeof(hdr));
         hdr.signature   = 0x5033;
         hdr.version     = 7;
-        hdr.bank_id     = TABLE_PAGE;
+        hdr.bank_id     = tbl_page;
         hdr.dir_count   = 4;
         hdr.dir_offset  = 0x0020;
         hdr.remap_tbl   = 0xFF;
         hdr.blend_tbl   = 0xFF;
         hdr.shaders_tbl = 0xFF;
-        DMA_UPLOAD(&hdr, TABLE_PAGE, 0x0000, sizeof(hdr));
+        dma_copy(dma_phys(&hdr), tbl_phys + 0x0000UL, sizeof(hdr));
 
         memset(dir, 0, sizeof(dir));
         dir[0].kind = TBL_VIEWPORTS; dir[0].count = 1;
-        dir[0].src_bank = TABLE_PAGE; dir[0].src_offset = 0x0200;
+        dir[0].src_bank = tbl_page; dir[0].src_offset = 0x0200;
 
         dir[1].kind = TBL_TEXT; dir[1].flags = 0x01; dir[1].count = 9;
-        dir[1].src_bank = TABLE_PAGE; dir[1].src_offset = 0x0300;
+        dir[1].src_bank = tbl_page; dir[1].src_offset = 0x0300;
         dir[1].w = 9; dir[1].h = 1; dir[1].aux = 2;
 
         dir[2].kind = TBL_FONT; dir[2].count = 64;
-        dir[2].src_bank = TABLE_PAGE; dir[2].src_offset = 0x0400;
+        dir[2].src_bank = tbl_page; dir[2].src_offset = 0x0400;
         dir[2].w = 8; dir[2].h = 8; dir[2].param0 = 0x20;
 
         dir[3].kind = TBL_SPRITES; dir[3].count = 1;
-        dir[3].src_bank = TABLE_PAGE; dir[3].src_offset = 0x0600;
-        dir[3].dst_bank = TABLE_PAGE;
-        DMA_UPLOAD(dir, TABLE_PAGE, 0x0020, sizeof(dir));
+        dir[3].src_bank = tbl_page; dir[3].src_offset = 0x0600;
+        dir[3].dst_bank = tbl_page;
+        dma_copy(dma_phys(dir), tbl_phys + 0x0020UL, sizeof(dir));
 
         memset(&vp, 0, sizeof(vp));
         vp.min_x = 0; vp.max_x = 319;
         vp.min_y = 0; vp.max_y = 199;
         vp.flags = 0x01;
         vp.bg_color = 0x01;
-        DMA_UPLOAD(&vp, TABLE_PAGE, 0x0200, sizeof(vp));
+        dma_copy(dma_phys(&vp), tbl_phys + 0x0200UL, sizeof(vp));
 
         txt[0]='A'; txt[1]=0xF0; txt[2]='L'; txt[3]=0xF0; txt[4]='E'; txt[5]=0xF0;
         txt[6]='S'; txt[7]=0xF0; txt[8]='T'; txt[9]=0xF0; txt[10]='E'; txt[11]=0xF0;
         txt[12]=' '; txt[13]=0x00; txt[14]='L'; txt[15]=0xE0; txt[16]='X'; txt[17]=0xE0;
-        DMA_UPLOAD(txt, TABLE_PAGE, 0x0300, sizeof(txt));
+        dma_copy(dma_phys(txt), tbl_phys + 0x0300UL, sizeof(txt));
 
         memset(fnt, 0, sizeof(fnt));
         memcpy(fnt + ('A' - 0x20)*8, "\x18\x3C\x66\x66\x7E\x66\x66\x00", 8);
@@ -171,7 +129,7 @@ int main(void) {
         memcpy(fnt + ('S' - 0x20)*8, "\x3C\x66\x60\x3C\x06\x66\x3C\x00", 8);
         memcpy(fnt + ('T' - 0x20)*8, "\x7E\x18\x18\x18\x18\x18\x18\x00", 8);
         memcpy(fnt + ('X' - 0x20)*8, "\x66\x66\x3C\x18\x3C\x66\x66\x00", 8);
-        DMA_UPLOAD(fnt, TABLE_PAGE, 0x0400, sizeof(fnt));
+        dma_copy(dma_phys(fnt), tbl_phys + 0x0400UL, sizeof(fnt));
 
         memset(&spr, 0, sizeof(spr));
         spr.x          = 160;
@@ -179,7 +137,7 @@ int main(void) {
         spr.frame_addr = 0x0620 >> 1;
         spr.shader     = SH_SPRITES_KEY;
         spr.arg        = 0;
-        DMA_UPLOAD(&spr, TABLE_PAGE, 0x0600, sizeof(spr));
+        dma_copy(dma_phys(&spr), tbl_phys + 0x0600UL, sizeof(spr));
 
         memset(&frm, 0, sizeof(frm));
         frm.offset = 0x0700;
@@ -188,40 +146,43 @@ int main(void) {
         frm.h      = 8;
         frm.ax     = 4;
         frm.ay     = 4;
-        DMA_UPLOAD(&frm, TABLE_PAGE, 0x0620, sizeof(frm));
+        dma_copy(dma_phys(&frm), tbl_phys + 0x0620UL, sizeof(frm));
 
-        DMA_UPLOAD(spr_gfx, TABLE_PAGE, 0x0700, sizeof(spr_gfx));
+        dma_copy(dma_phys(spr_gfx), tbl_phys + 0x0700UL, sizeof(spr_gfx));
     }
 
-    printf("3. Switching video mode and rendering...\n");
-    for (i = 0; i < 22; i++) crtc_saved[i] = p3d_crtc_get(i);
-    p3d_vblank_wait();
-    p3d_crtc_set(12, 0); p3d_crtc_set(13, 0); p3d_crtc_set(19, FB_PAGE); p3d_crtc_set(6, 25);
-    p3d_crtc_set(20, 0x07); p3d_crtc_set(21, 0x02); p3d_crtc_set(18, 0x03);
-    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0x00F); p3d_pal_set(12, 0xF00); p3d_pal_set(14, 0xFF0); p3d_pal_set(15, 0xFFF);
+    printf("3. Setting palette and rendering...\n");
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0x00F);
+    display_pal_set(12, 0xF00);
+    display_pal_set(14, 0xFF0);
+    display_pal_set(15, 0xFFF);
+
+    fb_page = display_get_back();
 
     memset(&args, 0, sizeof(args));
+    args.fb_pitch = 320;
     args.viewport = 0;
-    p3d_call(SH_CLEAR, &args);
-    p3d_call(SH_DBG_LINE, &args);
+    run_shader(SH_CLEAR, &args, fb_page, tbl_page);
+    run_shader(SH_DBG_LINE, &args, fb_page, tbl_page);
 
     args.table = 3;
     args.count = 1;
-    p3d_call(SH_SPRITES, &args);
+    run_shader(SH_SPRITES, &args, fb_page, tbl_page);
 
     memset(&args, 0, sizeof(args));
+    args.fb_pitch = 320;
     args.table    = 1;
     args.viewport = 0;
     args.count    = 9;
     args.param    = ((uint16_t)40 << 8) | 124;
-    p3d_call(SH_TEXT, &args);
+    run_shader(SH_TEXT, &args, fb_page, tbl_page);
 
-    p3d_port_out(PORT_MMIO_PAGE, 0);
+    display_flip();
+    display_wait_vblank(10);
+
     getchar();
 
-    p3d_vblank_wait();
-    for (i = 0; i < 22; i++) p3d_crtc_set(i, crtc_saved[i]);
-    p3d_pal_set(0, 0x000); p3d_pal_set(1, 0xFFF);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
+    p3d_sys_done(tbl_seg);
     return 0;
 }

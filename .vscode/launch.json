@@ -7,10 +7,35 @@
             "request": "launch",
             "preLaunchTask": "start-alestelx-gdb",
             "workspaceRoot": "${workspaceFolder}",
-            "mapFile": "build/aleste.map",
             "buildDir": "build",
             "host": "127.0.0.1",
-            "port": 2345
+            "port": 2345,
+             "dataSections": [
+                "bss_compiler", "data_compiler", "rodata_compiler",
+                "bss_crt", "data_crt", "rodata_crt",
+                "DRV_DATA", "DRV_KSTACK", "IGNORE"
+            ],
+            "modules": [
+                { "map": "build/aleste.map", "dir": "build", "base": "0xC00000" }
+            ],
+        },
+        {
+            "name": "Debug Aleste LX (24-bit + LX-DOS)",
+            "type": "aleste",
+            "request": "launch",
+            "preLaunchTask": "start-alestelx-gdb-dos",
+            "workspaceRoot": "${workspaceFolder}",
+            "host": "127.0.0.1",
+            "port": 2345,
+            "modules": [
+                { "map": "build/aleste.map", "dir": "build", "base": "0xC00000" },
+                { "map": "dos/p3de/P3TEST.map", "dir": "dos/p3de/p3test.c.lis", "base": "0xF40000" }
+            ],
+            "dataSections": [
+                "bss_compiler", "data_compiler", "rodata_compiler",
+                "bss_crt", "data_crt", "rodata_crt",
+                "DRV_DATA", "DRV_KSTACK", "IGNORE"
+            ]
         },
         {
             "name": "Debug alestelx (LX-DOS)",
@@ -32,6 +57,7 @@
             ],
             "preLaunchTask": "build alestelx",
             "miDebuggerPath": "/usr/bin/gdb"
-        }
+        },
+       
     ]
 }

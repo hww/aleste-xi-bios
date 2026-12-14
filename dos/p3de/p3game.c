@@ -1,53 +1,16 @@
-// === FILE: p3game.c ===
+// === FILE: p3game.c (System BIOS ABI) ===
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <cpm.h>
-#include "drivers/kbd.h"
-#include "p3d_hw.h"
+#include "p3d_sys.h"
 #include "p3game.h"
-#include "p3d_shaders.h"
-#include "pk_p3de.h"
 #include "p3d_time.h"
 
-#define ARGS_ROM_ADDR 0x0FE0
-#define TABLE_PAGE    0xC6
-#define FB_PAGE_0     0xC4
-#define FB_PAGE_1     0xC5
 #define ENEMY_COUNT   64
 #define BULLET_COUNT  16
 #define EXP_COUNT     16
-#define MAP_WIN_ADDR  0x8000U
-#define PORT_S3_WIN2  0xEE
-#define TABLE_SEG     ((TABLE_PAGE & 0x3F) << 2)
-
-static uint8_t back_page = FB_PAGE_0;
-static uint8_t saved_win2;
-static uint8_t app_stack[1024] = {1};
-static uint16_t saved_sp;
-
-static uint16_t get_sp(void) __naked
-{
-    __asm
-    ld hl, 0
-    add hl, sp
-    ret
-    __endasm;
-}
-
-static void switch_sp(uint16_t new_sp) __z88dk_fastcall __naked
-{
-    (void)new_sp;
-    __asm
-    pop de
-    ld sp, hl
-    push de
-    ret
-    __endasm;
-}
-
-#include "p3d_abi.h"
 
 static const int8_t sin128[128] = {
     0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 16, 18, 19, 20, 21,
@@ -73,9 +36,6 @@ static const uint16_t exp_frames[4] = {
     FRM_EXPLOSIONS_1, FRM_EXPLOSIONS_2, FRM_EXPLOSIONS_3, FRM_EXPLOSIONS_4
 };
 
-static uint8_t pkt_pool[64];
-static GpuShaderPacket *call_pkt;
-static uint32_t call_pkt_phys;
 static uint8_t io_pool[1024] = {1};
 static uint8_t *io_buf;
 static uint16_t vp_off, spr_off, bul_off, enm_off, exp_off, txt_off;
@@ -91,55 +51,34 @@ static int16_t exp_x[EXP_COUNT];
 static int16_t exp_y[EXP_COUNT];
 static uint8_t exp_timer[EXP_COUNT];
 
-static uint8_t p3d_call(uint8_t shader_id, const GpuArgs *args)
+static void sys_mem_write(uint8_t base_seg, uint16_t dst_offset, const uint8_t *src, uint16_t len)
 {
-    uint8_t st;
-    call_pkt->load_words = sizeof(GpuArgs) / 2;
-    call_pkt->load_addr = ARGS_ROM_ADDR;
-    call_pkt->entry_addr = shader_id;
-    call_pkt->args = *args;
-    call_pkt->args.fb_page = back_page;
-    call_pkt->args.table_page = TABLE_PAGE;
-    p3d_gpu_start(call_pkt_phys);
-    st = p3d_gpu_wait();
-    if (st & 0x7F)
-        printf("GPU shader 0x%02X error: %u\n", shader_id, st & 0x7F);
-    return st;
-}
-
-static void direct_mem_write(uint8_t target_page, uint16_t dst_offset, const uint8_t *src, uint16_t len)
-{
-    uint8_t base_seg = (target_page & 0x3F) << 2;
-    uint8_t win2_bak;
-    __asm di __endasm;
-    win2_bak = p3d_port_in(PORT_S3_WIN2);
+    p3d_sys_map_win2(base_seg);
     while (len > 0)
     {
         uint16_t win_off = dst_offset & 0x3FFFU;
         uint16_t chunk = 0x4000U - win_off;
-        if (chunk > len)
-            chunk = len;
-        p3d_port_out(PORT_S3_WIN2, base_seg + (dst_offset >> 14));
+        if (chunk > len) chunk = len;
+        mmu_map(2, base_seg + (dst_offset >> 14));
         memcpy((uint8_t *)(MAP_WIN_ADDR + win_off), src, chunk);
         dst_offset += chunk;
         src += chunk;
         len -= chunk;
     }
-    p3d_port_out(PORT_S3_WIN2, win2_bak);
-    __asm ei __endasm;
+    p3d_sys_unmap_win2();
 }
 
-static int load_table_bank_file(const char *filename, uint8_t target_page)
+static int load_table_bank_file(uint8_t base_seg, uint8_t target_page)
 {
     struct fcb fc;
     uint16_t offset = 0, dir_off = 0, hdr_loaded = 0;
     uint8_t dir_cnt = 0, old_bank = 0, i;
-    (void)filename;
+
     memset(&fc, 0, sizeof(fc));
     fc.drive = 0;
     memcpy(fc.name, "P3GAME  ", 8);
     memcpy(fc.ext, "BNK", 3);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
+
     if (bdos(15, (uint16_t)&fc) == 0xFF)
     {
         printf("Error: Cannot open P3GAME.BNK\n");
@@ -148,17 +87,15 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
     while (hdr_loaded < 512)
     {
         bdos(26, (uint16_t)(io_buf + hdr_loaded));
-        if (bdos(20, (uint16_t)&fc) != 0)
-            break;
+        if (bdos(20, (uint16_t)&fc) != 0) break;
         hdr_loaded += 128;
     }
-    if (hdr_loaded < sizeof(BankHeader))
-        return 0;
+    if (hdr_loaded < sizeof(BankHeader)) return 0;
+
     {
         BankHeader *hdr = (BankHeader *)io_buf;
         TableDesc *dir;
-        if (hdr->signature != 0x5033)
-            return 0;
+        if (hdr->signature != 0x5033) return 0;
         old_bank = hdr->bank_id;
         dir_cnt = hdr->dir_count;
         dir_off = hdr->dir_offset;
@@ -172,67 +109,40 @@ static int load_table_bank_file(const char *filename, uint8_t target_page)
         txt_off = dir[DIR_HUD_BAR].src_offset;
         for (i = 0; i < dir_cnt; i++)
         {
-            if (dir[i].src_bank == old_bank)
-                dir[i].src_bank = target_page;
-            if (dir[i].dst_bank == old_bank)
-                dir[i].dst_bank = target_page;
+            if (dir[i].src_bank == old_bank) dir[i].src_bank = target_page;
+            if (dir[i].dst_bank == old_bank) dir[i].dst_bank = target_page;
         }
     }
-    direct_mem_write(target_page, 0, io_buf, hdr_loaded);
+    sys_mem_write(base_seg, 0, io_buf, hdr_loaded);
     offset = hdr_loaded;
     while (1)
     {
         bdos(26, (uint16_t)io_buf);
-        if (bdos(20, (uint16_t)&fc) != 0)
-            break;
-        direct_mem_write(target_page, offset, io_buf, 128);
+        if (bdos(20, (uint16_t)&fc) != 0) break;
+        sys_mem_write(base_seg, offset, io_buf, 128);
         offset += 128;
     }
     bdos(16, (uint16_t)&fc);
-    printf("Loaded P3GAME.BNK (%u bytes) directly into page 0x%02X\n", offset, target_page);
+    printf("Loaded P3GAME.BNK (%u bytes) into page 0x%02X\n", offset, target_page);
     return 1;
 }
 
-int real_main(void)
+int main(void)
 {
-    uint8_t crtc_saved[22];
-    uint8_t i, b, st;
+    uint8_t tbl_seg = 0xFF, tbl_page = 0, i, b;
     GpuArgs args;
-    args.fb_fmt = 0;
-    args.fb_pitch = 320;
-        
+
     io_buf = (uint8_t *)(((uint16_t)io_pool + 1) & ~1);
-    if (((uint16_t)io_buf & 0x3FFF) + 512 > 0x4000)
-        io_buf += 512;
-    printf("1. Loading GPU firmware...\n");
+    if (((uint16_t)io_buf & 0x3FFF) + 512 > 0x4000) io_buf += 512;
+
+    if (p3d_sys_init(&tbl_seg, &tbl_page) != 0) return 1;
+
+    if (!load_table_bank_file(tbl_seg, tbl_page))
     {
-        uint16_t total_words = pk_p3de[0];
-        uint16_t rom_addr = pk_p3de[1];
-        uint16_t entry = pk_p3de[2];
-        const uint16_t *code = &pk_p3de[3];
-        uint16_t sent = 0;
-        while (sent < total_words)
-        {
-            uint16_t chunk = total_words - sent;
-            uint16_t *pkt = (uint16_t *)io_buf;
-            if (chunk > 240)
-                chunk = 240;
-            pkt[0] = chunk;
-            pkt[1] = rom_addr + (sent >> 1);
-            pkt[2] = (sent + chunk >= total_words) ? entry : 0xFFFF;
-            memcpy(&pkt[3], code + sent, chunk * 2);
-            p3d_gpu_start(p3d_phys(io_buf));
-            st = p3d_gpu_wait();
-            if (st & 0x7F)
-                goto exit_prog;
-            sent += chunk;
-        }
+        p3d_sys_done(tbl_seg);
+        return 1;
     }
-    call_pkt = (GpuShaderPacket *)(((uint16_t)pkt_pool + 1) & ~1);
-    call_pkt_phys = p3d_phys(call_pkt);
-    printf("2. Loading compiled Table Bank (P3GAME.BNK)...\n");
-    if (!load_table_bank_file("P3GAME.BNK", TABLE_PAGE))
-        goto exit_prog;
+
     for (i = 0; i < ENEMY_COUNT; i++)
     {
         enm_base_x[i] = 36 + ((i * 43) % 248);
@@ -242,60 +152,47 @@ int real_main(void)
     }
     memset(bul_active, 0, sizeof(bul_active));
     memset(exp_timer, 0, sizeof(exp_timer));
-    printf("3. Controls: WASD = move, Q / ESC = quit\n");
-    for (i = 0; i < 22; i++)
-        crtc_saved[i] = p3d_crtc_get(i);
-    p3d_vblank_wait();
-    p3d_crtc_set(12, 0);
-    p3d_crtc_set(13, 0);
-    p3d_crtc_set(19, back_page);
-    back_page ^= 0x01;
-    p3d_crtc_set(6, 25);
-    p3d_crtc_set(20, 0x07);
-    p3d_crtc_set(21, 0x02);
-    p3d_crtc_set(18, 0x03);
-    p3d_pal_set(0, 0x000);
-    p3d_pal_set(1, 0x126);
-    p3d_pal_set(3, 0x36B);
-    p3d_pal_set(6, 0xEFF);
-    p3d_pal_set(7, 0xEFF);
-    p3d_pal_set(8, 0x912);
-    p3d_pal_set(9, 0xE32);
-    p3d_pal_set(10, 0xF92);
-    p3d_pal_set(11, 0xFE5);
-    p3d_pal_set(14, 0x2CE);
-    p3d_pal_set(15, 0xFFF);
+
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0x126);
+    display_pal_set(3, 0x36B);
+    display_pal_set(6, 0xEFF);
+    display_pal_set(7, 0xEFF);
+    display_pal_set(8, 0x912);
+    display_pal_set(9, 0xE32);
+    display_pal_set(10, 0xF92);
+    display_pal_set(11, 0xFE5);
+    display_pal_set(14, 0x2CE);
+    display_pal_set(15, 0xFFF);
+
     {
         uint16_t tick = 0, ftime = 0;
         uint32_t score = 1200;
-        int16_t cam_y = 0;
-        int16_t player_x = 160;
-        int16_t player_y = 155;
+        int16_t cam_y = 0, player_x = 160, player_y = 155;
         char hud_str[40];
-        int16_t *cam_ptr = (int16_t *)(MAP_WIN_ADDR + vp_off + 8);
-        Sprite *ship_ptr = (Sprite *)(MAP_WIN_ADDR + spr_off);
-        Sprite *b_spr = (Sprite *)(MAP_WIN_ADDR + bul_off);
-        Sprite *swarm = (Sprite *)(MAP_WIN_ADDR + enm_off);
-        Sprite *e_spr = (Sprite *)(MAP_WIN_ADDR + exp_off);
-        uint8_t *hud_ptr = (uint8_t *)(MAP_WIN_ADDR + txt_off);
-        __asm di __endasm;
-        saved_win2 = p3d_port_in(PORT_S3_WIN2);
-        p3d_port_out(PORT_S3_WIN2, TABLE_SEG);
-        __asm ei __endasm;
+        int16_t *cam_ptr  = (int16_t *)(MAP_WIN_ADDR + vp_off + 8);
+        Sprite  *ship_ptr = (Sprite  *)(MAP_WIN_ADDR + spr_off);
+        Sprite  *b_spr    = (Sprite  *)(MAP_WIN_ADDR + bul_off);
+        Sprite  *swarm    = (Sprite  *)(MAP_WIN_ADDR + enm_off);
+        Sprite  *e_spr    = (Sprite  *)(MAP_WIN_ADDR + exp_off);
+        uint8_t *hud_ptr  = (uint8_t *)(MAP_WIN_ADDR + txt_off);
+
+        p3d_sys_map_win2(tbl_seg);
         ship_ptr->shader = SH_SPRITES_KEY;
         ship_ptr->arg = 0;
+
         while (1)
         {
-            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q))
-                break;
-            if (kbd_key_state(KEY_LEFT) || kbd_key_state(KEY_A))
-                player_x -= 3;
-            if (kbd_key_state(KEY_RIGHT) || kbd_key_state(KEY_D))
-                player_x += 3;
-            if (kbd_key_state(KEY_UP) || kbd_key_state(KEY_W))
-                player_y -= 3;
-            if (kbd_key_state(KEY_DOWN) || kbd_key_state(KEY_S))
-                player_y += 3;
+            uint8_t quit;
+            p3d_sys_unmap_win2();
+            quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
+            if (quit) break;
+            if (kbd_key_state(KEY_LEFT)  || kbd_key_state(KEY_A)) player_x -= 3;
+            if (kbd_key_state(KEY_RIGHT) || kbd_key_state(KEY_D)) player_x += 3;
+            if (kbd_key_state(KEY_UP)    || kbd_key_state(KEY_W)) player_y -= 3;
+            if (kbd_key_state(KEY_DOWN)  || kbd_key_state(KEY_S)) player_y += 3;
+            p3d_sys_map_win2(tbl_seg);
+
             time_start();
             cam_y -= 2;
             cam_ptr[0] = 64 + ((player_x - 160) >> 1);
@@ -303,11 +200,11 @@ int real_main(void)
             ship_ptr->x = player_x;
             ship_ptr->y = player_y;
             ship_ptr->frame_addr = ship_frames[(tick >> 2) & 3];
+
             if ((tick % 6) == 0)
             {
                 for (b = 0; b < BULLET_COUNT; b++)
                 {
-
                     if (!bul_active[b])
                     {
                         bul_active[b] = 1;
@@ -322,11 +219,7 @@ int real_main(void)
                 if (bul_active[b])
                 {
                     bul_y[b] -= 6;
-                    if (bul_y[b] < -16)
-                    {
-                        bul_active[b] = 0;
-                        b_spr[b].frame_addr = 0;
-                    }
+                    if (bul_y[b] < -16) { bul_active[b] = 0; b_spr[b].frame_addr = 0; }
                     else
                     {
                         b_spr[b].x = bul_x[b];
@@ -336,10 +229,7 @@ int real_main(void)
                         b_spr[b].arg = 0;
                     }
                 }
-                else
-                {
-                    b_spr[b].frame_addr = 0;
-                }
+                else b_spr[b].frame_addr = 0;
             }
             for (i = 0; i < ENEMY_COUNT; i++)
             {
@@ -356,17 +246,15 @@ int real_main(void)
                             int16_t dy = enm_y[i] - bul_y[b];
                             if (dx > -10 && dx < 10 && dy > -12 && dy < 12)
                             {
+                                uint8_t k;
+                                for (k = 0; k < EXP_COUNT; k++)
                                 {
-                                    uint8_t k;
-                                    for (k = 0; k < EXP_COUNT; k++)
+                                    if (exp_timer[k] == 0)
                                     {
-                                        if (exp_timer[k] == 0)
-                                        {
-                                            exp_timer[k] = 12;
-                                            exp_x[k] = ex;
-                                            exp_y[k] = enm_y[i];
-                                            break;
-                                        }
+                                        exp_timer[k] = 12;
+                                        exp_x[k] = ex;
+                                        exp_y[k] = enm_y[i];
+                                        break;
                                     }
                                 }
                                 bul_active[b] = 0;
@@ -400,90 +288,63 @@ int real_main(void)
                     e_spr[b].shader = SH_SPRITES_KEY;
                     e_spr[b].arg = 0;
                     exp_timer[b]--;
-                }
-                else
-                {
-                    e_spr[b].frame_addr = 0;
-                }
+                } else
+                  e_spr[b].frame_addr = 0;
             }
-            if ((tick & 3) == 0)
-            {
-                sprintf(hud_str, "ALESTE LX  SCORE %06lu  FTIME %5u", score, ftime);
-                for (i = 0; i < 36; i++)
-                {
-                    hud_ptr[i * 2 + 0] = (uint8_t)hud_str[i];
-                    hud_ptr[i * 2 + 1] = 0xF0;
-                }
+            if ((tick & 3) == 0) {
+              sprintf(hud_str, "ALESTE LX  SCORE %06lu  FTIME %5u", score,
+                      ftime);
+              for (i = 0; i < 36; i++) {
+                hud_ptr[i * 2 + 0] = (uint8_t)hud_str[i];
+                hud_ptr[i * 2 + 1] = 0xF0;
+              }
             }
             memset(&args, 0, sizeof(args));
             args.table = DIR_LAYERS;
             args.viewport = VP_MAIN;
-            args.first = 0;
             args.count = 2;
-            p3d_call(SH_CALC_PARALLAX, &args);
+            p3d_sys_call(SH_CALC_PARALLAX, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.viewport = VP_MAIN;
-            p3d_call(SH_CLEAR, &args);
+            p3d_sys_call(SH_CLEAR, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.table = DIR_LAYERS;
             args.viewport = VP_MAIN;
-            args.first = 0;
             args.count = 2;
-            p3d_call(SH_LAYERS, &args);
+            p3d_sys_call(SH_LAYERS, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.table = DIR_PLAYER_BULLETS;
             args.viewport = VP_SCREEN;
-            args.first = 0;
             args.count = BULLET_COUNT;
-            p3d_call(SH_SPRITES, &args);
+            p3d_sys_call(SH_SPRITES, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.table = DIR_ENEMY_SWARM;
             args.viewport = VP_SCREEN;
-            args.first = 0;
             args.count = ENEMY_COUNT;
-            p3d_call(SH_SPRITES, &args);
+            p3d_sys_call(SH_SPRITES, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.table = DIR_EXPLOSIONS;
             args.viewport = VP_SCREEN;
-            args.first = 0;
             args.count = EXP_COUNT;
-            p3d_call(SH_SPRITES, &args);
+            p3d_sys_call(SH_SPRITES, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.table = DIR_PLAYER_SHIP;
             args.viewport = VP_SCREEN;
-            args.first = 0;
             args.count = 1;
-            p3d_call(SH_SPRITES, &args);
+            p3d_sys_call(SH_SPRITES, &args, tbl_page);
             memset(&args, 0, sizeof(args));
             args.table = DIR_HUD_BAR;
             args.viewport = VP_SCREEN;
             args.count = 36;
             args.param = ((uint16_t)180 << 8) | 16;
-            p3d_call(SH_TEXT, &args);
+            p3d_sys_call(SH_TEXT, &args, tbl_page);
             ftime = time_get();
-            p3d_vblank_wait();
-            p3d_crtc_set(19, back_page);
-            back_page ^= 0x01;
+            display_flip();
+            display_wait_vblank(1);
             tick++;
         }
+        p3d_sys_unmap_win2();
     }
-    p3d_port_out(PORT_S3_WIN2, saved_win2);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
-    p3d_vblank_wait();
-    for (i = 0; i < 22; i++)
-        p3d_crtc_set(i, crtc_saved[i]);
-    p3d_pal_set(0, 0x000);
-    p3d_pal_set(1, 0xFFF);
-    p3d_port_out(PORT_MMIO_PAGE, 0);
-exit_prog:
-    bdos(0, 0);
-    return 0;
-}
-int main(void)
-{
-    saved_sp = get_sp();
-    switch_sp((uint16_t)(app_stack + sizeof(app_stack) - 4));
-    real_main();
-    switch_sp(saved_sp);
+    p3d_sys_done(tbl_seg);
     return 0;
 }

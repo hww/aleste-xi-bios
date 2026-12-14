@@ -189,6 +189,72 @@ typedef struct {
     Viewport   vp;
 } P3dSceneBlock;
 
+/* --- Структуры и опкоды математических шейдеров (SH_MATH_SCALAR / VEC3 / STREAM) --- */
+enum {
+    OP_SCALAR_ADD = 0, OP_SCALAR_SUB, OP_SCALAR_SMUL32, OP_SCALAR_UMUL32,
+    OP_SCALAR_SDIV16, OP_SCALAR_UDIV16, OP_SCALAR_FDIV16, OP_SCALAR_FIX8_MUL,
+    OP_SCALAR_SMAC32, OP_SCALAR_ABS16, OP_SCALAR_CLAMP16, OP_SCALAR_SINCOS
+};
+
+enum {
+    OP_VEC3_ADD = 0, OP_VEC3_SUB, OP_VEC3_SCALE, OP_VEC3_DOT,
+    OP_VEC3_CROSS, OP_VEC3_LEN2, OP_VEC3_SINCOS, OP_VEC3_ROT3
+};
+
+enum {
+    OP_STREAM_ADD = 0, OP_STREAM_SUB, OP_STREAM_MUL_Q8, OP_STREAM_MUL_LO,
+    OP_STREAM_DIV, OP_STREAM_SCALE, OP_STREAM_MAC, OP_STREAM_ABS,
+    OP_STREAM_CLAMP, OP_STREAM_DOT, OP_STREAM_DIST2
+};
+
+typedef struct {
+    uint16_t op;
+    int16_t  arg0;
+    int16_t  arg1;
+    int16_t  arg2;
+    uint16_t dst_bank;
+    uint16_t dst_offset;
+    uint16_t _r0;
+    uint16_t _r1;
+} ScalarMathArgs;
+
+typedef struct {
+    uint16_t op;
+    uint16_t count;
+    uint16_t src_bank;
+    uint16_t src_offset;
+    uint16_t dst_bank;
+    uint16_t dst_offset;
+    uint16_t _r0;
+    uint16_t _r1;
+} Vec3MathArgs;
+
+typedef struct {
+    int16_t ax, ay, az, aw;
+    int16_t bx, by, bz, bw;
+} Vec3Pair;
+
+typedef struct {
+    int16_t rx, ry, rz, rw;
+} Vec3Out;
+
+typedef struct {
+    uint16_t job_bank;
+    uint16_t job_offset;
+    uint16_t _r[6];
+} StreamMathArgs;
+
+typedef struct {
+    uint16_t op;
+    uint16_t count;
+    uint16_t a_bank, a_offset, a_stride;
+    uint16_t b_bank, b_offset, b_stride;
+    uint16_t c_bank, c_offset, c_stride;
+    uint16_t dst_bank, dst_offset, dst_stride;
+    int16_t  scalar;
+    int16_t  scalar2;
+} MathJob;
+
 #ifndef __SDCC
 #pragma pack(pop)
 #endif
