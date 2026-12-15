@@ -41,6 +41,23 @@ static const uint8_t ship_edges[18][3] = {
 
 static int16_t star_x[32], star_y[32], star_z[32];
 
+static uint8_t app_stack[512];
+static uint16_t saved_sp;
+
+static uint16_t swap_sp(uint16_t new_sp) __z88dk_fastcall __naked {
+    (void)new_sp;
+    __asm
+        pop de
+        ld iy, 0
+        add iy, sp
+        ld sp, hl
+        push de
+        push iy
+        pop hl
+        ret
+    __endasm;
+}
+
 static void render_ship(Line2D *lines, uint16_t *n_lines,
                         int16_t cx_pos, int16_t cy_pos, int16_t cz_pos,
                         uint8_t ay, uint8_t ax, uint8_t az, uint8_t scale_shift) {
@@ -76,7 +93,7 @@ static void render_ship(Line2D *lines, uint16_t *n_lines,
     }
 }
 
-int main(void) {
+static int real_main(void) {
     uint8_t tbl_seg = 0xFF, tbl_page = 0, i;
     GpuArgs args;
 
@@ -128,7 +145,12 @@ int main(void) {
         uint16_t tick = 0;
         Line2D *lines = (Line2D *)(MAP_WIN_ADDR + 0x80);
 
-        while (!kbd_key_state(KEY_ESC) && !kbd_key_state(KEY_Q)) {
+        while (1) {
+            if (kbd_hit()) {
+                uint8_t ch = kbd_getc();
+                if (ch == KBD_ESC || ch == 'q' || ch == 'Q') break;
+            }
+
             uint16_t n_lines = 0;
             uint8_t r, k;
 
@@ -202,4 +224,12 @@ int main(void) {
     p3d_sys_unmap_win2();
     p3d_sys_done(tbl_seg);
     return 0;
+}
+
+int main(void) {
+    int rc;
+    saved_sp = swap_sp((uint16_t)(app_stack + sizeof(app_stack)));
+    rc = real_main();
+    swap_sp(saved_sp);
+    return rc;
 }

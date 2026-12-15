@@ -29,13 +29,21 @@
 static char line[80];
 
 /* ---- Console focus */
+/* ---- Console focus */
 static void con_focus(void) __naked {
     __asm
-        EXTERN __crtc_set_mode
+        EXTERN __crtc_set_mode, __display_pal_set
         ld a, 3
-        jp __crtc_set_mode
+        call __crtc_set_mode
+        xor a
+        ld hl, 0x0000
+        call __display_pal_set
+        ld a, 1
+        ld hl, 0x0FFF
+        jp __display_pal_set
     __endasm;
 }
+
 
 
 /* ---- vuelta a la ROM (monitor) */

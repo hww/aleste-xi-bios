@@ -236,6 +236,18 @@ scr_pump:
     add hl, bc                  ; * 26
     ld bc, 0x8000 + OFF_SCR_QUEUE
     add hl, bc                  ; HL -> CallRec { entry, words, client[16], sys[8] }
+
+    ; fb_page берём только сейчас, когда flip уже выполнен
+    push hl
+    call __display_get_back     ; E = задний буфер, CF=1 если flip ещё не выполнен
+    jr c, @back_not_ready
+    ld bc, 18                   ; смещение sys.fb_page в CallRec
+    pop hl
+    push hl
+    add hl, bc
+    ld (hl), e
+    pop hl
+
     ld a, (hl)                  ; entry
     inc hl
     ld c, (hl)                  ; words (12)
@@ -251,7 +263,11 @@ scr_pump:
     pop af
     out (MMU_PORT_BANK_2), a
     ret
-
+@back_not_ready:
+    pop hl
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ret
 @queue_empty:
     ; 4. Если кадр закрыт (present вызван) -> рисуем оверлей (если включён) и делаем flip
     ld a, (scr_frame_closed)
@@ -292,8 +308,6 @@ scr_submit_impl:
     push af
     ld a, (scr_buf_seg)
     out (MMU_PORT_BANK_2), a
-    call __display_get_back     ; E = back_page
-    ld b, e                     ; B = back_page
     ; Получаем table_page активного экрана из OFF_SCR_TABLE + id * 16 + 1
     ld a, d
     add a, a
@@ -360,7 +374,7 @@ scr_submit_impl:
     pop bc                      ; B = back_page, C = table_page
     ; Дописываем 8 байт SysArgs (fb_page, table_page, screen, flags, org_x=0, org_y=0)
     ex de, hl
-    ld (hl), b                  ; fb_page
+    ld (hl), 0                  ; fb_page: заполняется в scr_pump при запуске
     inc hl
     ld (hl), c                  ; table_page
     inc hl
@@ -398,11 +412,12 @@ scr_submit_impl:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-    ; ---- SYS_SCR_PRESENT: D = id -> L = 1 если кадр не показан (неактивный экран) ----
-    scr_present_impl:
+; ---- SYS_SCR_PRESENT: D = id -> L = 1 если кадр не показан (неактивный экран) ----
+scr_present_impl:
     ld a, (scr_active)
     cp d
     jr z, @pres_active
+    ld de, 1                    ; ждать 1 V-Blank
     call __display_wait_vblank
     ld l, 1
     xor a

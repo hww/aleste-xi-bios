@@ -16,6 +16,7 @@ SCROLL_COM := P3SCROLL.COM
 P3PACK_DIR := ../../tools/p3pack
 P3PACK     := ../../build/p3pack
 GENASS     := build/gen_assets
+COMMON_DEPS := p3d_sys.h Makefile ../../build/bios_abi.asm ../../include/drivers/p3d_abi.h ../../include/drivers/p3d_shaders.h
 
 ASSETS_DIR := assets
 ASSETS_OUT := $(ASSETS_DIR)/build
@@ -47,25 +48,25 @@ all: $(TEST_COM) $(GAME_COM) $(LINES_COM) $(TRIS_COM) $(MATH_COM) $(FX_COM) $(SC
 
 build: ; mkdir -p build
 
-$(TEST_COM): p3test.c $(DRV_SRCS) $(BIOS_ABI)
+$(TEST_COM): p3test.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3test.c $(DRV_SRCS) $(BIOS_ABI) -o $(TEST_COM) -create-app
 
-$(LINES_COM): p3lines.c $(DRV_SRCS) $(BIOS_ABI)
+$(LINES_COM): p3lines.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3lines.c $(DRV_SRCS) $(BIOS_ABI) -o $(LINES_COM) -create-app
 
 $(GAME_COM): p3game.c $(GAME_BNK) $(DRV_SRCS) $(BIOS_ABI)
 	$(CC) $(CFLAGS) -I$(ASSETS_OUT) p3game.c $(DRV_SRCS) $(BIOS_ABI) -o $(GAME_COM) -create-app
 
-$(TRIS_COM): p3tris.c $(DRV_SRCS) $(BIOS_ABI)
+$(TRIS_COM): p3tris.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3tris.c $(DRV_SRCS) $(BIOS_ABI) -o $(TRIS_COM) -create-app
 
-$(MATH_COM): p3math.c $(DRV_SRCS) $(BIOS_ABI)
+$(MATH_COM): p3math.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3math.c $(DRV_SRCS) $(BIOS_ABI) -o $(MATH_COM) -create-app
 
-$(FX_COM): p3fx.c $(DRV_SRCS) $(BIOS_ABI)
+$(FX_COM): p3fx.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3fx.c $(DRV_SRCS) $(BIOS_ABI) -o $(FX_COM) -create-app
 
-$(SCROLL_COM): p3scroll.c $(DRV_SRCS) $(BIOS_ABI)
+$(SCROLL_COM): p3scroll.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3scroll.c $(DRV_SRCS) $(BIOS_ABI) -o $(SCROLL_COM) -create-app
 
 $(P3PACK): FORCE ; $(MAKE) -C $(P3PACK_DIR)

@@ -103,7 +103,7 @@ tm_shifts_ok:
         LDI     R2, #0xFFFF
 
         ; Фильтр приоритета (0x0000 = основной проход)
-        TST     R25, #1
+        TST     R4, #0x0080
         JMP.EQ  tm_pass0
         LDI     R24, #0x0004
         JMP     tm_start_y

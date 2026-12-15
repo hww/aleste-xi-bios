@@ -75,7 +75,7 @@ static inline uint8_t p3d_sys_call(uint8_t shader_id, GpuArgs *args, uint8_t tbl
         printf("gpu_call(0x%02X) err: 0x%02X\n", shader_id, rc);
         return rc;
     }
-    rc = gpu_wait(50, &st);
+    rc = gpu_wait(250, &st);
     if (rc != 0) {
         printf("gpu_wait(0x%02X) timeout\n", shader_id);
         return rc;
@@ -90,4 +90,30 @@ static inline uint8_t p3d_sys_call_direct(uint8_t shader_id, const void *args16)
     return gpu_wait(50, &st);
 }
 
+static uint8_t p3d_app_stack[512];
+static uint16_t p3d_saved_sp;
+
+static uint16_t p3d_swap_sp(uint16_t new_sp) __z88dk_fastcall __naked {
+    (void)new_sp;
+    __asm
+        pop de
+        ld iy, 0
+        add iy, sp
+        ld sp, hl
+        push de
+        push iy
+        pop hl
+        ret
+    __endasm;
+}
+
+#define P3D_RUN_MAIN(fn) \
+    int main(void) { \
+        int rc; \
+        p3d_saved_sp = p3d_swap_sp((uint16_t)(p3d_app_stack + sizeof(p3d_app_stack))); \
+        rc = fn(); \
+        p3d_swap_sp(p3d_saved_sp); \
+        return rc; \
+    }
+    
 #endif

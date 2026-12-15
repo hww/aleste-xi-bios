@@ -127,7 +127,7 @@ static int load_table_bank_file(uint8_t base_seg, uint8_t target_page)
     return 1;
 }
 
-int main(void)
+static int real_main(void)
 {
     uint8_t tbl_seg = 0xFF, tbl_page = 0, i, b;
     GpuArgs args;
@@ -183,15 +183,15 @@ int main(void)
 
         while (1)
         {
-            uint8_t quit;
-            p3d_sys_unmap_win2();
-            quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
-            if (quit) break;
+            if (kbd_hit()) {
+                uint8_t ch = kbd_getc();
+                if (ch == KBD_ESC || ch == 'q' || ch == 'Q') break;
+            }
+            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q)) break;
             if (kbd_key_state(KEY_LEFT)  || kbd_key_state(KEY_A)) player_x -= 3;
             if (kbd_key_state(KEY_RIGHT) || kbd_key_state(KEY_D)) player_x += 3;
             if (kbd_key_state(KEY_UP)    || kbd_key_state(KEY_W)) player_y -= 3;
             if (kbd_key_state(KEY_DOWN)  || kbd_key_state(KEY_S)) player_y += 3;
-            p3d_sys_map_win2(tbl_seg);
 
             time_start();
             cam_y -= 2;
@@ -348,3 +348,5 @@ int main(void)
     p3d_sys_done(tbl_seg);
     return 0;
 }
+
+P3D_RUN_MAIN(real_main)

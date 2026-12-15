@@ -145,11 +145,19 @@ disp_flip_impl:
     ret
 
 ; ---- display_get_back(): -> E = физ. 64К-страница заднего буфера (MM_GFX8_PAGE0/1), B = 4
+; display.asm: get_back не отдаёт буфер, пока flip не выполнен
 disp_get_back_impl:
+    ld a, (disp_flip_pend)
+    or a
+    jr nz, @busy
     ld a, (disp_back)
     ld e, a
     ld b, 4
     xor a
+    ret
+@busy:
+    ld a, ERR_BUSY
+    scf
     ret
 
 ; ---- display_status(): -> A = flags (DISP_ST_FLIP_PENDING), DE = frame_cnt
@@ -311,29 +319,33 @@ disp_deinit_ovl:
     ret
 
 ; ---- display_wait_vblank(DE = timeout ticks) ----
+; display.asm: DE = число V-Blank (0 = 1); таймаут только как защита от мёртвого IRQ
 disp_wait_vblank_ovl:
-    ld hl, (disp_frame_cnt)
-    ld b, l                     ; запоминаем младший байт счётчика кадров
     ld a, d
     or e
-    jr nz, @has_to
-    ld de, 100
-@has_to:
-    ld c, 250
+    jr nz, @frames
+    ld de, 1
+@frames:
+@next:
+    ld a, (disp_frame_cnt)
+    ld b, a
+    ld hl, 0                    ; 65536 итераций, не менее 200 мс при 16 МГц
 @spin:
     ld a, (disp_frame_cnt)
     cp b
-    jr nz, @done
-    dec c
+    jr nz, @got
+    dec hl
+    ld a, h
+    or l
     jr nz, @spin
-    dec de
-    ld a, d
-    or e
-    jr nz, @has_to
     ld a, ERR_TIMEOUT
     scf
     ret
-@done:
+@got:
+    dec de
+    ld a, d
+    or e
+    jr nz, @next
     xor a
     ret
 

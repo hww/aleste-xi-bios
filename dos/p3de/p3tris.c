@@ -43,7 +43,8 @@ static const uint8_t tri_col[16] = { 11, 11, 4, 6, 5, 5, 5, 5, 3, 3, 9, 10, 3, 3
 
 static int16_t star_x[24], star_y[24], star_z[24];
 
-int main(void) {
+
+static int real_main(void) {
     uint8_t tbl_seg = 0xFF, tbl_page = 0, i;
     GpuArgs args;
 
@@ -106,12 +107,12 @@ int main(void) {
 
         while (1) {
             uint16_t n_lines = 0, n_tris = 0;
-            uint8_t r, k, quit;
+            uint8_t r, k;
 
-            p3d_sys_unmap_win2();
-            quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
-            p3d_sys_map_win2(tbl_seg);
-            if (quit) break;
+            if (kbd_hit()) {
+                uint8_t ch = kbd_getc();
+                if (ch == KBD_ESC || ch == 'q' || ch == 'Q') break;
+            }
 
             for (r = 0; r < 6; r++) {
                 int16_t z = 260 - (int16_t)((r * 44 + (tick * 3)) % 264);
@@ -208,3 +209,5 @@ int main(void) {
     p3d_sys_done(tbl_seg);
     return 0;
 }
+
+P3D_RUN_MAIN(real_main)

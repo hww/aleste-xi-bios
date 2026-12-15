@@ -40,7 +40,8 @@ static const int8_t sin128[128] = {
    -23,-21,-20,-19,-18,-16,-15,-14,-12,-11, -9, -8, -6, -5, -3, -2
 };
 
-int main(void) {
+
+static int real_main(void) {
     uint8_t tbl_seg = 0xFF, tbl_page = 0;
     GpuArgs args;
 
@@ -68,7 +69,7 @@ int main(void) {
         hdr->blend_tbl   = 0xFF;
         hdr->shaders_tbl = 0xFF;
 
-        dir[DIR_VP].kind = 1; dir[DIR_VP].count = 2;
+        dir[DIR_VP].kind = 1; dir[DIR_VP].count = 3;
         dir[DIR_VP].src_bank = tbl_page; dir[DIR_VP].src_offset = OFF_VP;
 
         dir[DIR_LAYERS].kind = 2; dir[DIR_LAYERS].count = 2;
@@ -92,6 +93,7 @@ int main(void) {
 
         vp[0].max_x = 319; vp[0].max_y = TOP_H - 1; vp[0].bg_color = 1;
         vp[1].min_y = BOT_Y0; vp[1].max_x = 319; vp[1].max_y = 199; vp[1].bg_color = 2;
+        vp[2].max_x = 319; vp[2].max_y = 199; vp[2].bg_color = 0;
 
         lyr[0].flags     = 0x01 | 0x02 | 0x04 | 0x08 | 0x40;
         lyr[0].shader    = SH_TILEMAP_SCROLL;
@@ -128,7 +130,6 @@ int main(void) {
             }
         }
     }
-    p3d_sys_unmap_win2();
 
     display_pal_set(0,  0x000);
     display_pal_set(1,  0x013);
@@ -147,12 +148,20 @@ int main(void) {
         int16_t *vshift = (int16_t *)(MAP_WIN_ADDR + OFF_VSHIFT);
         uint8_t idx;
 
-        while (1) {
-            uint8_t quit;
-            quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
-            if (quit) break;
+        memset(&args, 0, sizeof(args));
+        args.viewport = 2;
+        p3d_sys_call(SH_CLEAR, &args, tbl_page);
+        display_wait_vblank(1);
+        display_flip();
+        display_wait_vblank(1);
+        p3d_sys_call(SH_CLEAR, &args, tbl_page);
 
-            p3d_sys_map_win2(tbl_seg);
+        while (1) {
+            if (kbd_hit()) {
+                uint8_t ch = kbd_getc();
+                if (ch == KBD_ESC || ch == 'q' || ch == 'Q') break;
+            }
+
             lyr[0].scroll_x = (int16_t)(tick >> 1);
             lyr[0].scroll_y = (int16_t)(tick >> 2);
             for (idx = 0; idx < TOP_H; idx++) {
@@ -167,7 +176,6 @@ int main(void) {
                     vshift[idx] = sin128[(((idx + base_col) * 4) + tick) & 127] >> 1;
                 }
             }
-            p3d_sys_unmap_win2();
 
             memset(&args, 0, sizeof(args));
             args.viewport = 0;
@@ -184,6 +192,9 @@ int main(void) {
         }
     }
 
+    p3d_sys_unmap_win2();
     p3d_sys_done(tbl_seg);
     return 0;
 }
+
+P3D_RUN_MAIN(real_main)

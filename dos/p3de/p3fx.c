@@ -55,7 +55,7 @@ static const uint8_t star4x4[16] = {
 static uint16_t floor_step[FLOOR_H];
 static uint16_t floor_v[FLOOR_H];
 
-int main(void) {
+static int real_main(void) {
     uint8_t tbl_seg = 0xFF, tbl_page = 0, i;
     GpuArgs args;
 
@@ -187,6 +187,13 @@ int main(void) {
     display_pal_set(14, 0x4EF);
     display_pal_set(15, 0xFFF);
 
+    memset(&args, 0, sizeof(args));
+    args.viewport = 2;
+    p3d_sys_call(SH_CLEAR, &args, tbl_page);
+    display_flip();
+    display_wait_vblank(1);
+    p3d_sys_call(SH_CLEAR, &args, tbl_page);
+
     {
         uint16_t tick = 0;
         Layer        *lyr      = (Layer        *)(MAP_WIN_ADDR + OFF_LAYERS);
@@ -196,11 +203,10 @@ int main(void) {
         uint8_t y;
 
         while (1) {
-            uint8_t quit;
-            p3d_sys_unmap_win2();
-            quit = (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q));
-            p3d_sys_map_win2(tbl_seg);
-            if (quit) break;
+            if (kbd_hit()) {
+                uint8_t ch = kbd_getc();
+                if (ch == KBD_ESC || ch == 'q' || ch == 'Q') break;
+            }
 
             lyr[0].scroll_x = (int16_t)(tick >> 1);
             lyr[0].scroll_y = (int16_t)(tick >> 2);
@@ -252,3 +258,5 @@ int main(void) {
     p3d_sys_done(tbl_seg);
     return 0;
 }
+
+P3D_RUN_MAIN(real_main)
