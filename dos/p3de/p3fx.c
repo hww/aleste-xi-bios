@@ -151,19 +151,20 @@ static int real_main(void) {
         lyr[1].remap     = 0xFF;
         lyr[1].blend     = 0xFF;
 
-        for (y = 0; y < 64; y++) {
+        for (y = 0; y < 67; y++) { // make bigger
             for (x = 0; x < 64; x++) {
                 uint8_t c = ((x >> 3) ^ (y >> 3)) & 1 ? 3 : 4;
                 if ((y & 15) == 0 || (x & 15) == 0) c = 14;
                 sky_tex[y * 64 + x] = c;
             }
         }
-        for (y = 0; y < 64; y++) {
+        for (y = 0; y < 67; y++) { // make bigger
             for (x = 0; x < 128; x++) {
                 uint8_t chk = ((x >> 3) ^ (y >> 2)) & 1;
                 flr_tex[y * 128 + x] = chk ? 11 : 2;
             }
         }
+
 
         for (i = 0; i < 8; i++) { csrc[i] = 0xA500u + i; cdst[i] = 0; }
         cp[0].src_bank = tbl_page; cp[0].dst_bank = tbl_page;
