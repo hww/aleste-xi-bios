@@ -28,6 +28,16 @@
 #define drive dos_drive         /* unidad actual (bdos.c) */
 static char line[80];
 
+/* ---- Console focus */
+static void con_focus(void) __naked {
+    __asm
+        EXTERN __crtc_set_mode
+        ld a, 3
+        jp __crtc_set_mode
+    __endasm;
+}
+
+
 /* ---- vuelta a la ROM (monitor) */
 static void to_rom(void) __naked {
     __asm
@@ -269,6 +279,7 @@ static void run_line(char* line) {
         if (r == DOS_RUN_NOTFOUND) con_puts("Bad command or file name\n");
         else if (r == DOS_RUN_TOOBIG) con_puts("Program too big\n");
         else if (r == DOS_RUN_DISK) disk_error(FAT_ERR_DISK);
+        else con_focus();
     }
 }
 
