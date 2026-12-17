@@ -37,3 +37,5 @@ defc MM_TABLES_PAGE   = ((MM_TABLES_SEG >> 2) | 0xC0)   ; 0xFD (FD0000h)
 defc MM_OVL_PAGE      = ((MM_OVL_SEG >> 2) | 0xC0)      ; 0xEC (EC0000h)
 defc MM_GFX8_SEG0     = MM_GFX8_SEG                     ; 0xE8..0xEB (FA0000h)
 defc MM_GFX8_SEG1     = MM_GFX8_SEG + 4                 ; 0xEC..0xEF (FB0000h)
+
+defc MM_STACK_TOP     = 0xCA40

@@ -33,7 +33,6 @@ defc SYS_BANK2  = MM_SYS_SEG + 2
 defc TPA_BANK0  = MM_TPA_SEG
 defc TPA_BANK1  = MM_TPA_SEG + 1
 defc TPA_BANK2  = MM_TPA_SEG + 2
-defc TPA_TOP    = 0xBF00
 
 EXTERN __int_lx_dispatch
 EXTERN _ctrl_c_pressed
@@ -67,7 +66,7 @@ __dos_exec:
     ld a, TPA_BANK2
     out (0xEE), a
                                 ; (la pila del LX-DOS deja de verse: sin pila aqui)
-    ld sp, TPA_TOP
+    ld sp, MM_STACK_TOP
     ld hl, 0
     push hl                     ; RET del programa = 0000h = vuelta al LX-DOS
     ei
