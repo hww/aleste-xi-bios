@@ -472,8 +472,7 @@ int main(int argc, char** argv) {
     memset(PO, 0, 64);
     /* la fuente de la BIOS (C0E000h: ventana 3, banco 3), al principio de su
        pagina: en 1 bpp un canal solo llega a los primeros 32 KB */
-    memcpy(font, _scr_font_data, 768);
-    gpu_copy((uint8_t)(phys(font) >> 16), (uint16_t)(phys(font) & 0xFFFF) >> 1, FONT_PAGE, 0, 384);
+    gpu_copy(0xEC, 0, FONT_PAGE, 0, 384); 
     P[11] = PO[11] = FONT_PAGE;
     P[8] = OBJ_PAGE;
     P[9] = ASSET_PAGE;

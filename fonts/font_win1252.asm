@@ -1,5 +1,5 @@
 ; drivers/font_win1252.asm - Сконвертированный шрифт
-SECTION FONT_DATA
+SECTION OVL_VBUF_P1
 
 PUBLIC __scr_font_data, __scr_font_size
 

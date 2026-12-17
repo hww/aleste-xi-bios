@@ -103,7 +103,7 @@ void gfx8_scroll(int16_t lines, uint8_t fill) {
 
 void gfx8_text(int16_t x, int16_t y, const char* s, uint8_t fg, uint16_t bg) {
     static uint8_t glyph[8], cell[64];
-    uint32_t font_base = MM_KERNEL_PHYS + (uint16_t)_scr_font_data;
+    uint32_t font_base = 0xEC0000UL;
     uint8_t t = (bg == GFX8_TRANSPARENT);
     uint8_t key = t ? (uint8_t)(fg ^ 0xFF) : 0;          /* un color distinto de fg */
     for (; *s; s++, x += 8) {

@@ -23,7 +23,7 @@ static uint32_t font_phys;
 static void draw(char c, uint8_t x, uint8_t y) {
     uint8_t ch = (uint8_t)c;
     uint32_t dst = VRAM_PHYS + (uint16_t)y * ROW_BYTES + x;
-    if (!font_phys) font_phys = dma_phys(_scr_font_data);
+    if (!font_phys) font_phys = 0xEC0000UL;
     if (ch < 0x20) ch = 0x20;
     dma_rect(font_phys + (uint16_t)(ch - 0x20) * 8, dst, 1, 8, 1, LINE_BYTES, DMA_MODE_COPY, 0);
 }

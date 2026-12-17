@@ -45,7 +45,6 @@ static Section SECTIONS[] = {
     { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0x0000, 0x0200  },
     { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0x0200, 0xC000  },
     { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0xC000, 0xE900  },
-    { "FONT_DATA",  "FONT_DATA",      "_FONT_DATA.bin",      0xE900, 0xF000  },
     { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0xF000, 0xFC00  },
     { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },
     { "DRV_KSTACK", "DRV_KSTACK",     "_DRV_KSTACK.bin",     0xFF40, 0xFFFD  },
