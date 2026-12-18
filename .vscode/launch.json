@@ -2,7 +2,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug Aleste LX (Native 24-bit)",
+            "name": "Debug Aleste LX (24-bit)",
             "type": "aleste",
             "request": "launch",
             "preLaunchTask": "start-alestelx-gdb",
@@ -29,6 +29,7 @@
             "port": 2345,
             "modules": [
                 { "map": "build/aleste.map", "dir": "build", "base": "0x000000" },
+                { "map": "build/dos/lxdos.map", "dir": "build/dos", "base": "0xF00000" },
                 { "map": "dos/p3de/P3LINES.map", "dir": "dos/p3de/p3lines.c.lis", "base": "0xF40000" }
             ],
             "dataSections": [

@@ -1,5 +1,5 @@
 ; =============================================================================
-; SCREEN.ASM - LX Screen Manager Service Driver (Resident + OVL_SCR_P1)
+; SCREEN.ASM - LX Screen Manager Service Driver (Resident + OVL_GPU_P1)
 ; Specification: LX BIOS Screen Manager Specification v0.1
 ; =============================================================================
 
@@ -11,7 +11,7 @@ include "inc/bios/errors.inc"
 
 EXTERN __gpu_call, __gpu_poll, __gpu_wait, __gpu_command, __gpu_load
 EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load
-EXTERN __display_wait_vblank, __display_command
+EXTERN __display_wait_vblank, __display_command, __crtc_set_mode
 EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg
 EXTERN __env_cur_id, __env_handle_to_phys
 EXTERN ovl_call, OVL_ID_SCR
@@ -30,6 +30,8 @@ defc CMD_OWNER_EXIT         = 0x70
 
 defc GPU_CMD_SET_HOOK       = 0x21
 defc DISP_CMD_SET_HOOK      = 0x22
+defc DISP_CMD_BLANK         = 0x10
+defc DISP_CMD_UNBLANK       = 0x11
 
 ; ---- Режимы системного экрана 0 ----
 defc SYS_HIDDEN             = 0
@@ -178,14 +180,12 @@ __scr_panic:
     db OVL_ID_SCR, 0
     dw scr_panic_ovl
 
-; ---- Состояние очереди в DRV_CODE (ОЗУ окна 3) ----
 scr_q_head:         db 0
 scr_q_tail:         db 0
 scr_ovl_drawn:      db 0
 scr_rendered_flag:  db 0
 scr_state:          db 0
 
-; ---- Bottom-half хуки от GPU и Display (вызывают pump) ----
 scr_on_gpu_done:
     jp scr_pump
 
@@ -200,60 +200,52 @@ scr_on_vblank:
 @no_pend:
     jp scr_pump
 
-; ---- Главный конвейер Screen Manager: scr_pump ----
 scr_pump:
-    ; 1. Если GPU занят — выходим
     call __gpu_poll
-    ret c                       ; ERR_BUSY -> ждём следующего прерывания
-    ; 2. Если ждём завершения flip на VBlank — выходим
+    ret c
     ld a, (scr_flip_pend)
     or a
     ret nz
-    ; 3. Если в очереди есть CallRec — запускаем следующий пакет
     ld a, (scr_q_count)
     or a
     jr z, @queue_empty
-    ; Подключаем системный сегмент Screen Manager в окно 2 (0x8000..0xBFFF)
     in a, (MMU_PORT_BANK_2)
     push af
     ld a, (scr_buf_seg)
     out (MMU_PORT_BANK_2), a
-    ; Вычисляем адрес записи в очереди: 0x8000 + OFF_SCR_QUEUE + head * 26
     ld a, (scr_q_head)
     ld e, a
     ld d, 0
     ld h, d
     ld l, e
-    add hl, hl                  ; * 2
+    add hl, hl
     ld b, h
     ld c, l
-    add hl, hl                  ; * 4
-    add hl, hl                  ; * 8
-    add hl, bc                  ; * 10
-    add hl, hl                  ; * 20
-    add hl, bc                  ; * 22
-    add hl, bc                  ; * 24
-    add hl, bc                  ; * 26
+    add hl, hl
+    add hl, hl
+    add hl, bc
+    add hl, hl
+    add hl, bc
+    add hl, bc
+    add hl, bc
     ld bc, 0x8000 + OFF_SCR_QUEUE
-    add hl, bc                  ; HL -> CallRec { entry, words, client[16], sys[8] }
+    add hl, bc
 
-    ; fb_page берём только сейчас, когда flip уже выполнен
     push hl
-    call __display_get_back     ; E = задний буфер, CF=1 если flip ещё не выполнен
+    call __display_get_back
     jr c, @back_not_ready
-    ld bc, 18                   ; смещение sys.fb_page в CallRec
+    ld bc, 18
     pop hl
     push hl
     add hl, bc
     ld (hl), e
     pop hl
 
-    ld a, (hl)                  ; entry
+    ld a, (hl)
     inc hl
-    ld c, (hl)                  ; words (12)
-    inc hl                      ; HL -> payload (24 байта)
+    ld c, (hl)
+    inc hl
     call __gpu_call
-    ; Сдвигаем head по модулю SCR_QUEUE_RECS (16)
     ld a, (scr_q_head)
     inc a
     and SCR_QUEUE_RECS - 1
@@ -269,7 +261,6 @@ scr_pump:
     out (MMU_PORT_BANK_2), a
     ret
 @queue_empty:
-    ; 4. Если кадр закрыт (present вызван) -> рисуем оверлей (если включён) и делаем flip
     ld a, (scr_frame_closed)
     or a
     ret z
@@ -281,7 +272,6 @@ scr_pump:
     jr nz, @do_flip
     ld a, 1
     ld (scr_ovl_drawn), a
-    ; Здесь запускается вызов текста системного экрана 0 (если не пуст)
 @do_flip:
     xor a
     ld (scr_frame_closed), a
@@ -291,24 +281,20 @@ scr_pump:
     ld (scr_flip_pend), a
     ret
 
-; ---- SYS_SCR_SUBMIT: D = id, E = count, HL = array of CallRec (26 байт каждый) ----
 scr_submit_impl:
     ld a, (scr_active)
     cp d
     jr z, @active_scr
-    ; Неактивный экран: записи отбрасываются с успехом (Spec §7.4)
     xor a
     ret
 @active_scr:
     ld a, e
     or a
     ret z
-    ; Валидируем и копируем записи в очередь (дополняя sys[8])
     in a, (MMU_PORT_BANK_2)
     push af
     ld a, (scr_buf_seg)
     out (MMU_PORT_BANK_2), a
-    ; Получаем table_page активного экрана из OFF_SCR_TABLE + id * 16 + 1
     ld a, d
     add a, a
     add a, a
@@ -319,13 +305,12 @@ scr_submit_impl:
     push hl
     ld hl, 0x8000 + OFF_SCR_TABLE + 1
     add hl, de
-    ld c, (hl)                  ; C = table_page
+    ld c, (hl)
     pop hl
 @sub_loop:
     ld a, (scr_q_count)
     cp SCR_QUEUE_RECS
     jr c, @space_ok
-    ; Очередь заполнена: толкаем pump и ждём освобождения слота
     push bc
     push de
     push hl
@@ -335,7 +320,6 @@ scr_submit_impl:
     pop bc
     jr @sub_loop
 @space_ok:
-    ; Проверяем entry >= P3D_USER_FIRST и words == 12
     ld a, (hl)
     cp P3D_USER_FIRST
     jr c, @bad_rec
@@ -345,7 +329,6 @@ scr_submit_impl:
     cp 12
     pop hl
     jr nz, @bad_rec
-    ; Вычисляем адрес слота в очереди по tail
     push bc
     push hl
     ld a, (scr_q_tail)
@@ -365,30 +348,29 @@ scr_submit_impl:
     add hl, bc
     ld bc, 0x8000 + OFF_SCR_QUEUE
     add hl, bc
-    ex de, hl                   ; DE = dst в очереди
-    pop hl                      ; HL = src CallRec
+    ex de, hl
+    pop hl
     push bc
-    ld bc, 18                   ; копируем entry(1) + words(1) + client(16)
+    ld bc, 18
     ldir
     pop bc
-    pop bc                      ; B = back_page, C = table_page
-    ; Дописываем 8 байт SysArgs (fb_page, table_page, screen, flags, org_x=0, org_y=0)
+    pop bc
     ex de, hl
-    ld (hl), 0                  ; fb_page: заполняется в scr_pump при запуске
+    ld (hl), 0
     inc hl
-    ld (hl), c                  ; table_page
+    ld (hl), c
     inc hl
     ld a, (scr_active)
-    ld (hl), a                  ; screen
+    ld (hl), a
     inc hl
     xor a
-    ld (hl), a                  ; flags = 0
-    inc hl
-    ld (hl), a                  ; org_x = 0
+    ld (hl), a
     inc hl
     ld (hl), a
     inc hl
-    ld (hl), a                  ; org_y = 0
+    ld (hl), a
+    inc hl
+    ld (hl), a
     inc hl
     ld (hl), a
     ex de, hl
@@ -399,7 +381,7 @@ scr_submit_impl:
     ld a, (scr_q_count)
     inc a
     ld (scr_q_count), a
-    dec e                       ; декремент счётчика переданных записей (в E на входе)
+    dec e
     jr nz, @sub_loop
     pop af
     out (MMU_PORT_BANK_2), a
@@ -412,12 +394,12 @@ scr_submit_impl:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-; ---- SYS_SCR_PRESENT: D = id -> L = 1 если кадр не показан (неактивный экран) ----
+
 scr_present_impl:
     ld a, (scr_active)
     cp d
     jr z, @pres_active
-    ld de, 1                    ; ждать 1 V-Blank
+    ld de, 1
     call __display_wait_vblank
     ld l, 1
     xor a
@@ -431,8 +413,8 @@ scr_present_impl:
     ld l, 0
     xor a
     ret
-    ; ---- SYS_SCR_WAIT: D = id ----
-    scr_wait_impl:
+
+scr_wait_impl:
     ld a, (scr_active)
     cp d
     jr nz, @wait_done
@@ -452,10 +434,11 @@ scr_present_impl:
 @wait_done:
     xor a
     ret
-    ; =============================================================================
-    ; УПРАВЛЕНИЕ ЭКРАНАМИ И СИСТЕМНЫЙ ЭКРАН 0 В ОВЕРЛЕЕ (OVL_SCR_P1, сегмент B2h)
-    ; =============================================================================
-    SECTION OVL_SCR_P1
+
+; =============================================================================
+; УПРАВЛЕНИЕ ЭКРАНАМИ И АКТИВАЦИЯ В ОВЕРЛЕЕ (OVL_GPU_P1, сегмент B2h)
+; =============================================================================
+    SECTION OVL_GPU_P1
     scr_info_block:
     dw scr_name
     db 1, 0
@@ -475,13 +458,11 @@ scr_present_impl:
     ld a, (scr_state)
     or a
     jr nz, @ok
-    ; Выделяем 1 сегмент (16 КБ) под таблицы, очередь и системный экран 0
     ld b, 0
     ld c, OWNER_SYSTEM
     call __mmu_mgr_alloc_seg
     ret c
     ld (scr_buf_seg), a
-    ; Очищаем сегмент в окне 2
     in a, (MMU_PORT_BANK_2)
     push af
     ld a, (scr_buf_seg)
@@ -493,7 +474,6 @@ scr_present_impl:
     ldir
     pop af
     out (MMU_PORT_BANK_2), a
-    ; Регистрируем bottom-half хуки у GPU и Display
     ld a, GPU_CMD_SET_HOOK
     ld hl, scr_on_gpu_done
     call __gpu_command
@@ -509,10 +489,10 @@ scr_present_impl:
     ret
     scr_deinit_ovl:
     ld a, GPU_CMD_SET_HOOK
-    ld hl, 0
+    ld hl, scr_on_gpu_done
     call __gpu_command
     ld a, DISP_CMD_SET_HOOK
-    ld hl, 0
+    ld hl, scr_on_vblank
     call __display_command
     ld a, (scr_buf_seg)
     or a
@@ -525,16 +505,314 @@ scr_present_impl:
     xor a
     ld (scr_state), a
     ret
-    ; ---- Заглушки для остальных методов (дополняются при интеграции шелла) ----
-    scr_open_ovl:
+
+scr_calc_desc_ix:
+    push de
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld ix, 0x8000 + OFF_SCR_TABLE
+    add ix, de
+    pop de
+    ret
+
+scr_open_ovl:
+    push de
+    push hl
+    ld a, (scr_state)
+    or a
+    call z, scr_init_ovl
+    pop hl
+    pop de
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    ld b, 0
+    ld ix, 0x8000 + OFF_SCR_TABLE
+@find_slot:
+    ld a, (ix + 0)
+    cp SCR_ST_CLOSED
+    jr z, @found
+    ld a, b
+    cp 7
+    jr z, @no_slots
+    inc b
+    push de
+    ld de, 16
+    add ix, de
+    pop de
+    jr @find_slot
+@found:
+    ld (ix + 0), SCR_ST_OPEN
+    ld (ix + 1), e
+    ld (ix + 2), d
+    ld (ix + 3), 1
+    ld (ix + 4), l
+    ld (ix + 5), h
+    ld (ix + 6), 0
+    ld a, (scr_active)
+    ld (ix + 7), a
+    push bc
+    ld a, b
+    add a, a
+    add a, 0x80 + (OFF_PAL_SAVE >> 8)
+    ld h, a
+    ld l, 0
+    ld (hl), 0x00
+    inc hl
+    ld (hl), 0x00
+    inc hl
+    ld (hl), 0xFF
+    inc hl
+    ld (hl), 0x0F
+    pop bc
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, b
+    or a
+    ret
+@no_slots:
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, ERR_OUT_OF_MEMORY
+    scf
+    ret
+
+scr_palette_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @bad
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    push hl
+    ld a, d
+    add a, a
+    add a, 0x80 + (OFF_PAL_SAVE >> 8)
+    ld h, a
+    ld l, 0
+    ld c, e
+    ld b, 0
+    sla c
+    rl b
+    add hl, bc
+    pop bc
+    ld (hl), c
+    inc hl
+    ld (hl), b
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, (scr_active)
+    cp d
+    jr nz, @done
+    ld a, e
+    ld h, b
+    ld l, c
+    call __display_pal_set
+@done:
+    xor a
+    ret
+@bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+scr_activate_ovl:
+    ld a, d
+    cp SCR_MAX
+    jp nc, @bad_id
+    di
+    xor a
+    ld (scr_q_count), a
+    ld (scr_q_head), a
+    ld (scr_q_tail), a
+    ld (scr_frame_closed), a
+    ld (scr_flip_pend), a
+    ei
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    ld a, d
+    call scr_calc_desc_ix
+    ld a, (ix + 0)
+    cp SCR_ST_CLOSED
+    jp z, @err_closed
+    ld c, 0xFF
+    ld a, (scr_active)
+    cp SCR_MAX
+    jr nc, @no_old
+    push de
+    call scr_calc_desc_ix
+    ld c, (ix + 2)
+    ld (ix + 0), SCR_ST_OPEN
+    ld a, (ix + 6)
+    or 0x02
+    ld (ix + 6), a
+    ld l, (ix + 4)
+    ld h, (ix + 5)
+    ld a, h
+    or l
+    jr z, @old_no_ops
+    push bc
+    ld de, @old_ret
+    push de
+    jp (hl)
+@old_ret:
+    pop bc
+@old_no_ops:
+    pop de
+@no_old:
+    ld a, d
+    call scr_calc_desc_ix
+    ld b, (ix + 2)
+    ld a, b
+    cp c
+    jr z, @same_mode
+    ld a, b
+    call __crtc_set_mode
+    ld a, b
+    cp 3
+    jr nz, @same_mode
+    ld a, MMIO_PAGE_CRTC
+    out (MMU_PORT_MMIO_PAGE), a
+    ld a, CRTC_REG_HIGH_ADDRESS
+    out (CRTC_PORT_ADDR), a
+    ld a, MM_TEXT_PAGE
+    out (CRTC_PORT_DATA), a
+    xor a
+    out (MMU_PORT_MMIO_PAGE), a
+@same_mode:
+    push de
+    ld a, d
+    add a, a
+    add a, 0x80 + (OFF_PAL_SAVE >> 8)
+    ld h, a
+    ld l, 0
+    ld b, 0
+@pal_loop:
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    inc hl
+    push bc
+    push hl
+    ld a, b
+    ex de, hl
+    call __display_pal_set
+    pop hl
+    pop bc
+    inc b
+    jr nz, @pal_loop
+    pop de
+    ld a, d
+    call scr_calc_desc_ix
+    ld (ix + 0), SCR_ST_ACTIVE
+    ld a, (ix + 6)
+    or 0x01
+    ld (ix + 6), a
+    ld a, d
+    ld (scr_active), a
+    ld l, (ix + 4)
+    ld h, (ix + 5)
+    ld a, h
+    or l
+    jr z, @new_no_ops
+    ld de, @new_ret
+    push de
+    jp (hl)
+@new_ret:
+@new_no_ops:
+    pop af
+    out (MMU_PORT_BANK_2), a
+    xor a
+    ret
+@err_closed:
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, ERR_WRONG_STATE
+    scf
+    ret
+@bad_id:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
     scr_close_ovl:
-    scr_palette_ovl:
-    scr_activate_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @bad
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    ld a, d
+    call scr_calc_desc_ix
+    ld e, (ix + 7)
+    ld (ix + 0), SCR_ST_CLOSED
+    ld (ix + 4), 0
+    ld (ix + 5), 0
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, (scr_active)
+    cp d
+    jr nz, @done
+    ld a, 0xFF
+    ld (scr_active), a
+    ld a, e
+    cp SCR_MAX
+    jr nc, @done
+    ld d, e
+    jp scr_activate_ovl
+@done:
+    xor a
+    ret
+@bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
     scr_info_ovl:
+    ld a, d
+    cp 0xFF
+    jr nz, @poll_evt
+    ld a, (scr_active)
+    ret
+@poll_evt:
+    cp SCR_MAX
+    jr nc, @zero
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    ld a, d
+    call scr_calc_desc_ix
+    ld b, (ix + 6)
+    ld (ix + 6), 0
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, b
+    ret
+@zero:
+    xor a
+    ret
+    scr_command_ovl:
+    cp CMD_OWNER_EXIT
+    jr nz, @ok
+    ld a, (scr_active)
+    cp SCR_MAX
+    jr nc, @ok
+    ld d, a
+    jp scr_close_ovl
+@ok:
+    xor a
+    ret
     scr_sys_mode_ovl:
     scr_sys_clear_ovl:
     scr_sys_puts_ovl:
     scr_panic_ovl:
-    scr_command_ovl:
     xor a
     ret

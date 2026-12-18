@@ -1000,6 +1000,14 @@ static void parse_lis_file(const char *lis_path, uint32_t base, const char *src_
                         make_abs_path(abs_chk, sizeof(abs_chk), prefixed);
                         if (access(abs_chk, F_OK) == 0) {
                             norm_rel_path(c_file, sizeof(c_file), prefixed);
+                        } else if (strcmp(src_dir, "build/dos") == 0) {
+                            snprintf(prefixed, sizeof(prefixed), "dos/%s", raw);
+                            make_abs_path(abs_chk, sizeof(abs_chk), prefixed);
+                            if (access(abs_chk, F_OK) == 0) {
+                                norm_rel_path(c_file, sizeof(c_file), prefixed);
+                            } else {
+                                norm_rel_path(c_file, sizeof(c_file), raw);
+                            }
                         } else {
                             norm_rel_path(c_file, sizeof(c_file), raw);
                         }
@@ -1089,6 +1097,8 @@ static void scan_lis_dir(const char *dir, uint32_t base, const char *src_dir) {
   while ((de = readdir(d)) != NULL) {
     if (de->d_name[0] == '.')
       continue;
+    if (strcmp(src_dir, "build") == 0 && strcmp(de->d_name, "dos") == 0)
+      continue;
     char sub[512];
     snprintf(sub, sizeof(sub), "%s/%s", dir, de->d_name);
     struct stat st;
@@ -1101,6 +1111,7 @@ static void scan_lis_dir(const char *dir, uint32_t base, const char *src_dir) {
   }
   closedir(d);
 }
+
 
 static uint32_t lookup_line_phys(const char *file, int req_line, int *actual_line) {
     char rel[256];

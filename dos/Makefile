@@ -25,7 +25,7 @@ DOS    = $(DOS_DIR)/LXDOS.SYS
 SHARED_C = \
 	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c src/drivers/dma_queue.c \
 	src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
-	src/drivers/vbuf.c src/console.c src/fat.c src/mod.c
+	src/drivers/vbuf.c src/console.c src/fat.c src/mod.c src/drivers/screen.c
 
 DOS_C    = gfx8.c bdos.c edit.c main.c
 DOS_HDR  = bdos.h gfx8.h edit.h
@@ -83,18 +83,30 @@ $(MKDISK): $(ROOT_DIR)/tools/msxdisk/msxdisk.c \
 # ------------------------------------------------------------------------------
 # LXDOS.SYS Binary (built via tools/mkdos)
 # ------------------------------------------------------------------------------
+DOS_OBJS = $(addprefix $(DOS_DIR)/,$(notdir $(DOS_C:.c=.o)) $(notdir $(SHARED_C:.c=.o)))
+
 $(DOS): $(DOS_DEPS)
 	$(MAKE) -C $(ROOT_DIR)/tools mkdos
 	rm -rf $(DOS_DIR)
 	mkdir -p $(DOS_DIR)
-	cp $(DOS_C) $(DOS_HDR) $(DOS_ASM) $(ABI_ID) $(DOS_DIR)/
-	cd $(DOS_DIR) && $(CC) +z80 -vn -O3 --no-crt -m -I../../include -I../.. -s -clib=sdcc_iy -DFAT_WRITE -o lxdos \
-		$(DOS_ASM) ../bios_abi.asm $(addprefix ../../,$(SHARED_C)) $(DOS_C)
+	cp $(DOS_ASM) $(ABI_ID) $(DOS_DIR)/
+	for f in $(DOS_C); do \
+		$(CC) +z80 -vn -O3 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
+	done
+	for f in $(addprefix $(ROOT_DIR)/,$(SHARED_C)); do \
+		b=$$(basename $$f .c); \
+		$(CC) +z80 -vn -O3 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
+	done
+	mv -f *.c.lis $(DOS_DIR)/ 2>/dev/null || true
+	mv -f $(ROOT_DIR)/src/*.c.lis $(ROOT_DIR)/src/drivers/*.c.lis $(DOS_DIR)/ 2>/dev/null || true
+	cd $(DOS_DIR) && $(CC) +z80 -vn --no-crt -m -s -clib=sdcc_iy -o lxdos \
+		$(DOS_ASM) ../bios_abi.asm $(notdir $(DOS_OBJS))
 	$(MKDOS) $(DOS_DIR)/lxdos $@
 
 $(OUTPUT_DIR)/LXDOS.SYS: $(DOS)
 	mkdir -p $(OUTPUT_DIR)
 	cp $(DOS) $(OUTPUT_DIR)/
+
 
 # ------------------------------------------------------------------------------
 # System, GPU & Sound Tests (*.COM)
