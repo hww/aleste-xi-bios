@@ -24,6 +24,30 @@ extern uint8_t _scr_font_data[];
 
 uint8_t gfx8_active(void) { return on; }
 
+/* Pantalla de la consola antes de un programa .COM, para dejarla igual al
+   volver aunque el programa la cambie por su cuenta (driver display, CRTC o
+   paleta directamente): CRTC R0-R21, colores 0 y 1, control de la paleta */
+static uint8_t con_crtc[22], con_pal[4], con_pal_ctrl;
+
+void gfx8_save_console(void) {
+    uint8_t i;
+    io_page = 2;
+    for (i = 0; i < 22; i++) { io_crtc_idx = i; con_crtc[i] = io_crtc_dat; }
+    con_pal_ctrl = io_pal_ctrl;
+    io_pal_idx = 0; con_pal[0] = io_pal_lo; con_pal[1] = io_pal_hi;
+    io_pal_idx = 1; con_pal[2] = io_pal_lo; con_pal[3] = io_pal_hi;
+}
+
+void gfx8_restore_console(void) {
+    uint8_t i;
+    io_page = 2;
+    for (i = 0; i < 22; i++) { io_crtc_idx = i; io_crtc_dat = con_crtc[i]; }
+    io_pal_ctrl = 0;
+    io_pal_idx = 0; io_pal_lo = con_pal[0]; io_pal_hi = con_pal[1];
+    io_pal_idx = 1; io_pal_lo = con_pal[2]; io_pal_hi = con_pal[3];
+    io_pal_ctrl = con_pal_ctrl;
+}
+
 void gfx8_mode(uint8_t m) {
     uint8_t i;
     io_page = 2;

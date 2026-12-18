@@ -43,6 +43,7 @@
 #include "bdos.h"
 #include "mod.h"
 #include "gfx8.h"
+#include "drivers/display.h"
 
 static uint8_t music_play(uint16_t a);
 static uint16_t gfx_call(uint8_t fn, uint16_t de);
@@ -825,12 +826,15 @@ uint8_t dos_run(const char* name, const char* args) {
     _dos_bios_vec = (uint16_t)bios_c;
    ctrl_c_pressed  = 0;
     dma_addr = 0x80;
+    gfx8_save_console();
     exec_asm();
     if (ctrl_c_pressed) {                       /* cortado con Ctrl+C: la musica que */
         ctrl_c_pressed = 0;                     /* hubiera puesto (A0h) tambien se para */
         music_play(0);
     }
     gfx8_mode(0);                               /* si dejo el modo grafico, al texto */
+    display_deinit();                           /* si dejo el driver display en marcha (Ctrl+C) */
+    gfx8_restore_console();                     /* y la pantalla como antes del programa */
     fat_sync();                                 /* lo que el programa dejo a medias */
     if (con_getx()) con_putc('\n');
     return DOS_RUN_OK;

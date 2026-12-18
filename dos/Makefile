@@ -25,7 +25,8 @@ DOS    = $(DOS_DIR)/LXDOS.SYS
 SHARED_C = \
 	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c src/drivers/dma_queue.c \
 	src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
-	src/drivers/vbuf.c src/console.c src/fat.c src/mod.c src/drivers/screen.c
+	src/drivers/vbuf.c src/console.c src/fat.c src/mod.c src/drivers/screen.c \
+	src/drivers/display.c
 
 DOS_C    = gfx8.c bdos.c edit.c main.c
 DOS_HDR  = bdos.h gfx8.h edit.h
