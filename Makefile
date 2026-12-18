@@ -111,6 +111,11 @@ dos: $(ABI) $(ABI_ID)
 
 disk: rom $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H)
 	$(MAKE) -C dos disk
+	$(MAKE) -C tools mkdbg
+	./tools/mkdbg -o $(BUILD_DIR)/dbg.json \
+		--mod $(BUILD_DIR)/aleste.map $(BUILD_DIR) 0x000000 \
+		--mod $(BUILD_DIR)/dos/lxdos.map $(BUILD_DIR)/dos 0xF00000 \
+		--mod dos/p3de/P3LINES.map dos/p3de/p3lines.c.lis 0xF40000
 
 songs:
 	$(MAKE) -C dos songs

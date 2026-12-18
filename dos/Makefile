@@ -91,11 +91,11 @@ $(DOS): $(DOS_DEPS)
 	mkdir -p $(DOS_DIR)
 	cp $(DOS_ASM) $(ABI_ID) $(DOS_DIR)/
 	for f in $(DOS_C); do \
-		$(CC) +z80 -vn -O3 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
+		$(CC) +z80 -vn -O1 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
 	done
 	for f in $(addprefix $(ROOT_DIR)/,$(SHARED_C)); do \
 		b=$$(basename $$f .c); \
-		$(CC) +z80 -vn -O3 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
+		$(CC) +z80 -vn -O1 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
 	done
 	mv -f *.c.lis $(DOS_DIR)/ 2>/dev/null || true
 	mv -f $(ROOT_DIR)/src/*.c.lis $(ROOT_DIR)/src/drivers/*.c.lis $(DOS_DIR)/ 2>/dev/null || true
