@@ -163,6 +163,7 @@ $(TMTEST_COM): p3tmtest.c $(OUT_PKTH) $(OUT_VECH) $(INC_HDRS) ../../build/bios_a
 $(GPU_ASM): $(wildcard $(ROOT_DIR)/deps/lx-gpu-rtl/tools/*)
 	$(MAKE) -C $(ROOT_DIR)/deps/lx-gpu-rtl asm
 
+.PHONY: demo p3de tests
 demo: $(ABI) $(GPU_ASM)
 	$(MAKE) -C demo
 
