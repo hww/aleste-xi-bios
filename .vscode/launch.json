@@ -29,7 +29,7 @@
             "port": 2345,
             "modules": [
                 { "map": "build/aleste.map", "dir": "build", "base": "0x000000" },
-                { "map": "build/dos/lxdos.map", "dir": "build/dos", "base": "0xF00000" },
+                { "map": "build/dos/lxdos.map", "dbgJson": "build/dbg.json", "dir": "build/dos", "base": "0xF00000" },
                 { "map": "dos/p3de/P3LINES.map", "dir": "dos/p3de/p3lines.c.lis", "base": "0xF40000" }
             ],
             "dataSections": [
