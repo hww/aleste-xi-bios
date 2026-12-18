@@ -92,28 +92,30 @@ static inline uint8_t p3d_sys_call_direct(uint8_t shader_id, const void *args16)
 
 static uint8_t p3d_app_stack[512];
 static uint16_t p3d_saved_sp;
+static int (*p3d_entry_fn)(void);
 
-static uint16_t p3d_swap_sp(uint16_t new_sp) __z88dk_fastcall __naked {
-    (void)new_sp;
+static int p3d_trampoline(void) __naked {
     __asm
-        pop de
-        ld iy, 0
-        add iy, sp
-        ld sp, hl
-        push de
-        push iy
-        pop hl
+        ld (_p3d_saved_sp), sp
+        ld sp, _p3d_app_stack + 512
+        ld hl, @ret_addr
+        push hl
+        ld hl, (_p3d_entry_fn)
+        jp (hl)
+@ret_addr:
+        ld sp, (_p3d_saved_sp)
         ret
     __endasm;
 }
 
+#define P3D_RUN_MAIN__(fn) \
+    int main(void) { \
+        p3d_entry_fn = (fn); \
+        return p3d_trampoline(); \
+    }
 #define P3D_RUN_MAIN(fn) \
     int main(void) { \
-        int rc; \
-        p3d_saved_sp = p3d_swap_sp((uint16_t)(p3d_app_stack + sizeof(p3d_app_stack))); \
-        rc = fn(); \
-        p3d_swap_sp(p3d_saved_sp); \
-        return rc; \
+        return fn(); \
     }
-    
+
 #endif

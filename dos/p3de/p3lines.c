@@ -41,8 +41,6 @@ static const uint8_t ship_edges[18][3] = {
 
 static int16_t star_x[32], star_y[32], star_z[32];
 
-static uint8_t app_stack[512];
-static uint16_t saved_sp;
 
 static uint16_t swap_sp(uint16_t new_sp) __z88dk_fastcall __naked {
     (void)new_sp;
@@ -226,10 +224,4 @@ static int real_main(void) {
     return 0;
 }
 
-int main(void) {
-    int rc;
-    saved_sp = swap_sp((uint16_t)(app_stack + sizeof(app_stack)));
-    rc = real_main();
-    swap_sp(saved_sp);
-    return rc;
-}
+P3D_RUN_MAIN(real_main)

@@ -170,23 +170,43 @@ disp_status_impl:
     ret
 
 ; ---- display_pal_set(A = index, HL = 12-bit RGB value)
+; A  = индекс палитры (0..N)
+; HL = цвет в формате 12-bit RGB
 disp_pal_set_impl:
-    ld c, a
+    push af
+    push bc
+    push hl
+
+    ld c, a                     ; c = индекс
     in a, (MMU_PORT_MMIO_PAGE)
     push af
     ld a, MMIO_PAGE_PALETTE
     out (MMU_PORT_MMIO_PAGE), a
+
+    ; --- формат палитры: 12-bit (константа из ports_aleste.inc) ---
+    ld a, PALETTE_CTRL_MODE_12BIT
+    out (PALETTE_REG_CTRL), a
+
+    ; --- индекс ---
     ld a, c
     out (PALETTE_REG_INDEX), a
+
+    ; --- цвет: LO затем HI ---
     ld a, l
     out (PALETTE_REG_DATA_LO), a
     ld a, h
-    and 0x0F
+    and 0x0F                    ; 12-bit: старшие 4 бита
     out (PALETTE_REG_DATA_HI), a
+
     pop af
     out (MMU_PORT_MMIO_PAGE), a
+
+    pop hl
+    pop bc
+    pop af
     xor a
     ret
+
 
 ; ---- Top-half обработчик прерывания PIC линии 2 (VBlank) ----
 disp_vblank_isr:
@@ -349,14 +369,26 @@ disp_wait_vblank_ovl:
     xor a
     ret
 
-; ---- display_pal_load(A = first, C = count (0=256), HL = data ptr) ----
+; A  = первый индекс палитры
+; C  = количество записей
+; HL = указатель на массив цветов (по 2 байта: LO, HI)
 disp_pal_load_ovl:
-    ld e, a                     ; E = текущий индекс палитры
-    ld b, c                     ; B = счётчик (0 = 256)
+    push af
+    push bc
+    push de
+    push hl
+
+    ld e, a                     ; e = текущий индекс
+    ld b, c                     ; b = счётчик
+
     in a, (MMU_PORT_MMIO_PAGE)
     push af
     ld a, MMIO_PAGE_PALETTE
     out (MMU_PORT_MMIO_PAGE), a
+
+    ld a, PALETTE_CTRL_MODE_12BIT
+    out (PALETTE_REG_CTRL), a
+
 @pal_loop:
     ld a, e
     out (PALETTE_REG_INDEX), a
@@ -369,8 +401,14 @@ disp_pal_load_ovl:
     out (PALETTE_REG_DATA_HI), a
     inc e
     djnz @pal_loop
+
     pop af
     out (MMU_PORT_MMIO_PAGE), a
+
+    pop hl
+    pop de
+    pop bc
+    pop af
     xor a
     ret
 
