@@ -113,11 +113,17 @@ static int mod_find_sym_raw(const ModuleCtx *mod, const char *name, const char *
 
 static void resolve_mod_src_path(char *dst, size_t cap, const char *raw, const char *dir_path) {
     if (dir_path && dir_path[0] && !strchr(raw, '/') && !strchr(raw, '\\')) {
+        char base_dir[512];
+        snprintf(base_dir, sizeof(base_dir), "%s", dir_path);
+        if (ends_with(base_dir, ".lis")) {
+            char *sl = strrchr(base_dir, '/');
+            if (sl) *sl = 0;
+        }
         char cand[512];
-        snprintf(cand, sizeof(cand), "%s/%s", dir_path, raw);
+        snprintf(cand, sizeof(cand), "%s/%s", base_dir, raw);
         if (access(cand, F_OK) == 0) { norm_rel_path(dst, cap, cand); return; }
-        if (strncmp(dir_path, "build/", 6) == 0) {
-            snprintf(cand, sizeof(cand), "%s/%s", dir_path + 6, raw);
+        if (strncmp(base_dir, "build/", 6) == 0) {
+            snprintf(cand, sizeof(cand), "%s/%s", base_dir + 6, raw);
             if (access(cand, F_OK) == 0) { norm_rel_path(dst, cap, cand); return; }
         }
     }
