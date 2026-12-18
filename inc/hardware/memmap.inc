@@ -38,4 +38,18 @@ defc MM_OVL_PAGE      = ((MM_OVL_SEG >> 2) | 0xC0)      ; 0xEC (EC0000h)
 defc MM_GFX8_SEG0     = MM_GFX8_SEG                     ; 0xE8..0xEB (FA0000h)
 defc MM_GFX8_SEG1     = MM_GFX8_SEG + 4                 ; 0xEC..0xEF (FB0000h)
 
-defc MM_STACK_TOP     = 0xCA40
+; DOS_TOP: C000h-CA3Fh of window 3 (kernel segment 03h, physical C0C000h).
+; Window 3 is the only window that stays put while drivers and overlays remap
+; windows 1 and 2, so the stacks of LX-DOS and of its programs live here, in
+; three parts that must not overlap:
+;   C000h-C59Fh  stack of the .COM program (0006h says C5A0h; crt0 sets SP there)
+;   C5A0h-C63Fh  CP/M entry points: JP BDOS, BIOS table (+3), BIOS entries (+40h)
+;   C640h-CA3Fh  stack of LX-DOS (also the one BDOS calls run on)
+; Section DOS_TOP (bios/dosgate.asm) reserves the whole range in the ROM, so
+; mkrom stops the build if anything else is linked there.
+defc MM_DOS_TOP       = 0xC000            ; start of DOS_TOP
+defc MM_TPA_END       = 0xC000            ; end of the TPA banks D0h-D2h (a .COM fits below)
+defc MM_TPA_TOP       = 0xC5A0            ; 0006h: BDOS entry, top of the program's stack
+defc MM_CPM_SIZE      = 0x00A0            ; CP/M entry points at MM_TPA_TOP
+defc MM_STACK_LOW     = MM_TPA_TOP + MM_CPM_SIZE    ; 0xC640: bottom of the LX-DOS stack
+defc MM_STACK_TOP     = 0xCA40            ; top of the LX-DOS stack = end of DOS_TOP

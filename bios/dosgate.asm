@@ -9,18 +9,26 @@
 ; La ventana 3 es la unica comun, asi que aqui (DRV_CODE) estan las puertas:
 ;
 ;   __dos_exec        (desde el LX-DOS) pone el mapa del programa y salta a
-;                     0100h con SP = BF00h y 0000h en la pila. Vuelve cuando
-;                     el programa acaba (JP 0, RET a 0000h o BDOS 0).
-;   __dos_bdos_gate   CALL 5 -> JP BF00h -> aqui. Guarda C y DE, pone el mapa
+;                     0100h con SP = MM_TPA_TOP (C5A0h) y 0000h en la pila.
+;                     Vuelve cuando el programa acaba (JP 0, RET a 0000h o
+;                     BDOS 0).
+;   __dos_bdos_gate   CALL 5 -> JP C5A0h -> aqui. Guarda C y DE, pone el mapa
 ;                     del LX-DOS y llama a la rutina que este haya dejado en
 ;                     __dos_bdos_vec (con la pila del LX-DOS); vuelve con
 ;                     HL, A = L y B = H, como CP/M.
-;   __dos_bios_gate   la tabla del BIOS de CP/M (BF03h) llega aqui con A = n
+;   __dos_bios_gate   la tabla del BIOS de CP/M (C5A3h) llega aqui con A = n
 ;                     de funcion y C = caracter; llama a __dos_bios_vec.
 ;   __dos_isr_gate    IM 1 con el programa en marcha (su 0038h salta aqui):
 ;                     pone el mapa del LX-DOS, despacha la interrupcion y
 ;                     vuelve a dejar el mapa como estaba.
 ;   __dos_wboot_gate  0000h del programa: vuelve al LX-DOS (tras __dos_exec).
+;
+; Pilas y puntos de entrada de CP/M: en DOS_TOP (C000h-CA3Fh de la ventana 3,
+; memmap.inc), la unica ventana que no cambia cuando los drivers y overlays
+; cambian las ventanas 1 y 2. Tres partes que no se pisan:
+;   C000h-C59Fh  pila del programa (0006h = C5A0h)
+;   C5A0h-C63Fh  JP BDOS, tabla del BIOS y sus entradas (las escribe bdos.c)
+;   C640h-CA3Fh  pila del LX-DOS; las llamadas al BDOS van en ella (exec_sp)
 ; =============================================================================
 
 module dosgate
@@ -40,6 +48,13 @@ EXTERN _ctrl_c_pressed
 PUBLIC __dos_exec, __dos_bdos_gate, __dos_bios_gate, __dos_isr_gate, __dos_wboot_gate
 PUBLIC __dos_bdos_vec, __dos_bios_vec, __dos_reg_c, __dos_reg_de, __dos_reg_a
 PUBLIC __dos_xret, __dos_ret_a, __dos_ret_bc, __dos_ret_de, __dos_ret_hl, __dos_reg_hl, __dos_reg_b, __dos_reg_hl_b
+
+; DOS_TOP reservado en la ROM: mkrom para la compilacion si algo mas cae aqui.
+; E5h para ver hasta donde han llegado las pilas.
+SECTION DOS_TOP
+PUBLIC __dos_top
+__dos_top:
+    defs MM_STACK_TOP - MM_DOS_TOP, 0xE5
 
 SECTION DRV_CODE
 
@@ -66,8 +81,8 @@ __dos_exec:
     ld a, TPA_BANK2
     out (0xEE), a
                                 ; (la pila del LX-DOS deja de verse: sin pila aqui)
-    ld sp, MM_STACK_TOP
-    ld hl, 0
+    ld sp, MM_TPA_TOP           ; pila del programa, debajo de las entradas de CP/M
+    ld hl, 0                    ; (la del LX-DOS, con exec_sp, esta encima: no se pisan)
     push hl                     ; RET del programa = 0000h = vuelta al LX-DOS
     ei
     jp 0x0100

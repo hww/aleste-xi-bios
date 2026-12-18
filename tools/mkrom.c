@@ -44,6 +44,7 @@ typedef struct {
 static Section SECTIONS[] = {
     { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0x0000, 0x0200  },
     { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0x0200, 0xC000  },
+    { "DOS_TOP",    "DOS_TOP",        "_DOS_TOP.bin",        0xC000, 0xCA40  },
     { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0xC000, 0xE900  },
     { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0xF000, 0xFC00  },
     { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },

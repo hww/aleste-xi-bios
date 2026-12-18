@@ -5,7 +5,7 @@
 
 #define CRT_WINDOW_SIZE  0x0100      // 256 байт под crt0_dos (0x0000..0x00FF)
 #define MAX_FILE_SIZE    45056       // 44 КБ максимум для загрузчика ROM
-#define MAX_RAM_END      0xBC00      // Порог ОЗУ (1 КБ стека ниже 0xC000)
+#define MAX_RAM_END      0xC000      // fin de la ventana 2: la pila del LX-DOS va en DOS_TOP (ventana 3, memmap.inc)
 
 static int find_map_symbol(const char *map_path, const char *sym_name, uint32_t *out_addr) {
     FILE *f = fopen(map_path, "r");
@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
                "CODE+DATA", bss_start - 1, payload_size, MAX_FILE_SIZE - CRT_WINDOW_SIZE, free_disk / 1024.0);
     }
 
-    // 3. Проверка BSS + порога стека 0xBC00
+    // 3. Проверка BSS (до 0xC000; стек в DOS_TOP)
     if (bss_end > MAX_RAM_END) {
         has_error = 1;
         uint32_t over = bss_end - MAX_RAM_END;

@@ -19,4 +19,12 @@
 #define MM_GFX8_PAGE1    0xFB           /* 8-bit screen, back */
 #define MM_GFX8_PHYS     0xFA0000UL
 
+/* DOS_TOP, C000h-CA3Fh of window 3 (kernel segment 03h): see memmap.inc */
+#define MM_DOS_TOP       0xC000U        /* start of DOS_TOP */
+#define MM_TPA_END       0xC000U        /* end of the TPA banks D0h-D2h */
+#define MM_TPA_TOP       0xC5A0U        /* 0006h: BDOS entry, top of the program's stack */
+#define MM_CPM_SIZE      0x00A0U        /* CP/M entry points at MM_TPA_TOP */
+#define MM_STACK_LOW     (MM_TPA_TOP + MM_CPM_SIZE)   /* bottom of the LX-DOS stack */
+#define MM_STACK_TOP     0xCA40U        /* top of the LX-DOS stack */
+
 #endif
