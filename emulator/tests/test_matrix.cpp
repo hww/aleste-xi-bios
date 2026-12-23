@@ -8,7 +8,7 @@ namespace lx {
 }
 int main() {
     static lx::Machine m;
-    m.pwrite(0xF1, 8);                                  // pagina MMIO 8 (supervisor tras el reset)
+    m.pwrite(0xEA, 8);                                  // pagina MMIO 8 del supervisor (EAh, MMU v4a)
     int fails = 0, n = 0;
     for (auto& k : lx::kbd_matrix_keys) {
         m.key_event(k.code, true, k.ext);

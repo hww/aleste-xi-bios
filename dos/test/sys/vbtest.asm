@@ -9,16 +9,16 @@ BDOS    equ 5
         ld c, 9
         call BDOS
         di
-        in a, (0F1h)
+        in a, (0EAh)
         ld (sv_page), a
         xor a
-        out (0F1h), a
+        out (0EAh), a
         in a, (09h)             ; ENABLE_L
         ld (sv_mask), a
         ld a, 22h               ; ENABLE, linea 2
         out (00h), a
         ld a, (sv_page)
-        out (0F1h), a
+        out (0EAh), a
         ei
         ld b, 10
 dots:   push bc
@@ -37,7 +37,7 @@ w2:     dec bc
         djnz dots
         di
         xor a
-        out (0F1h), a
+        out (0EAh), a
         ld a, (sv_mask)
         and 04h
         jr nz, keep             ; ya estaba habilitada
@@ -45,7 +45,7 @@ w2:     dec bc
         out (00h), a
 keep:
         ld a, (sv_page)
-        out (0F1h), a
+        out (0EAh), a
         ei
         ld de, m_ok
         ld c, 9

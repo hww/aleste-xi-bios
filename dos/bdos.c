@@ -295,20 +295,21 @@ static uint16_t xret(uint8_t a, uint16_t bc, uint16_t de, uint16_t hl) {
     return hl;
 }
 
-/* ---- reloj MC146818 en modo nativo: FF0060 indice, FF0061 dato */
+/* ---- reloj MC146818 en modo nativo: FF0060 indice, FF0061 dato
+   (EAh: pagina MMIO del supervisor, MMU v4a; antes F1h) */
 static uint8_t rtc_rd(uint8_t reg) __z88dk_fastcall __naked {
     reg;
     __asm
-        in a, (0xF1)
+        in a, (0xEA)
         ld h, a
         xor a
-        out (0xF1), a           ; pagina MMIO 0
+        out (0xEA), a           ; pagina MMIO 0
         ld a, l
         out (0x60), a
         in a, (0x61)
         ld l, a
         ld a, h
-        out (0xF1), a
+        out (0xEA), a
         ret
     __endasm;
 }
@@ -318,17 +319,17 @@ static void rtc_wr(uint8_t reg, uint8_t v) __naked {
     __asm
         ld hl, #2
         add hl, sp
-        in a, (0xF1)
+        in a, (0xEA)
         ld b, a
         xor a
-        out (0xF1), a
+        out (0xEA), a
         ld a, (hl)
         out (0x60), a
         inc hl
         ld a, (hl)
         out (0x61), a
         ld a, b
-        out (0xF1), a
+        out (0xEA), a
         ret
     __endasm;
 }

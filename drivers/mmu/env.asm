@@ -15,16 +15,18 @@ include "../../inc/bios/errors.inc"
 defc ENV_ENABLE_PLANNED = 0
 
 defc PORT_SYS_MODE          = 0xF0
+defc PORT_EXIT              = 0xF1   ; MMU v4a: OUT (F1h),A arms the exit (and holds)
 defc PORT_SYSCALL           = 0xF2
 
-defc SYS_MODE_USER_RET      = 0x06   ; native, traps; bit 0 = 0: arm the exit (and hold)
-defc SYS_MODE_SUPER         = 0x07   ; the same in supervisor; bit 3 = 0: no hold
+defc SYS_MODE_SUPER         = 0x07   ; native, traps; bit 3 = 0: no hold (bit 0 is read-only, v4a)
+defc SYS_MODE_USER          = 0x0E   ; native, traps, ports unlocked; bit 3 = 1: keep the hold
+                                     ; (the first enter_user turns the traps on: 13h after reset)
 defc USER_SLOT_ALL_S3       = 0xFF
 ; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
 defc PORT_WIN               = 0xED   ; SUPER_MAPPER_1: the kernel's window onto user memory
 defc PORT_UBANK0            = 0xFC   ; USER_MAPPER_0..3
-defc PORT_GATE_LO           = 0xE8
-defc PORT_GATE_HI           = 0xE9
+defc PORT_GATE_LO           = 0xE2   ; MMU v4a (v3: E8h-E9h)
+defc PORT_GATE_HI           = 0xE3
 defc ENV_GATE               = 0xFFFB ; in user memory: OUT (F2h),A (2 bytes, by enter_user);
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
@@ -269,8 +271,8 @@ env_cur_id_impl:
 ; function says so. BC, DE and HL are not kept; IX, IY and the alternate
 ; registers are. The user's interrupt state is kept (no DI, no EI).
 ;
-; The way back arms the exit (OUT (F0h),A with bit 0 = 0, which also holds
-; the interrupts) and the MMU leaves on the M1 of the final RET, whose
+; The way back arms the exit (OUT (F1h),A, which also holds the interrupts;
+; before MMU v4a, OUT (F0h),A with bit 0 = 0) and the MMU leaves on the M1 of the final RET, whose
 ; return address is read from the user's stack with the user's map.
 ; -------------------------------------------------------------------
 env_syscall_impl:
@@ -299,8 +301,7 @@ env_syscall_impl:
     push af
     ld a, (env_sv_bank)
     out (PORT_WIN), a
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    out (PORT_EXIT), a          ; arm the exit and hold the interrupts (any A)
     ld a, 1
     ld (env_ctx), a
     pop af
@@ -373,8 +374,9 @@ env_enter_user_impl:
     ld (0x0039), hl
     call apply_cur_env_hw_map   ; the user's set
     ld sp, (env_usp)
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    out (PORT_EXIT), a          ; arm the exit and hold the interrupts (any A)
+    ld a, SYS_MODE_USER         ; then traps on, keeping the hold (v4a: the
+    out (PORT_SYS_MODE), a      ; arming is F1h, so F0h no longer sets them)
     ld a, 1
     ld (env_ctx), a
     bit 2, (ix + ENV_OFF_IFF)
@@ -448,8 +450,7 @@ env_isr:
     pop hl
     call env_isr_sys            ; EI + RETI back here
     push af
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    out (PORT_EXIT), a          ; arm the exit and hold the interrupts (any A)
     ld a, 1
     ld (env_ctx), a
     pop af

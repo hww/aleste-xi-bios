@@ -119,7 +119,8 @@ extern "C" {
 // ==============================================================================
 
 #define PORT_GLOBAL_CTRL   0xF0
-#define PORT_MMIO_PAGE     0xF1
+#define PORT_MMIO_PAGE     0xEA    /* MMU v4a: supervisor's MMIO page (before, F1h); FAh = user's */
+#define PORT_EXIT_STATUS   0xF1    /* MMU v4a: OUT arms the exit, IN = status */
 #define PORT_SYSCALL       0xF2
 #define PORT_CLOCK_CTRL    0xF3
 #define PORT_SUPER_SLOT    0xEB    /* SLOT_SUPER (mapper v3) */

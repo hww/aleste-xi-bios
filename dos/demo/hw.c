@@ -3,8 +3,8 @@
 #include <stdint.h>
 #include "hw.h"
 
-__sfr __at 0xF1 io_page;
-__sfr __at 0xFA io_super_slot;
+__sfr __at 0xEA io_page;            /* MMU v4a: MMIO page of the supervisor (before, F1h) */
+__sfr __at 0xEB io_super_slot;       /* SLOT_SUPER (mapper v3; before it was FAh) */
 /* pagina 0: PIC v2 */
 __sfr __at 0x00 io_pic_cmd;
 __sfr __at 0x03 io_pic_pend;        /* PENDING_L */
@@ -72,7 +72,7 @@ uint32_t phys(const void* p) {
     uint16_t a = (uint16_t)p;
     uint8_t win = (uint8_t)(a >> 14);
     uint8_t slot = (uint8_t)(io_super_slot >> (win * 2)) & 3;
-    uint8_t bank = port_in((uint8_t)(0xE0 + slot * 4 + win));
+    uint8_t bank = port_in((uint8_t)(0xEC + win));          /* SUPER_MAPPER_0..3 (mapper v3) */
     return ((uint32_t)slot << 22) | ((uint32_t)bank << 14) | (a & 0x3FFF);
 }
 

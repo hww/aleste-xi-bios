@@ -447,7 +447,7 @@ static void jump_520ex(void) __naked {
         ; CRTC 12h-15h a 0 (puertos 20h/21h de la pagina MMIO 2) y control y
         ; modificador de la paleta (05h y 06h) a 0
         ld a, #2
-        out (0xF1), a
+        out (0xEA), a           ; MMU v4a: MMIO page of the supervisor
         ld b, #0x12
     j520_crtc:
         ld a, b

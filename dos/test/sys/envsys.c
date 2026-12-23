@@ -105,25 +105,25 @@ static void t_run(void) {
     memset((void *)0x7800, 0xEE, 10);
     set_page(1, prev);
     for (i = 0; i < 4; i++) bank0[i] = inp(0xEC + i);
-    gate0 = inp(0xE8) | (inp(0xE9) << 8);
+    gate0 = inp(0xE2) | (inp(0xE3) << 8);
     vec0 = *(volatile uint16_t *)0x0039;
     irq0 = _env_uirq;
     /* the VBlank line of the PIC on, so that interrupts come often (as
        SYSTEST with VBLANK = 1); LX-DOS only has the keyboard line on */
-    mmio = inp(0xF1);
-    outp(0xF1, 0);
+    mmio = inp(0xEA);
+    outp(0xEA, 0);
     vbl = inp(0x09) & 0x04;
     outp(0x00, 0x22);
-    outp(0xF1, mmio);
+    outp(0xEA, mmio);
     r_h = 0x01; r_l = 0x00;
     ex_cy = abi_call(A_ENTER);
     ex_a = r_a;
-    outp(0xF1, 0);
+    outp(0xEA, 0);
     if (!vbl) outp(0x00, 0x32);
-    outp(0xF1, mmio);
+    outp(0xEA, mmio);
     iff1 = iff_on();
     for (i = 0; i < 4; i++) bank1[i] = inp(0xEC + i);
-    gate1 = inp(0xE8) | (inp(0xE9) << 8);
+    gate1 = inp(0xE2) | (inp(0xE3) << 8);
     vec1 = *(volatile uint16_t *)0x0039;
     irq1 = _env_uirq;
     free1 = free_segs();

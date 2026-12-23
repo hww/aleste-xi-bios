@@ -11,7 +11,7 @@
 
 module int_lx
 
-defc PORT_MMIO_PAGE = 0xF1
+defc PORT_MMIO_PAGE = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc PIC_PAGE       = 0
 defc PIC_COMMAND    = 0x00
 defc PIC_CLAIM      = 0x01

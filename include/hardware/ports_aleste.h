@@ -21,14 +21,19 @@ extern "C" {
 
 // Главные порты управления MMU
 #define MMU_PORT_CTRL          0xF0U    // Регистр управления режимами
-#define MMU_PORT_MMIO_PAGE     0xF1U    // Выбор страницы MMIO
+#define MMU_PORT_MMIO_PAGE     0xEAU    // MMU v4a: MMIO page of the supervisor (before, F1h)
+#define MMU_PORT_USER_MMIO_PAGE 0xFAU   // MMU v4a: MMIO page of the user
+#define MMU_PORT_EXIT          0xF1U    // MMU v4a: EXIT_STATUS (OUT arms the exit; IN: b0 super, b1 armed, b2 prev_super)
+#define MMU_PORT_VERSION       0xE7U    // MMU v4a: MMU_VERSION, read-only (04h)
 #define MMU_PORT_SYSCALL       0xF2U    // Системный вызов
 #define MMU_PORT_CLOCK_CTRL    0xF3U    // Управление частотой CPU
 // Mapper v3 (hww, 9-12-2026): one set per mode, A4 picks the set.
+// MMU v4a (23-12-2026): GATE at E2h-E3h, one MMIO page per mode (EAh/FAh),
+// EXIT_STATUS at F1h, bit 0 of F0h read-only, E8h-E9h/F8h-F9h read 00h (v4b).
 // The BIOS runs in supervisor mode, so MMU_PORT_BANK_n is ITS set (ECh-EFh);
 // the user's set is MMU_PORT_USER_BANK_n (FCh-FFh).
-#define MMU_PORT_GATE_LO       0xE8U    // GATE: OUT (F2h),A only counts from here
-#define MMU_PORT_GATE_HI       0xE9U    // (0000h: from anywhere)
+#define MMU_PORT_GATE_LO       0xE2U    // GATE: OUT (F2h),A only counts from here
+#define MMU_PORT_GATE_HI       0xE3U    // (0000h: from anywhere)
 #define MMU_PORT_SUPER_SLOT    0xEBU    // SLOT_SUPER
 #define MMU_PORT_BANK_0        0xECU    // SUPER_MAPPER_0 (0000-3FFF)
 #define MMU_PORT_BANK_1        0xEDU    // SUPER_MAPPER_1 (4000-7FFF)

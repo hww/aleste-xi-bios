@@ -73,7 +73,7 @@ bool Machine::load_rom520(const std::string& path) {
 }
 
 void Machine::reset() {
-    mmu_control = 0x13; mmu_page = 0; mmu_clock = 2;
+    mmu_control = 0x13; mmu_page_s = 0; mmu_page_u = 0; mmu_clock = 2; prev_super = false;
     slot_super = 0xFF; slot_user = 0xFF;
     for (int i = 0; i < 4; i++) bank[i] = bank[4 + i] = (uint8_t)i;   // C00000h
     mmu_gate = 0; last_m1 = 0; int_ack = false;
@@ -126,15 +126,16 @@ uint8_t Machine::mread(uint16_t addr, int m1) {
     // igual. Un salto del usuario a 0038h no es una interrupcion.
     if (m1) {
         if (!supervisor && (int_ack || ((mmu_control & 0x04) && addr == 0x0066))) {
-            supervisor = true; exit_pending = false;
-        }
+            supervisor = true; exit_pending = false; prev_super = false;
+        } else if (supervisor && addr == 0x0066)
+            prev_super = true;                          // v4a: NMI ya en supervisor
         int_ack = false;
         last_m1 = addr;
     }
     uint32_t p = translate(addr);
     uint8_t v = p >= 0xFF0000 ? 0xFF : mem[p];          // MMIO no se ve como memoria
-    // Salida del supervisor en el RET (propuesta de hww): OUT (F0h) con el bit
-    // 0 a 0 solo la arma; sale en el M1 que lee un C9. Ese codigo de operacion
+    // Salida del supervisor en el RET (propuesta de hww): OUT (F1h),A (v4a;
+    // antes OUT (F0h) con el bit 0 a 0) solo la arma; sale en el M1 que lee un C9. Ese codigo de operacion
     // se ha leido con el mapa del supervisor; la pila del RET (la vuelta), ya
     // con el del usuario. Entre el OUT y el RET, interrupciones desactivadas.
     if (m1 && supervisor && exit_pending && v == 0xC9) { supervisor = false; exit_pending = false; int_hold = false; }
@@ -149,11 +150,15 @@ void Machine::mwrite(uint16_t addr, uint8_t v) {
 
 uint8_t Machine::mmu_read(uint8_t r, uint16_t) {
     switch (r) {
-    case 0xF0: return (mmu_control & ~0x08) | (int_hold ? 0x08 : 0);   // bit 3: el bloqueo
-    case 0xF1: return mmu_page;
+    case 0xF0: return (mmu_control & ~0x09) | (int_hold ? 0x08 : 0) | (supervisor ? 1 : 0);   // bit 3: el bloqueo; bit 0: el modo
+    case 0xF1: return (supervisor ? 1 : 0) | (exit_pending ? 2 : 0) | (prev_super ? 4 : 0);    // EXIT_STATUS (v4a)
     case 0xF3: return mmu_clock;
-    case 0xE8: return mmu_gate & 0xFF;
-    case 0xE9: return mmu_gate >> 8;
+    case 0xE2: return mmu_gate & 0xFF;
+    case 0xE3: return mmu_gate >> 8;
+    case 0xE7: return 0x04;                             // MMU_VERSION (v4a)
+    case 0xEA: return mmu_page_s;
+    case 0xFA: return mmu_page_u;
+    case 0xE8: case 0xE9: case 0xF8: case 0xF9: return 0x00;   // v4b
     case 0xEB: return slot_super;
     case 0xEC: case 0xED: case 0xEE: case 0xEF: return bank[r & 3];
     case 0xFB: return slot_user;
@@ -165,17 +170,22 @@ uint8_t Machine::mmu_read(uint8_t r, uint16_t) {
 void Machine::mmu_write(uint8_t r, uint8_t v) {
     switch (r) {
     case 0xF0:
-        mmu_control = v;
-        if (!(v & 1)) {
-            if (supervisor) exit_pending = true;          // arma la salida (sale en el RET)
-            int_hold = (v & 0x02) != 0;                   // bloqueo hasta el RET (no al pasar a legacy)
+        mmu_control = v;                                  // el bit 0 no cuenta (v4a)
+        if (!(v & 0x02)) {
+            if (supervisor) exit_pending = true;          // al legacy: sale en el M1 siguiente
+            int_hold = false;
         } else
             int_hold = (v & 0x08) != 0;                   // el nucleo lo quita con el bit 3 a 0
         break;
-    case 0xF1: mmu_page = v & 0x7F; break;
+    case 0xF1:                                            // v4a: arma la salida (sale en el RET)
+        if (supervisor) exit_pending = true;
+        int_hold = true;                                  // bloqueo hasta el RET
+        break;
     case 0xF3: mmu_clock = v; break;
-    case 0xE8: mmu_gate = (mmu_gate & 0xFF00) | v; break;
-    case 0xE9: mmu_gate = (mmu_gate & 0x00FF) | (v << 8); break;
+    case 0xE2: mmu_gate = (mmu_gate & 0xFF00) | v; break;
+    case 0xE3: mmu_gate = (mmu_gate & 0x00FF) | (v << 8); break;
+    case 0xEA: mmu_page_s = v & 0x7F; break;
+    case 0xFA: mmu_page_u = v & 0x7F; break;
     case 0xEB: slot_super = v; break;
     case 0xEC: case 0xED: case 0xEE: case 0xEF: bank[r & 3] = v; break;
     case 0xFB: slot_user = v; break;
@@ -190,7 +200,7 @@ uint8_t Machine::pread(uint16_t port) {
     if (p >= 0xF4 && p <= 0xF7) return tmr_read(p);     // temporizador: tambien con el bloqueo
     if (p >= 0xE0) return mmu_read(p, port);            // la MMU se lee tambien con el bloqueo (sin efectos)
     if (!supervisor && (mmu_control & 0x10)) return 0xFF;
-    if (p < 0x80) return mmio_read(0xFF0000 + mmu_page * 128 + p);
+    if (p < 0x80) return mmio_read(0xFF0000 + mmio_pg() * 128 + p);
     if (p >= 0xE0) return mmu_read(p, port);
     return 0xFF;
 }
@@ -202,12 +212,12 @@ void Machine::pwrite(uint16_t port, uint8_t v) {
     // mmu_native.sv (OUT (F2h),A entra al supervisor aunque esten bloqueados)
     // Solo desde el OUT que esta en GATE (GATE = 0: desde cualquier sitio).
     if (p == 0xF2) {
-        if (!supervisor && (mmu_gate == 0 || last_m1 == mmu_gate)) { int_hold = true; supervisor = true; exit_pending = false; }
+        if (!supervisor && (mmu_gate == 0 || last_m1 == mmu_gate)) { int_hold = true; supervisor = true; exit_pending = false; prev_super = false; }
         return;
     }
     if (p >= 0xF4 && p <= 0xF7) { tmr_write(p, v); return; }   // solo el supervisor
     if (!supervisor && (mmu_control & 0x10)) return;
-    if (p < 0x80) mmio_write(0xFF0000 + mmu_page * 128 + p, v);
+    if (p < 0x80) mmio_write(0xFF0000 + mmio_pg() * 128 + p, v);
     else if (p >= 0xE0) mmu_write(p, v);
 }
 
@@ -715,6 +725,7 @@ int Machine::step() {
         if (pic_eligible() && !int_hold && !tmr_window && z80ex_int_possible(cpu)) {
             t = z80ex_int(cpu);
             if (t > 0 && !supervisor && (mmu_control & 0x04)) int_ack = true;   // el vector, ya en supervisor
+            if (t > 0 && supervisor) prev_super = true;                       // v4a: interrupcion ya en supervisor
         }
         else t = z80ex_step(cpu);
         if (t <= 0) t = 4;

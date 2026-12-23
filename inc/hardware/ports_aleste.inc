@@ -12,14 +12,20 @@
 
 ; Главные порты управления MMU
 MMU_PORT_CTRL           equ 0xF0    ; Регистр управления режимами
-MMU_PORT_MMIO_PAGE      equ 0xF1    ; Выбор страницы MMIO
+MMU_PORT_MMIO_PAGE      equ 0xEA    ; MMU v4a: MMIO page of the supervisor (the BIOS's; before, F1h)
+MMU_PORT_USER_MMIO_PAGE equ 0xFA    ; MMU v4a: MMIO page of the user
+MMU_PORT_EXIT           equ 0xF1    ; MMU v4a: EXIT_STATUS: OUT arms the exit (and holds the interrupts);
+                                    ; IN: b0 supervisor, b1 exit armed, b2 prev_super
+MMU_PORT_VERSION        equ 0xE7    ; MMU v4a: MMU_VERSION, read-only (04h)
 MMU_PORT_SYSCALL        equ 0xF2    ; Системный вызов
 MMU_PORT_CLOCK_CTRL     equ 0xF3    ; Управление частотой CPU
 ; Mapper v3 (hww, 9-12-2026): one set per mode, A4 picks the set.
+; MMU v4a (23-12-2026): GATE at E2h-E3h, one MMIO page per mode (EAh/FAh),
+; EXIT_STATUS at F1h, bit 0 of F0h read-only, E8h-E9h/F8h-F9h read 00h (v4b).
 ; The BIOS runs in supervisor mode, so MMU_PORT_BANK_n is ITS set (ECh-EFh);
 ; the user's set is MMU_PORT_USER_BANK_n (FCh-FFh).
-MMU_PORT_GATE_LO        equ 0xE8    ; GATE: OUT (F2h),A only counts from here
-MMU_PORT_GATE_HI        equ 0xE9    ; (0000h: from anywhere)
+MMU_PORT_GATE_LO        equ 0xE2    ; GATE: OUT (F2h),A only counts from here
+MMU_PORT_GATE_HI        equ 0xE3    ; (0000h: from anywhere)
 MMU_PORT_SUPER_SLOT     equ 0xEB    ; SLOT_SUPER
 MMU_PORT_BANK_0         equ 0xEC    ; SUPER_MAPPER_0 (0000-3FFF)
 MMU_PORT_BANK_1         equ 0xED    ; SUPER_MAPPER_1 (4000-7FFF)
@@ -33,7 +39,7 @@ MMU_PORT_USER_BANK_3    equ 0xFF
 
 ; ==================== ЗНАЧЕНИЯ ДЛЯ MMU_PORT_CTRL ====================
 
-MMU_CTRL_SUPERVISOR_BIT equ 0x01    ; Бит 0: режим супервизора (1=вкл)
+MMU_CTRL_SUPERVISOR_BIT equ 0x01    ; Бит 0: режим супервизора (1=вкл); v4a: read-only
 MMU_CTRL_NATIVE_BIT     equ 0x02    ; Бит 1: нативный режим (1=вкл)
 MMU_CTRL_TRAP_BIT       equ 0x04    ; Бит 2: захват прерываний (1=вкл)
 MMU_CTRL_USER_LOCK_BIT  equ 0x10    ; Бит 4: блокировка MMIO в User режиме

@@ -13,7 +13,7 @@
 
 module fdc_765
 
-defc PORT_MMIO_PAGE = 0xF1
+defc PORT_MMIO_PAGE = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc FDC_PAGE       = 9
 defc FDC_MSR        = 0x00
 defc FDC_DATA       = 0x01

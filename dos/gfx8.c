@@ -7,7 +7,7 @@
 
 /* Puertos: pagina MMIO 2 = paleta (00-06) y CRTC (20/21). Las interrupciones
    guardan y restauran la pagina, asi que basta con elegirla antes. */
-__sfr __at 0xF1 io_page;
+__sfr __at 0xEA io_page;            /* MMU v4a: MMIO page of the supervisor (before, F1h) */
 __sfr __at 0x00 io_pal_idx;
 __sfr __at 0x01 io_pal_lo;
 __sfr __at 0x02 io_pal_hi;
