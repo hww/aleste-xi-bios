@@ -134,7 +134,8 @@ MMIO_PPI_CTRL      equ 0xFFF700    ; F7XXh
 
 ; Регистры Native Mode (порты F0-FF)
 PORT_GLOBAL_CTRL   equ 0xF0        ; Главный регистр управления
-PORT_MMIO_PAGE     equ 0xF1        ; Выбор страницы MMIO
+PORT_MMIO_PAGE     equ 0xEA        ; MMU v4a: MMIO page of the supervisor (before, F1h)
+PORT_EXIT_STATUS   equ 0xF1        ; MMU v4a: OUT arms the exit, IN = status
 PORT_SYSCALL       equ 0xF2        ; Системный вызов
 PORT_CLOCK_CTRL    equ 0xF3        ; Управление частотой CPU
 PORT_SUPER_SLOT    equ 0xEB        ; SLOT_SUPER (mapper v3)

@@ -92,7 +92,7 @@ public:
     // estado de la MMU para el depurador
     bool     is_supervisor() const { return supervisor; }
     uint8_t  mmu_ctrl() const { return mmu_control; }
-    uint8_t  mmio_pg() const { return mmu_page; }
+    uint8_t  mmio_pg() const { return supervisor ? mmu_page_s : mmu_page_u; }   // la del modo en curso (v4a)
     uint8_t  super_slots() const { return slot_super; }
     uint8_t  user_slots() const { return slot_user; }
     const uint8_t* banks() const { return bank; }      // [0..3] supervisor, [4..7] user (mapper v3)
@@ -109,10 +109,16 @@ public:
 
 private:
     // ---- MMU nativa
-    uint8_t mmu_control = 0x13, mmu_page = 0, mmu_clock = 2;
+    uint8_t mmu_control = 0x13, mmu_clock = 2;
+    // MMU v4a (hww, 23-12-2026), como mmu_native.sv: una pagina MMIO por modo
+    // (EAh supervisor, FAh usuario), GATE en E2h-E3h, MMU_VERSION en E7h,
+    // F1h = EXIT_STATUS (escribir arma la salida; leer: supervisor, salida
+    // armada, prev_super), bit 0 de F0h de solo lectura, E8h-E9h/F8h-F9h = 00h.
+    uint8_t mmu_page_s = 0, mmu_page_u = 0;
+    bool    prev_super = false;   // F1h bit 2: la ultima entrada llego ya en supervisor
     uint8_t slot_super = 0xFF, slot_user = 0xFF;
     // Mapper v3 (hww, 9-12-2026), como mmu_native.sv: un juego por modo.
-    // EBh/ECh-EFh supervisor, FBh/FCh-FFh usuario, GATE en E8h-E9h.
+    // EBh/ECh-EFh supervisor, FBh/FCh-FFh usuario, GATE en E2h-E3h (v4a).
     uint8_t bank[8] = {};         // [0..3] supervisor, [4..7] usuario
     uint16_t mmu_gate = 0, last_m1 = 0;
     bool    int_ack = false;      // INTA en modo usuario: el M1 del vector, ya en supervisor

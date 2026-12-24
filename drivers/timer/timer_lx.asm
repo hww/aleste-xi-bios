@@ -17,7 +17,7 @@
 
 module timer_lx
 
-defc PORT_MMIO_PAGE = 0xF1
+defc PORT_MMIO_PAGE = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc TMR_LO         = 0xF4          ; R: instantanea (bajo) / W: COMPARE bajo
 defc TMR_HI         = 0xF5          ; R: instantanea (alto) / W: COMPARE alto y arma
 defc TMR_CTRL       = 0xF6          ; R: FIRED DUE WINDOW ARMED ENABLE / W: ENABLE

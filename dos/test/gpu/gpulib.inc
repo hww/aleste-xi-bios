@@ -8,7 +8,7 @@
 ; Registros de la GPU (pagina MMIO 3): 0-2 GPU_ADDR, 3 COMMAND (1 START),
 ; 4 STATUS (bit 7 parada, bits 6-0 error), 5 IRQ_CODE (leerlo la reconoce).
 BDOS     equ 5
-PAGE     equ 0F1h              ; pagina MMIO
+PAGE     equ 0EAh              ; pagina MMIO del supervisor (MMU v4a; antes F1h)
 GPU      equ 3
 PKBANK   equ 50h
 

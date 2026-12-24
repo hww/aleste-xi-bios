@@ -27,7 +27,7 @@
 BDOS    equ 5
 TLO     equ 0F4h
 TCTL    equ 0F6h
-PAGE    equ 0F1h
+PAGE    equ 0EAh             ; MMU v4a: pagina MMIO del supervisor
 PIC_CMD equ 00h                ; pagina MMIO 0
 PIC_PND equ 03h                ; PENDING_L
 CLR_VB  equ 42h                ; CLEAR_PENDING, linea 2
@@ -352,7 +352,8 @@ sv_lp:  in a, (c)
         ld (ksp), sp
         ld hl, T + 3           ; la vuelta del RET
         push hl
-        ld a, 16h              ; nativo + trampas + bloqueo; bit 0 = 0: salir
+        ld a, 16h              ; nativo + trampas + bloqueo de puertos
+        out (0F0h), a          ; MMU v4a: la configuracion antes; 7F10h solo arma
         jp T
 back:   ld sp, (ksp)           ; ya en supervisor (por el OUT (F2h),A)
         ld c, TLO + 1
@@ -386,7 +387,7 @@ uw:     dec bc
 uout:   out (0F2h), a          ; al supervisor (sigue 2 bytes despues)
         ds 3, 0
 img_len equ $ - ucode
-scode:  out (0F0h), a          ; 7F10h
+scode:  out (0F1h), a          ; 7F10h (MMU v4a: arma la salida)
         ret                    ; 7F12h: aqui sale
         ds uout - ucode - 1, 0
         jp back                ; tras el OUT (F2h),A del usuario

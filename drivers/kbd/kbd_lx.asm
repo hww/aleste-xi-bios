@@ -9,7 +9,7 @@
 
 module kbd_lx
 
-defc PORT_MMIO_PAGE = 0xF1
+defc PORT_MMIO_PAGE = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc KIN_PAGE       = 8
 defc KIN_STATUS     = 0x00
 defc KIN_FLAGS      = 0x01

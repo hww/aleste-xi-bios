@@ -37,7 +37,7 @@ defc PAL_CMD_SAVE_STATE    = 0x20
 defc PAL_CMD_RESTORE_STATE = 0x21
 
 ; Системные порты
-defc PORT_MMIO_PAGE    = 0xF1
+defc PORT_MMIO_PAGE    = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 
 ; -----------------------------------------------------------------------------
 ; VTable конкретного драйвера

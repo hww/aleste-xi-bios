@@ -7,7 +7,7 @@ module dma_lx
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
-defc PORT_MMIO_PAGE     = 0xF1
+defc PORT_MMIO_PAGE     = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc PORT_SUPER_SLOT    = 0xEB      ; mapper v3: SLOT_SUPER
 defc PORT_BANK_BASE     = 0xEC      ; SUPER_MAPPER_0..3 (one per page)
 EXTERN ovl_depth, ovl_p1_caller

@@ -53,7 +53,8 @@ sv_lp:  in a, (c)
         ld (ksp), sp
         ld sp, T + 30h         ; 7F40h
         ld b, 0
-        ld a, 06h              ; native + traps; bit 0 = 0: exit on RET
+        ld a, 06h              ; native + traps
+        out (0F0h), a          ; MMU v4a: the configuration first; 7F10h only arms
         jp T
 
 back:   ld sp, (ksp)           ; back in supervisor
@@ -102,7 +103,7 @@ r_print:
         jp BDOS
 
 ; Memory images for 7F10h..7F41h (offsets strictly preserved)
-scode:  out (0F0h), a          ; 7F10h
+scode:  out (0F1h), a          ; 7F10h (MMU v4a: arms the exit)
         ret                    ; 7F12h: exit happens here
         ds 0Dh, 0
         ld b, 1                ; 7F20h

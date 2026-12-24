@@ -17,7 +17,7 @@
 ; Esperado: 0101010. Necesita un disco en A: (el del LX-DOS vale).
 ; pasmo fdcint.asm FDCINT.COM
 BDOS     equ 5
-PAGE     equ 0F1h              ; pagina MMIO
+PAGE     equ 0EAh              ; pagina MMIO del supervisor (MMU v4a; antes F1h)
 PIC_CMD  equ 00h               ; pagina 0: COMMAND
 PIC_PEND equ 03h               ; PENDING_L
 FDC      equ 9                 ; pagina 9
