@@ -11,24 +11,6 @@
 #define MAX_DEPS        256
 #define MAX_SYMBOLS     512
 
-/* TableKind IDs (совпадает с p3d.inc) */
-enum {
-    TBL_VIEWPORTS = 1,
-    TBL_LAYERS    = 2,
-    TBL_SPRITES   = 3,
-    TBL_FRAMES    = 4,
-    TBL_TILEMAP   = 5,
-    TBL_BITMAP    = 6,
-    TBL_SHIFTS    = 7,
-    TBL_TEXT      = 8,
-    TBL_FONT      = 9,
-    TBL_REMAP     = 10,
-    TBL_BLEND     = 11,
-    TBL_PALETTE   = 12,
-    TBL_SHADERS   = 13,
-    TBL_PARTICLES = 14
-};
-
 #include "../../include/drivers/p3d_abi.h"
 
 typedef struct {

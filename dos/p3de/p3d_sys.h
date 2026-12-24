@@ -11,7 +11,6 @@
 #include "drivers/mmu_mem.h"
 #include "drivers/kbd.h"
 #include "drivers/p3d_abi.h"
-#include "drivers/p3d_shaders.h"
 
 #define MAP_WIN_ADDR 0x8000U
 

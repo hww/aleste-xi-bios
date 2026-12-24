@@ -2,7 +2,6 @@
 #include <string.h>
 #include "p3pack.h"
 #include "drivers/p3d_abi.h"
-#include "drivers/p3d_shaders.h"
 
 int mod_pack_layers(PackContext *ctx, const cJSON *layers_array) {
     int count = cJSON_GetArraySize(layers_array);

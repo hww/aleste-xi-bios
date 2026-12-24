@@ -10,7 +10,6 @@
 #include "drivers/mmu_mem.h"
 #include "drivers/kbd.h"
 #include "drivers/p3d_abi.h"
-#include "drivers/p3d_shaders.h"
 
 #define TBL_VIEWPORTS 1
 #define TBL_SPRITES   3

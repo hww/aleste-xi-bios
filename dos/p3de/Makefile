@@ -16,7 +16,7 @@ SCROLL_COM := P3SCROLL.COM
 P3PACK_DIR := ../../tools/p3pack
 P3PACK     := ../../build/p3pack
 GENASS     := build/gen_assets
-COMMON_DEPS := p3d_sys.h Makefile ../../build/bios_abi.asm ../../include/drivers/p3d_abi.h ../../include/drivers/p3d_shaders.h
+COMMON_DEPS := p3d_sys.h Makefile ../../build/bios_abi.asm ../../include/drivers/p3d_abi.h 
 
 ASSETS_DIR := assets
 ASSETS_OUT := $(ASSETS_DIR)/build
