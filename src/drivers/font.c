@@ -2,7 +2,7 @@
 #include "bios/errors.h"
 
 /* В OVL_VBUF_P1: 0xEC0000 + 2 байта заголовка секции = 0xEC0002 */
-#define SYS_FONT_PHYS   0xEC0002UL
+#define SYS_FONT_PHYS   0xEC0000UL
 
 static font_t fonts[FONT_MAX_COUNT];
 static uint8_t font_count;

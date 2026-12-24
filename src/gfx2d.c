@@ -1,11 +1,9 @@
 #include "gfx2d.h"
 #include "drivers/dma.h"
 #include "drivers/mmu.h"
+#include "drivers/font.h"
 #include "hardware/memmap.h"
 #include "bios/errors.h"
-
-/* Временная привязка к системному шрифту в ROM/оверлее до подключения font service (Этап 4) */
-#define DEFAULT_FONT_PHYS   0xEC0000UL
 
 static surface_t cur_surf;
 static int16_t clip_x, clip_y, clip_w, clip_h;
@@ -141,12 +139,12 @@ void gfx2d_blit(uint32_t src_phys, uint16_t stride, int16_t x, int16_t y, int16_
 }
 
 void gfx2d_glyph(int16_t x, int16_t y, uint8_t ch) {
-    static uint8_t glyph[8], cell[64];
+    uint8_t glyph[8], cell[64];
     uint32_t gphys;
-    uint8_t r, b, t, key;
+    uint8_t r, b, t, key, ppb, shift, mask;
 
     if (ch < 0x20) ch = '?';
-    gphys = DEFAULT_FONT_PHYS + (uint16_t)(ch - 0x20) * 8;
+    gphys = font_glyph(cur_font, ch);
 
     /* Быстрый путь для 1 bpp выровненного по байту вывода (консоль) */
     if (cur_surf.bpp == 1 && (x & 7) == 0 && cur_bg != GFX2D_TRANSPARENT &&
@@ -161,45 +159,30 @@ void gfx2d_glyph(int16_t x, int16_t y, uint8_t ch) {
         return;
     }
 
-    /* Общий путь для 8 bpp (и остальных форматов) */
     dma_copy(gphys, dma_phys(glyph), 8);
     t = (cur_bg == GFX2D_TRANSPARENT);
-    key = t ? (uint8_t)(cur_fg ^ 0xFF) : 0;
-
-    if (cur_surf.bpp == 8) {
+    ppb = 8 / cur_surf.bpp;                 /* пикселей на байт: 1, 2, 4 или 8 */
+    mask = (uint8_t)((1 << cur_surf.bpp) - 1);
+    {
+        uint8_t fg = cur_fg & mask;
+        uint8_t bg = t ? (uint8_t)(fg ^ mask) : ((uint8_t)cur_bg & mask);
+        key = pack_fill_byte(bg);
         for (r = 0; r < 8; r++) {
-            for (b = 0; b < 8; b++) {
-                cell[r * 8 + b] = (glyph[r] & (0x80 >> b)) ? cur_fg : (t ? key : (uint8_t)cur_bg);
+            uint8_t row_bits = glyph[r];
+            for (b = 0; b < ppb; b++) {
+                uint8_t out_byte = 0;
+                uint8_t p;
+                for (p = 0; p < ppb; p++) {
+                    uint8_t pix = (row_bits & 0x80) ? fg : bg;
+                    row_bits <<= 1;
+                    shift = (uint8_t)((ppb - 1 - p) * cur_surf.bpp);
+                    out_byte |= (uint8_t)(pix << shift);
+                }
+                cell[r * ppb + b] = out_byte;
             }
         }
-        gfx2d_blit(dma_phys(cell), 8, x, y, 8, 8, t ? key : GFX2D_OPAQUE);
-    } else if (cur_surf.bpp == 4) {
-        uint8_t fg4 = cur_fg & 0x0F;
-        uint8_t bg4 = t ? (uint8_t)(fg4 ^ 0x0F) : ((uint8_t)cur_bg & 0x0F);
-        uint8_t k4  = (uint8_t)(bg4 | (bg4 << 4));
-        for (r = 0; r < 8; r++) {
-            for (b = 0; b < 4; b++) {
-                uint8_t p0 = (glyph[r] & (0x80 >> (b * 2)))     ? fg4 : bg4;
-                uint8_t p1 = (glyph[r] & (0x80 >> (b * 2 + 1))) ? fg4 : bg4;
-                cell[r * 4 + b] = (uint8_t)((p0 << 4) | p1);
-            }
-        }
-        gfx2d_blit(dma_phys(cell), 4, x, y, 8, 8, t ? k4 : GFX2D_OPAQUE);
-    } else if (cur_surf.bpp == 2) {
-        uint8_t fg2 = cur_fg & 0x03;
-        uint8_t bg2 = t ? (uint8_t)(fg2 ^ 0x03) : ((uint8_t)cur_bg & 0x03);
-        uint8_t k2  = (uint8_t)(bg2 | (bg2 << 2) | (bg2 << 4) | (bg2 << 6));
-        for (r = 0; r < 8; r++) {
-            for (b = 0; b < 2; b++) {
-                uint8_t p0 = (glyph[r] & (0x80 >> (b * 4)))     ? fg2 : bg2;
-                uint8_t p1 = (glyph[r] & (0x80 >> (b * 4 + 1))) ? fg2 : bg2;
-                uint8_t p2 = (glyph[r] & (0x80 >> (b * 4 + 2))) ? fg2 : bg2;
-                uint8_t p3 = (glyph[r] & (0x80 >> (b * 4 + 3))) ? fg2 : bg2;
-                cell[r * 2 + b] = (uint8_t)((p0 << 6) | (p1 << 4) | (p2 << 2) | p3);
-            }
-        }
-        gfx2d_blit(dma_phys(cell), 2, x, y, 8, 8, t ? k2 : GFX2D_OPAQUE);
     }
+    gfx2d_blit(dma_phys(cell), ppb, x, y, 8, 8, t ? key : GFX2D_OPAQUE);
 }
 
 void gfx2d_text(int16_t x, int16_t y, const char *s) {
@@ -213,13 +196,15 @@ void gfx2d_text(int16_t x, int16_t y, const char *s) {
  * CPU-примитивы для класса 16 КБ (SURF_CPU, отображаются в Окно 2: 0x8000..0xBFFF)
  * ============================================================================ */
 
+__sfr __at 0xEE io_bank2;
+
 static void cpu_put_pixel_raw(int16_t x, int16_t y, uint8_t color) {
-    uint8_t old_bank = mmu_get_bank(2);
+    uint8_t old_bank = io_bank2;
     uint8_t surf_bank = (uint8_t)(cur_surf.phys >> 14);
     uint16_t off = ((uint16_t)cur_surf.phys & 0x3FFF) + (uint16_t)y * cur_surf.pitch + x_to_bytes(x);
     uint8_t *p = (uint8_t *)(0x8000 + off);
 
-    mmu_map(2, surf_bank);
+    io_bank2 = surf_bank;
     if (cur_surf.bpp == 1) {
         uint8_t mask = (uint8_t)(0x80 >> (x & 7));
         if (color & 1) *p |= mask;
@@ -233,8 +218,9 @@ static void cpu_put_pixel_raw(int16_t x, int16_t y, uint8_t color) {
     } else {
         *p = color;
     }
-    mmu_map(2, old_bank);
+    io_bank2 = old_bank;
 }
+
 
 uint8_t gfx2d_pixel(int16_t x, int16_t y, uint8_t color) {
     if (!(cur_surf.caps & SURF_CPU)) return ERR_NOT_SUPPORTED;
@@ -252,14 +238,14 @@ uint8_t gfx2d_get_pixel(int16_t x, int16_t y, uint8_t *out_color) {
     if (!out_color) return ERR_INVALID_PARAM;
     if (x < 0 || y < 0 || x >= (int16_t)cur_surf.width || y >= (int16_t)cur_surf.height) return ERR_INVALID_PARAM;
 
-    old_bank = mmu_get_bank(2);
+    old_bank = io_bank2;
     surf_bank = (uint8_t)(cur_surf.phys >> 14);
     off = ((uint16_t)cur_surf.phys & 0x3FFF) + (uint16_t)y * cur_surf.pitch + x_to_bytes(x);
     p = (uint8_t *)(0x8000 + off);
 
-    mmu_map(2, surf_bank);
+    io_bank2 = surf_bank;
     v = *p;
-    mmu_map(2, old_bank);
+    io_bank2 = old_bank;
 
     if (cur_surf.bpp == 1)      *out_color = (v >> (7 - (x & 7))) & 0x01;
     else if (cur_surf.bpp == 2) *out_color = (v >> ((3 - (x & 3)) * 2)) & 0x03;

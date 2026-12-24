@@ -22,11 +22,19 @@ ABI_ID = $(BUILD_DIR)/abi_id.inc
 DOS    = $(DOS_DIR)/LXDOS.SYS
 
 # Shared kernel C drivers from root src/
+#SHARED_C = \
+#	src/drivers/mmu.c \
+#	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c src/drivers/dma_queue.c \
+#	src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
+#	src/drivers/font.c src/gfx2d.c src/console.c src/fat.c src/mod.c src/drivers/screen.c \
+#	src/drivers/display.c
+
 SHARED_C = \
-	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c src/drivers/dma_queue.c \
+	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c \
 	src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
-	src/drivers/vbuf.c src/console.c src/fat.c src/mod.c src/drivers/screen.c \
-	src/drivers/display.c
+	src/drivers/font.c src/gfx2d.c src/console.c src/fat.c src/mod.c \
+	src/drivers/screen.c src/drivers/display.c
+
 
 DOS_C    = gfx8.c bdos.c edit.c main.c
 DOS_HDR  = bdos.h gfx8.h edit.h
@@ -92,11 +100,11 @@ $(DOS): $(DOS_DEPS)
 	mkdir -p $(DOS_DIR)
 	cp $(DOS_ASM) $(ABI_ID) $(DOS_DIR)/
 	for f in $(DOS_C); do \
-		$(CC) +z80 -vn -O1 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
+		$(CC) +z80 -vn -SO3 -DLXDOS_MINIMAL --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
 	done
 	for f in $(addprefix $(ROOT_DIR)/,$(SHARED_C)); do \
 		b=$$(basename $$f .c); \
-		$(CC) +z80 -vn -O1 --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
+		$(CC) +z80 -vn -SO3 -DLXDOS_MINIMAL --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
 	done
 	mv -f *.c.lis $(DOS_DIR)/ 2>/dev/null || true
 	mv -f $(ROOT_DIR)/src/*.c.lis $(ROOT_DIR)/src/drivers/*.c.lis $(DOS_DIR)/ 2>/dev/null || true

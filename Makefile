@@ -71,9 +71,9 @@ DRIVERS = \
 	src/drivers/vbuf.c src/drivers/audio.c \
 	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c \
 	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
-	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c
+	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c src/drivers/font.c
 
-SOURCES = src/console.c src/tune.c src/mod.c src/fat.c main.c
+SOURCES = src/gfx2d.c src/console.c src/tune.c src/mod.c src/fat.c main.c
 HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 
 # ------------------------------------------------------------------------------
