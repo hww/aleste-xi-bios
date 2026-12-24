@@ -198,6 +198,7 @@ void gfx2d_text(int16_t x, int16_t y, const char *s) {
 
 __sfr __at 0xEE io_bank2;
 
+#ifndef LXDOS_MINIMAL
 static void cpu_put_pixel_raw(int16_t x, int16_t y, uint8_t color) {
     uint8_t old_bank = io_bank2;
     uint8_t surf_bank = (uint8_t)(cur_surf.phys >> 14);
@@ -329,4 +330,6 @@ uint8_t gfx2d_rect(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t color) {
       gfx2d_vline(x + w - 1, y + 1, h - 2, color);
   }
   return 0;
+
 }
+#endif

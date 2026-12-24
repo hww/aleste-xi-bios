@@ -26,6 +26,8 @@ PUBLIC __kbd_vtable
 PUBLIC __kbd_detect, __kbd_install, __kbd_get_info, __kbd_command, __kbd_uninstall
 PUBLIC __kbd_hit, __kbd_getc, __kbd_shift_state, __kbd_row
 
+PUBLIC __kbd_get_event, __kbd_is_down, __kbd_locks
+
 __kbd_vtable:
 __kbd_detect:      jp _undefined_method
 __kbd_install:     jp _undefined_method
@@ -36,6 +38,9 @@ __kbd_hit:         jp _undefined_method
 __kbd_getc:        jp _undefined_method
 __kbd_shift_state: jp _undefined_method
 __kbd_row:         jp _undefined_method
+__kbd_get_event:   jp _undefined_method
+__kbd_is_down:     jp _undefined_method
+__kbd_locks:       jp _undefined_method
 __kbd_vtable_end:
 
 SECTION DRV_CODE

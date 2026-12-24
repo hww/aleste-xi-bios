@@ -30,10 +30,10 @@ SECTION DOS_TOP
 org 0xC0C000        ; 2.56 KB (0xC0C000..0xC0CA3F): stacks of LX-DOS and its programs, CP/M entry points (memmap.inc)
 
 SECTION DRV_CODE
-org 0xC0CA40        ; 9.6 KB (0xC0CA40..0xC0EF7F)
+org 0xC0CA40        ; 9.4 KB (0xC0CA40..0xC0EEFF)
 
 SECTION DRV_DATA
-org 0xC0EF80        ; 3.08 КБ (0xC0EF80..0xC0FBCF)
+org 0xC0EF00        ; 3.2 KB (0xC0EF00..0xC0FBCF)
 
 ; Overlays: 16К-сегменты в окне P1 (0x4000..0x7FFF), складываются mkrom с 0xEC0000
 PUBLIC OVL_ID_VBUF
