@@ -8,10 +8,11 @@ module screen_manager
 include "inc/hardware/ports_aleste.inc"
 include "inc/hardware/memmap.inc"
 include "inc/bios/errors.inc"
+include "drivers/display.inc"
 
 EXTERN __gpu_call, __gpu_poll, __gpu_wait, __gpu_command, __gpu_load
 EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load
-EXTERN __display_wait_vblank, __display_command, __crtc_set_mode
+EXTERN __display_wait_vblank, __display_command
 EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg
 EXTERN __env_cur_id, __env_handle_to_phys
 EXTERN ovl_call, OVL_ID_SCR
@@ -29,9 +30,6 @@ defc CMD_GET_CAPABILITIES   = 0x04
 defc CMD_OWNER_EXIT         = 0x70
 
 defc GPU_CMD_SET_HOOK       = 0x21
-defc DISP_CMD_SET_HOOK      = 0x22
-defc DISP_CMD_BLANK         = 0x10
-defc DISP_CMD_UNBLANK       = 0x11
 
 ; ---- Режимы системного экрана 0 ----
 defc SYS_HIDDEN             = 0
@@ -674,19 +672,14 @@ scr_activate_ovl:
     ld a, b
     cp c
     jr z, @same_mode
+    ld a, d
+    call scr_calc_desc_ix
+    ld b, (ix + 2)
     ld a, b
-    call __crtc_set_mode
+    cp c
+    jr z, @same_mode
     ld a, b
-    cp 3
-    jr nz, @same_mode
-    ld a, MMIO_PAGE_CRTC
-    out (MMU_PORT_MMIO_PAGE), a
-    ld a, CRTC_REG_HIGH_ADDRESS
-    out (CRTC_PORT_ADDR), a
-    ld a, MM_TEXT_PAGE
-    out (CRTC_PORT_DATA), a
-    xor a
-    out (MMU_PORT_MMIO_PAGE), a
+    call __display_set_mode
 @same_mode:
     push de
     ld a, d

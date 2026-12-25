@@ -1,6 +1,6 @@
 ; =============================================================================
 ; DISPLAY.ASM - LX Display Controller Driver (Singleton, Resident + OVL_GPU_P1)
-; Specification: LX BIOS GPU and Display Controller Drivers Specification v0.1
+; Specification: LX Display and Input Architecture (v0.1), Section 5
 ; =============================================================================
 
 module display_driver
@@ -11,7 +11,6 @@ include "inc/bios/errors.inc"
 
 EXTERN __crtc_set_mode
 EXTERN __int_set_handler, __int_enable, __int_disable
-EXTERN __dma_start, __dma_wait
 EXTERN ovl_call, OVL_ID_GPU
 
 ; ---- Флаги и команды ----
@@ -25,15 +24,24 @@ defc CMD_GET_CAPABILITIES   = 0x04
 defc CMD_SET_CONFIG         = 0x08
 defc CMD_GET_CONFIG         = 0x09
 
+PUBLIC DISP_CMD_BLANK, DISP_CMD_UNBLANK, DISP_CMD_SET_HOOK
+
 defc DISP_CMD_BLANK         = 0x20
 defc DISP_CMD_UNBLANK       = 0x21
 defc DISP_CMD_SET_HOOK      = 0x22
 
 ; ---- Аппаратные константы ----
 defc IRQ_LINE_VBLANK        = 2
-defc CRTC_MODE_64K8B        = 10        ; 320x200x256 линейный (как в vbuf_64k8b)
-defc VRAM_PAGE_0            = MM_GFX8_PAGE0 ; 0xFA
-defc VRAM_PAGE_1            = MM_GFX8_PAGE1 ; 0xFB
+defc DISPLAY_MODE_COUNT     = 9
+defc DISPLAY_MODE_M16_640   = 0
+defc DISPLAY_MODE_M64_320   = 8
+
+defc DISPLAY_FRONT          = 0
+defc DISPLAY_BACK           = 1
+
+defc SURF_CPU               = 0x01
+defc SURF_DMA               = 0x02
+defc SURF_GPU               = 0x04
 
 ; ---- Состояния и флаги статуса ----
 defc DISP_STATE_ABSENT      = 0
@@ -43,7 +51,7 @@ defc DISP_STATE_READY       = 2
 defc DISP_ST_FLIP_PENDING   = 0x01
 
 ; =============================================================================
-; РЕЗИДЕНТНАЯ ТАБЛИЦА ВЕКТОРОВ (DRV_VTABLE — 11 записей = 33 байта)
+; РЕЗИДЕНТНАЯ ТАБЛИЦА ВЕКТОРОВ (DRV_VTABLE — 16 записей = 48 байт)
 ; =============================================================================
 SECTION DRV_VTABLE
 ALIGN 32
@@ -52,6 +60,8 @@ PUBLIC __display_vtable
 PUBLIC __display_detect, __display_init, __display_deinit, __display_get_info, __display_command
 PUBLIC __display_flip, __display_get_back, __display_wait_vblank
 PUBLIC __display_pal_set, __display_pal_load, __display_status
+PUBLIC __display_mode_count, __display_mode_info, __display_set_mode
+PUBLIC __display_get_mode, __display_surface
 
 __display_vtable:
 __display_detect:       jp disp_stub_detect         ; +0  mandatory
@@ -65,16 +75,23 @@ __display_wait_vblank:  jp disp_stub_wait_vblank    ; +21 optional: DE=timeout t
 __display_pal_set:      jp disp_pal_set_impl        ; +24 optional: A=index, HL=12-bit RGB
 __display_pal_load:     jp disp_stub_pal_load       ; +27 optional: A=first, C=count, HL=ptr
 __display_status:       jp disp_status_impl         ; +30 optional: -> A=flags, DE=frame_cnt
+__display_mode_count:   jp disp_mode_count_impl     ; +33 -> A=9
+__display_mode_info:    jp disp_stub_mode_info      ; +36 A=id, HL=out
+__display_set_mode:     jp disp_stub_set_mode       ; +39 A=id
+__display_get_mode:     jp disp_get_mode_impl       ; +42 -> A=cur_mode
+__display_surface:      jp disp_stub_surface        ; +45 A=which, HL=out
 
 ; =============================================================================
-; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA — только 5 байт горячего состояния ISR!)
+; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA)
 ; =============================================================================
 SECTION DRV_DATA
 
-disp_front:         db VRAM_PAGE_0
-disp_back:          db VRAM_PAGE_1
+disp_front:         db MM_TEXT_PAGE
+disp_back:          db MM_TEXT_PAGE
 disp_flip_pend:     db 0
 disp_frame_cnt:     dw 0
+disp_cur_mode:      db DISPLAY_MODE_M16_640
+disp_buffers:       db 1
 
 if ($ & 1)
     db 0
@@ -120,11 +137,38 @@ disp_stub_pal_load:
     db OVL_ID_GPU, 0
     dw disp_pal_load_ovl
 
-; ---- display_flip(): планирует обмен буферов на следующем VBlank ----
+disp_stub_mode_info:
+    call ovl_call
+    db OVL_ID_GPU, 0
+    dw disp_mode_info_ovl
+
+disp_stub_set_mode:
+    call ovl_call
+    db OVL_ID_GPU, 0
+    dw disp_set_mode_ovl
+
+disp_stub_surface:
+    call ovl_call
+    db OVL_ID_GPU, 0
+    dw disp_surface_ovl
+
+disp_mode_count_impl:
+    ld a, DISPLAY_MODE_COUNT
+    or a
+    ret
+
+disp_get_mode_impl:
+    ld a, (disp_cur_mode)
+    or a
+    ret
+
 disp_flip_impl:
     ld a, (disp_state)
     cp DISP_STATE_READY
     jr nz, @not_ready
+    ld a, (disp_buffers)
+    cp 2
+    jr c, @no_flip_needed
     di
     ld a, (disp_flip_pend)
     or a
@@ -132,6 +176,7 @@ disp_flip_impl:
     ld a, 1
     ld (disp_flip_pend), a
     ei
+@no_flip_needed:
     xor a
     ret
 @busy_ei:
@@ -144,8 +189,6 @@ disp_flip_impl:
     scf
     ret
 
-; ---- display_get_back(): -> E = физ. 64К-страница заднего буфера (MM_GFX8_PAGE0/1), B = 4
-; display.asm: get_back не отдаёт буфер, пока flip не выполнен
 disp_get_back_impl:
     ld a, (disp_flip_pend)
     or a
@@ -160,55 +203,40 @@ disp_get_back_impl:
     scf
     ret
 
-; ---- display_status(): -> A = flags (DISP_ST_FLIP_PENDING), DE = frame_cnt
 disp_status_impl:
     di
     ld de, (disp_frame_cnt)
     ld a, (disp_flip_pend)
     ei
-    or a                        ; CF = 0
+    or a
     ret
 
-; ---- display_pal_set(A = index, HL = 12-bit RGB value)
-; A  = индекс палитры (0..N)
-; HL = цвет в формате 12-bit RGB
 disp_pal_set_impl:
     push af
     push bc
     push hl
-
-    ld c, a                     ; c = индекс
+    ld c, a
     in a, (MMU_PORT_MMIO_PAGE)
     push af
     ld a, MMIO_PAGE_PALETTE
     out (MMU_PORT_MMIO_PAGE), a
-
-    ; --- формат палитры: 12-bit (константа из ports_aleste.inc) ---
     ld a, PALETTE_CTRL_MODE_12BIT
     out (PALETTE_REG_CTRL), a
-
-    ; --- индекс ---
     ld a, c
     out (PALETTE_REG_INDEX), a
-
-    ; --- цвет: LO затем HI ---
     ld a, l
     out (PALETTE_REG_DATA_LO), a
     ld a, h
-    and 0x0F                    ; 12-bit: старшие 4 бита
+    and 0x0F
     out (PALETTE_REG_DATA_HI), a
-
     pop af
     out (MMU_PORT_MMIO_PAGE), a
-
     pop hl
     pop bc
     pop af
     xor a
     ret
 
-
-; ---- Top-half обработчик прерывания PIC линии 2 (VBlank) ----
 disp_vblank_isr:
     ld hl, (disp_frame_cnt)
     inc hl
@@ -216,7 +244,6 @@ disp_vblank_isr:
     ld a, (disp_flip_pend)
     or a
     jr z, @no_flip
-    ; Обмениваем front и back страницы и записываем новый front в CRTC R19
     ld a, (disp_front)
     ld b, a
     ld a, (disp_back)
@@ -244,24 +271,232 @@ disp_vblank_isr:
     ld de, (disp_frame_cnt)
     jp (hl)
 
-; Состояние и конфигурация драйвера (в ОЗУ DRV_CODE)
 disp_state:         db DISP_STATE_ABSENT
 disp_hook:          dw 0
 disp_mode:
-    dw 320, 200                 ; width, height
-    db 8, 2                     ; bpp = 8, buffers = 2
-    db 0, 0                     ; flags, reserved
+    dw 320, 200
+    db 8, 2
+    db 0, 0
 
 ; =============================================================================
-; КОД ИНИЦИАЛИЗАЦИИ И УПРАВЛЕНИЯ В ОВЕРЛЕЕ (OVL_GPU_P1)
+; КОД ИНИЦИАЛИЗАЦИИ, 9 РЕЖИМОВ И SURFACE В ОВЕРЛЕЕ (OVL_GPU_P1)
 ; =============================================================================
 SECTION OVL_GPU_P1
+
+; Таблица 9 режимов (по 12 байт на запись):
+; +0: width (2), +2: height (2), +4: pitch (2), +6: bpp (1), +7: buffers (1),
+; +8: caps (1), +9: crtc_mode (1), +10: front_page (1), +11: back_page (1)
+disp_modes_tab:
+    ; 0: DISPLAY_MODE_M16_640 (640x200, 1 bpp, pitch 80, CRTC mode 3, 0xFD)
+    dw 640, 200, 80
+    db 1, 1, SURF_CPU | SURF_DMA, 3, MM_TEXT_PAGE, MM_TEXT_PAGE
+    ; 1: DISPLAY_MODE_M16_320 (320x200, 2 bpp, pitch 80, CRTC mode 4, 0xFD)
+    dw 320, 200, 80
+    db 2, 1, SURF_CPU | SURF_DMA, 4, MM_TEXT_PAGE, MM_TEXT_PAGE
+    ; 2: DISPLAY_MODE_M16_160 (160x200, 4 bpp, pitch 80, CRTC mode 5, 0xFD)
+    dw 160, 200, 80
+    db 4, 1, SURF_CPU | SURF_DMA, 5, MM_TEXT_PAGE, MM_TEXT_PAGE
+    ; 3: DISPLAY_MODE_M16_80  (80x200,  8 bpp, pitch 80, CRTC mode 5, 0xFD)
+    dw 80,  200, 80
+    db 8, 1, SURF_CPU | SURF_DMA, 5, MM_TEXT_PAGE, MM_TEXT_PAGE
+    ; 4: DISPLAY_MODE_M32_640 (640x200, 2 bpp, pitch 160, CRTC mode 6, 0xFA)
+    dw 640, 200, 160
+    db 2, 1, SURF_DMA, 6, MM_GFX8_PAGE0, MM_GFX8_PAGE0
+    ; 5: DISPLAY_MODE_M32_320 (320x200, 4 bpp, pitch 160, CRTC mode 7, 0xFA)
+    dw 320, 200, 160
+    db 4, 1, SURF_DMA, 7, MM_GFX8_PAGE0, MM_GFX8_PAGE0
+    ; 6: DISPLAY_MODE_M32_160 (160x200, 8 bpp, pitch 160, CRTC mode 8, 0xFA)
+    dw 160, 200, 160
+    db 8, 1, SURF_DMA, 8, MM_GFX8_PAGE0, MM_GFX8_PAGE0
+    ; 7: DISPLAY_MODE_M64_640 (640x200, 4 bpp, pitch 320, CRTC mode 9, 0xFA)
+    dw 640, 200, 320
+    db 4, 1, SURF_DMA, 9, MM_GFX8_PAGE0, MM_GFX8_PAGE0
+    ; 8: DISPLAY_MODE_M64_320 (320x200, 8 bpp, pitch 320, CRTC mode 10, 0xFA/0xFB)
+    dw 320, 200, 320
+    db 8, 2, SURF_DMA | SURF_GPU, 10, MM_GFX8_PAGE0, MM_GFX8_PAGE1
+
+; A = mode_id -> IX = запись в disp_modes_tab (12 байт), CF=1 если неверный id
+disp_get_mode_rec:
+    cp DISPLAY_MODE_COUNT
+    jr nc, @bad
+    ld l, a
+    ld h, 0
+    add hl, hl                  ; *2
+    add hl, hl                  ; *4
+    ld d, h
+    ld e, l
+    add hl, hl                  ; *8
+    add hl, de                  ; *12
+    ld de, disp_modes_tab
+    add hl, de
+    push hl
+    pop ix
+    xor a
+    ret
+@bad:
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+
+; A = mode_id, HL = display_mode_info_t *out (6 байт: width, height, bpp, buffers)
+disp_mode_info_ovl:
+    push ix
+    push hl
+    call disp_get_mode_rec
+    pop de
+    jr c, @mi_err
+    ld a, (ix + 0)
+    ld (de), a
+    inc de
+    ld a, (ix + 1)
+    ld (de), a
+    inc de
+    ld a, (ix + 2)
+    ld (de), a
+    inc de
+    ld a, (ix + 3)
+    ld (de), a
+    inc de
+    ld a, (ix + 6)
+    ld (de), a
+    inc de
+    ld a, (ix + 7)
+    ld (de), a
+    pop ix
+    xor a
+    ret
+@mi_err:
+    pop ix
+    scf
+    ret
+
+; A = mode_id -> устанавливает режим CRTC и буферы
+disp_set_mode_ovl:
+    push ix
+    ld c, a
+    ld a, (disp_flip_pend)
+    or a
+    jr z, @not_busy
+    pop ix
+    ld a, ERR_BUSY
+    scf
+    ret
+@not_busy:
+    ld a, c
+    call disp_get_mode_rec
+    jr nc, @rec_ok
+    pop ix
+    scf
+    ret
+@rec_ok:
+    ld a, c
+    ld (disp_cur_mode), a
+    ld a, (ix + 7)
+    ld (disp_buffers), a
+    ld a, (ix + 10)
+    ld (disp_front), a
+    ld a, (ix + 11)
+    ld (disp_back), a
+    xor a
+    ld (disp_flip_pend), a
+    ; Обновляем disp_mode (для совместимости CMD_GET_CONFIG)
+    ld l, (ix + 0)
+    ld h, (ix + 1)
+    ld (disp_mode), hl
+    ld l, (ix + 2)
+    ld h, (ix + 3)
+    ld (disp_mode + 2), hl
+    ld a, (ix + 6)
+    ld (disp_mode + 4), a
+    ld a, (ix + 7)
+    ld (disp_mode + 5), a
+    ; Программируем CRTC и R19
+    call disp_prog_crtc
+    ld a, (disp_front)
+    call disp_set_r19
+    ; Устанавливаем VBlank ISR если ещё не готов
+    ld a, (disp_state)
+    cp DISP_STATE_READY
+    jr z, @ready
+    call disp_init_ovl
+@ready:
+    pop ix
+    xor a
+    ret
+
+; A = which (0=FRONT, 1=BACK), HL = surface_t *out (10 байт)
+disp_surface_ovl:
+    push ix
+    ld b, a                     ; B = which
+    push hl
+    ld a, (disp_cur_mode)
+    call disp_get_mode_rec
+    pop hl
+    jr nc, @s_rec_ok
+    pop ix
+    scf
+    ret
+@s_rec_ok:
+    ld a, b
+    cp DISPLAY_BACK
+    jr nz, @front
+    ld a, (disp_flip_pend)
+    or a
+    jr z, @use_back
+    pop ix
+    ld a, ERR_BUSY
+    scf
+    ret
+@use_back:
+    ld a, (disp_back)
+    jr @got_page
+@front:
+    ld a, (disp_front)
+@got_page:
+    ; phys = page << 16 (32-bit little-endian: 00, 00, page, 00)
+    ld (hl), 0
+    inc hl
+    ld (hl), 0
+    inc hl
+    ld (hl), a
+    inc hl
+    ld (hl), 0
+    inc hl
+    ; width (2), height (2), pitch (2)
+    ld a, (ix + 0)
+    ld (hl), a
+    inc hl
+    ld a, (ix + 1)
+    ld (hl), a
+    inc hl
+    ld a, (ix + 2)
+    ld (hl), a
+    inc hl
+    ld a, (ix + 3)
+    ld (hl), a
+    inc hl
+    ld a, (ix + 4)
+    ld (hl), a
+    inc hl
+    ld a, (ix + 5)
+    ld (hl), a
+    inc hl
+    ; bpp (1), caps (1)
+    ld a, (ix + 6)
+    ld (hl), a
+    inc hl
+    ld a, (ix + 8)
+    ld (hl), a
+    pop ix
+    xor a
+    ret
 
 disp_info:
     dw disp_name
     db 1, 0
     dw API_STATIC_BIT | API_HAS_IRQ_BIT
     db IRQ_LINE_VBLANK, 0
+
 disp_name:
     db "LX Display Driver", 0
 
@@ -284,22 +519,10 @@ disp_detect_ovl:
 disp_init_ovl:
     ld a, (disp_state)
     cp DISP_STATE_READY
-    jr z, @ready
+    jr z, @init_done
     call disp_detect_ovl
-    ld a, VRAM_PAGE_0
-    ld (disp_front), a
-    ld a, VRAM_PAGE_1
-    ld (disp_back), a
-    xor a
-    ld (disp_flip_pend), a
     ld hl, 0
     ld (disp_frame_cnt), hl
-    ; Переключаем CRTC в линейный режим 320x200x8bpp и ставим R19 = VRAM_PAGE_0
-    ld a, CRTC_MODE_64K8B
-    call __crtc_set_mode
-    ld a, VRAM_PAGE_0
-    call disp_set_r19
-    ; Регистрируем VBlank ISR на линии 2 PIC и разрешаем прерывание
     ld a, IRQ_LINE_VBLANK
     ld hl, disp_vblank_isr
     call __int_set_handler
@@ -307,7 +530,7 @@ disp_init_ovl:
     call __int_enable
     ld a, DISP_STATE_READY
     ld (disp_state), a
-@ready:
+@init_done:
     xor a
     ret
 
@@ -337,9 +560,7 @@ disp_deinit_ovl:
     ld (disp_state), a
     xor a
     ret
-
-; ---- display_wait_vblank(DE = timeout ticks) ----
-; display.asm: DE = число V-Blank (0 = 1); таймаут только как защита от мёртвого IRQ
+    
 disp_wait_vblank_ovl:
     ld a, d
     or e
@@ -349,7 +570,7 @@ disp_wait_vblank_ovl:
 @next:
     ld a, (disp_frame_cnt)
     ld b, a
-    ld hl, 0                    ; 65536 итераций, не менее 200 мс при 16 МГц
+    ld hl, 0
 @spin:
     ld a, (disp_frame_cnt)
     cp b
@@ -368,27 +589,19 @@ disp_wait_vblank_ovl:
     jr nz, @next
     xor a
     ret
-
-; A  = первый индекс палитры
-; C  = количество записей
-; HL = указатель на массив цветов (по 2 байта: LO, HI)
-disp_pal_load_ovl:
+    disp_pal_load_ovl:
     push af
     push bc
     push de
     push hl
-
-    ld e, a                     ; e = текущий индекс
-    ld b, c                     ; b = счётчик
-
+    ld e, a
+    ld b, c
     in a, (MMU_PORT_MMIO_PAGE)
     push af
     ld a, MMIO_PAGE_PALETTE
     out (MMU_PORT_MMIO_PAGE), a
-
     ld a, PALETTE_CTRL_MODE_12BIT
     out (PALETTE_REG_CTRL), a
-
 @pal_loop:
     ld a, e
     out (PALETTE_REG_INDEX), a
@@ -401,18 +614,15 @@ disp_pal_load_ovl:
     out (PALETTE_REG_DATA_HI), a
     inc e
     djnz @pal_loop
-
     pop af
     out (MMU_PORT_MMIO_PAGE), a
-
     pop hl
     pop de
     pop bc
     pop af
     xor a
     ret
-
-disp_command_ovl:
+    disp_command_ovl:
     cp CMD_RESET
     jr z, @cmd_reset
     cp CMD_STATUS
@@ -445,16 +655,15 @@ disp_command_ovl:
     xor a
     ret
 @cmd_set_cfg:
-    ; Проверяем поддержку режима (в v1 поддерживается 320x200x8bpp, 2 буфера)
     ld e, (hl)
     inc hl
     ld d, (hl)
     inc hl
     ld a, e
-    cp 0x40                     ; 320 & 0xFF
+    cp 0x40
     jr nz, @bad_mode
     ld a, d
-    cp 0x01                     ; 320 >> 8
+    cp 0x01
     jr nz, @bad_mode
     ld e, (hl)
     inc hl
@@ -475,19 +684,98 @@ disp_command_ovl:
     scf
     ret
 @cmd_blank:
+    in a, (MMU_PORT_MMIO_PAGE)
+    push af
     ld a, MMIO_PAGE_CRTC
     out (MMU_PORT_MMIO_PAGE), a
     ld a, CRTC_REG_VIDEO_CTRL
     out (CRTC_PORT_ADDR), a
     xor a
     out (CRTC_PORT_DATA), a
+    pop af
+    out (MMU_PORT_MMIO_PAGE), a
+    xor a
     ret
 @cmd_unblank:
-    ld a, CRTC_MODE_64K8B
-    jp __crtc_set_mode
+    ld a, (disp_cur_mode)
+    jp disp_set_mode_ovl
 @cmd_set_hook:
     di
     ld (disp_hook), hl
     ei
     xor a
     ret
+
+; Программирует CRTC напрямую из дескриптора режима IX (без вложенного ovl_call)
+disp_prog_crtc:
+    in a, (MMU_PORT_MMIO_PAGE)
+    push af
+    ld a, MMIO_PAGE_CRTC
+    out (MMU_PORT_MMIO_PAGE), a
+
+    ; 1. Базовые тайминги R0..R13 (12 пар)
+    ld hl, disp_crtc_base
+    ld b, 12
+    ld c, CRTC_PORT_ADDR
+@base_loop:
+    ld a, (hl)
+    out (c), a
+    inc hl
+    inc c
+    ld a, (hl)
+    out (c), a
+    dec c
+    inc hl
+    djnz @base_loop
+
+    ; 2. R18 (0x12): режим bpp (0x10 | log2(bpp))
+    ld a, (ix + 6)              ; bpp: 1, 2, 4, 8
+    ld b, 0x10                  ; 0x10 = 1 bpp
+    cp 1
+    jr z, @r18_ok
+    inc b                       ; 0x11 = 2 bpp
+    cp 2
+    jr z, @r18_ok
+    inc b                       ; 0x12 = 4 bpp
+    cp 4
+    jr z, @r18_ok
+    inc b                       ; 0x13 = 8 bpp
+@r18_ok:
+    ld a, 0x12
+    out (CRTC_PORT_ADDR), a
+    ld a, b
+    out (CRTC_PORT_DATA), a
+
+    ; 3. R20 (0x14) и R21 (0x15): размер окна (16 КБ / 32 КБ / 64 КБ)
+    ;    16 КБ (caps & SURF_CPU): R20 = 0x01, R21 = 0x00
+    ;    32 КБ (pitch == 160):    R20 = 0x03, R21 = 0x01
+    ;    64 КБ (pitch == 320):    R20 = 0x07, R21 = 0x02
+    ld d, 0x01
+    ld e, 0x00
+    bit 0, (ix + 8)             ; SURF_CPU ?
+    jr nz, @r20_ok
+    ld d, 0x03
+    ld e, 0x01
+    ld a, (ix + 5)              ; старший байт pitch (320 = 0x0140 -> hi = 1)
+    or a
+    jr z, @r20_ok
+    ld d, 0x07
+    ld e, 0x02
+@r20_ok:
+    ld a, 0x14
+    out (CRTC_PORT_ADDR), a
+    ld a, d
+    out (CRTC_PORT_DATA), a
+    ld a, 0x15
+    out (CRTC_PORT_ADDR), a
+    ld a, e
+    out (CRTC_PORT_DATA), a
+
+    pop af
+    out (MMU_PORT_MMIO_PAGE), a
+    ret
+
+disp_crtc_base:
+    db 0x00, 63, 0x01, 40, 0x02, 46, 0x03, 142, 0x04, 38
+    db 0x05, 0,  0x06, 25, 0x07, 30, 0x08, 0,   0x09, 7
+    db 0x0C, 0,  0x0D, 0

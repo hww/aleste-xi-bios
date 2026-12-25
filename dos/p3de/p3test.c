@@ -60,6 +60,7 @@ int main(void) {
         printf("display_init failed: 0x%02X\n", err);
         return 1;
     }
+    display_set_mode(DISPLAY_MODE_M64_320);
 
     /* Выделяем 64 КБ (4 сегмента) через системный MMU для размещения таблиц сцены */
     tbl_seg = mmu_alloc(4);

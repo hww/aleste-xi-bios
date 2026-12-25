@@ -7,11 +7,14 @@ OUT_DIR   ?= ../build/inc
 OUT_FILES = \
 	$(OUT_DIR)/drivers/audio.inc \
 	$(OUT_DIR)/drivers/crtc.inc \
+	$(OUT_DIR)/drivers/display.inc \
 	$(OUT_DIR)/drivers/dma_queue.inc \
 	$(OUT_DIR)/drivers/mmu.inc \
 	$(OUT_DIR)/drivers/palette.inc \
+	$(OUT_DIR)/drivers/screen.inc \
 	$(OUT_DIR)/drivers/vbuf.inc \
 	$(OUT_DIR)/bios/undefined_method.inc
+
 
 .PHONY: all clean
 
@@ -45,6 +48,14 @@ $(OUT_DIR)/drivers/vbuf.inc: $(DRV_DIR)/vbuf/vbuf.asm $(DRV_DIR)/vbuf/vbuf_16k1b
 	$(GENINC) -o $@ $(filter %.asm,$^)
 
 $(OUT_DIR)/bios/undefined_method.inc: $(BIOS_DIR)/undefined_method.asm $(GENINC)
+	@mkdir -p $(dir $@)
+	$(GENINC) -o $@ $(filter %.asm,$^)
+
+$(OUT_DIR)/drivers/display.inc: $(DRV_DIR)/display/display.asm $(GENINC)
+	@mkdir -p $(dir $@)
+	$(GENINC) -o $@ $(filter %.asm,$^)
+
+$(OUT_DIR)/drivers/screen.inc: $(DRV_DIR)/screen/screen.asm $(GENINC)
 	@mkdir -p $(dir $@)
 	$(GENINC) -o $@ $(filter %.asm,$^)
 

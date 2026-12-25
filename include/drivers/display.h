@@ -47,15 +47,16 @@ uint8_t display_init(void);
 uint8_t display_deinit(void);
 
 uint8_t display_mode_count(void);
-uint8_t display_mode_info(uint8_t mode_id, display_mode_info_t *out);
-uint8_t display_set_mode(uint8_t mode_id);
+uint8_t display_mode_info(uint8_t mode_id, display_mode_info_t *out) __sdcccall(0);
+uint8_t display_set_mode(uint8_t mode_id) __z88dk_fastcall;
 uint8_t display_get_mode(void);
 uint8_t display_surface(uint8_t which, surface_t *out);
 
 uint8_t display_flip(void);
 uint8_t display_get_back(void);
-uint8_t display_wait_vblank(uint16_t timeout);
-void    display_pal_set(uint8_t idx, uint16_t rgb12);
-uint8_t display_pal_load(uint8_t first, uint8_t count, const uint16_t *rgb12_arr);
+uint8_t display_wait_vblank(uint16_t timeout) __sdcccall(0);
+void    display_pal_set(uint8_t idx, uint16_t rgb12) __sdcccall(0);
+uint8_t display_pal_load(uint8_t first, uint8_t count, const uint16_t *rgb12_arr) __sdcccall(0);
+
 
 #endif

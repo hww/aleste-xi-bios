@@ -36,9 +36,15 @@ static inline uint8_t p3d_sys_init(uint8_t *out_seg, uint8_t *out_page) {
         printf("display_init failed: 0x%02X\n", err);
         return err;
     }
+    err = display_set_mode(DISPLAY_MODE_M64_320);
+    if (err != 0) {
+        printf("display_set_mode failed: 0x%02X\n", err);
+        return err;
+    }
     *out_seg = mmu_alloc(4);
     if (*out_seg == 0xFF) {
         printf("mmu_alloc(4) failed\n");
+        display_set_mode(DISPLAY_MODE_M16_640);
         display_deinit();
         return 0xFF;
     }
@@ -50,6 +56,9 @@ static inline void p3d_sys_done(uint8_t tbl_seg) {
     if (tbl_seg != 0xFF) {
         mmu_free(tbl_seg, 4);
     }
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
     display_deinit();
 }
 

@@ -15,6 +15,7 @@
 #include "drivers/kbd.h"
 #include "drivers/snd.h"
 #include "drivers/fdc.h"
+#include "drivers/display.h"
 #include "drivers/screen.h"
 #include "console.h"
 #include "fat.h"
@@ -311,7 +312,13 @@ void main(void) {
     //scr_palette(con_scr, 0, 0x000);
     //scr_palette(con_scr, 1, 0xFFF);
     //scr_activate(con_scr);
-
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
     con_init();
 
     con_puts("LX-DOS " LXDOS_VERSION " - Aleste LX");
@@ -323,7 +330,7 @@ void main(void) {
 
     autoexec();
     while (1) {
-        char prompt[4];
+        static char prompt[4];
         prompt[0] = 'A' + drive; prompt[1] = '>'; prompt[2] = ' '; prompt[3] = 0;
         le_gets(prompt, line, sizeof(line));
         run_line(line);
