@@ -2,6 +2,7 @@
 #define DRIVERS_SCREEN_H
 
 #include <stdint.h>
+#include "drivers/kbd.h"
 
 /* События экрана (поллятся приложением в своём адресном пространстве) */
 #define SCR_EVT_ACTIVATED    0x01
@@ -11,6 +12,12 @@
 #define SCR_SYS_HIDDEN       0
 #define SCR_SYS_OVERLAY      1
 #define SCR_SYS_EXCLUSIVE    2
+
+/* Режимы клавиатурного ввода экрана (Spec Section 9.2) */
+#define SCR_IN_NONE          0x00
+#define SCR_IN_STREAM        0x01
+#define SCR_IN_STATE         0x02
+#define SCR_IN_BOTH          0x03
 
 /* Доверенные коллбэки только для резидентного кода ядра (NULL для .COM) */
 typedef struct {
@@ -43,5 +50,16 @@ uint8_t scr_poll_events(uint8_t id) __z88dk_fastcall;
 
 /* Получить ID текущего активного экрана (0..7 или 0xFF) */
 uint8_t scr_active_id(void);
+
+/* Клавиатурный API Screen Manager (Spec Section 9.3) */
+uint8_t scr_key_mode(uint8_t id, uint8_t mode) __sdcccall(0);
+uint8_t scr_key_get(uint8_t id, key_event_t *ev) __sdcccall(0);
+uint8_t scr_key_wait(uint8_t id, key_event_t *ev) __sdcccall(0);
+void    scr_key_poll(uint8_t id) __z88dk_fastcall;
+uint8_t scr_key_down(uint8_t id, uint8_t code) __sdcccall(0);
+uint8_t scr_key_pressed(uint8_t id, uint8_t code) __sdcccall(0);
+uint8_t scr_key_released(uint8_t id, uint8_t code) __sdcccall(0);
+uint8_t scr_key_locks(void);
+
 
 #endif

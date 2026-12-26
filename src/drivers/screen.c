@@ -129,3 +129,92 @@ uint8_t scr_active_id(void) __naked {
         ret
     __endasm;
 }
+// =====================================================================
+// Screem
+// =====================================================================
+uint8_t scr_key_mode(uint8_t id, uint8_t mode) __sdcccall(0) __naked {
+    (void)id; (void)mode;
+    __asm
+        EXTERN __scr_key_mode
+        ld hl, 2
+        add hl, sp
+        ld d, (hl)
+        inc hl
+        ld e, (hl)
+        call __scr_key_mode
+        ld l, a
+        ret
+    __endasm;
+}
+
+uint8_t scr_key_get(uint8_t id, key_event_t *ev) __sdcccall(0) __naked {
+    (void)id; (void)ev;
+    __asm
+        EXTERN __scr_key_get
+        ld hl, 2
+        add hl, sp
+        ld d, (hl)
+        inc hl
+        ld e, (hl)
+        inc hl
+        ld h, (hl)
+        ld l, e
+        call __scr_key_get
+        ld l, a
+        ret
+    __endasm;
+}
+
+void scr_key_poll(uint8_t id) __z88dk_fastcall __naked {
+    (void)id;
+    __asm
+        EXTERN __scr_key_poll
+        ld d, l
+        jp __scr_key_poll
+    __endasm;
+}
+
+uint8_t scr_key_down(uint8_t id, uint8_t code) __sdcccall(0) __naked {
+    (void)id; (void)code;
+    __asm
+        EXTERN __scr_key_down
+        ld hl, 2
+        add hl, sp
+        ld d, (hl)
+        inc hl
+        ld e, (hl)
+        call __scr_key_down
+        ld l, a
+        ret
+    __endasm;
+}
+
+uint8_t scr_key_pressed(uint8_t id, uint8_t code) __sdcccall(0) __naked {
+    (void)id; (void)code;
+    __asm
+        EXTERN __scr_key_pressed
+        ld hl, 2
+        add hl, sp
+        ld d, (hl)
+        inc hl
+        ld e, (hl)
+        call __scr_key_pressed
+        ld l, a
+        ret
+    __endasm;
+}
+
+uint8_t scr_key_released(uint8_t id, uint8_t code) __sdcccall(0) __naked {
+    (void)id; (void)code;
+    __asm
+        EXTERN __scr_key_released
+        ld hl, 2
+        add hl, sp
+        ld d, (hl)
+        inc hl
+        ld e, (hl)
+        call __scr_key_released
+        ld l, a
+        ret
+    __endasm;
+}

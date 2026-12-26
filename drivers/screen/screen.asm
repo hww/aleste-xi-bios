@@ -15,6 +15,7 @@ EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load
 EXTERN __display_wait_vblank, __display_command
 EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg
 EXTERN __env_cur_id, __env_handle_to_phys
+EXTERN __kbd_get_event, __kbd_locks
 EXTERN ovl_call, OVL_ID_SCR
 
 ; ---- Константы драйвера и команд ----
@@ -60,6 +61,16 @@ defc P3D_USER_FIRST         = 2
 defc P3D_ENTRY_CLEAR        = 2
 defc P3D_ENTRY_TEXT         = 3
 
+defc SCR_IN_STREAM          = 0x01
+defc SCR_IN_STATE           = 0x02
+defc SCR_IN_BOTH            = 0x03
+
+defc OFF_KEY_RINGS          = 0x1800    ; 8 * 32 = 256 байт (16 событий на экран)
+defc OFF_KEY_CUR            = 0x1900    ; 8 * 32 = 256 байт
+defc OFF_KEY_PREV           = 0x1A00    ; 8 * 32 = 256 байт
+defc OFF_KEY_MASK           = 0x1B00    ; 32 байта (маска зажатых при смене фокуса)
+defc OFF_PHYS_KEYS          = 0x1B20    ; 32 байта (физическое состояние всех клавиш)
+
 ; =============================================================================
 ; РЕЗИДЕНТНАЯ ТАБЛИЦА ВЕКТОРОВ (DRV_VTABLE — 5 обязательных + 8 сисколлов/методов = 39 байт)
 ; =============================================================================
@@ -71,6 +82,8 @@ PUBLIC __scr_detect, __scr_init, __scr_deinit, __scr_get_info, __scr_command
 PUBLIC __scr_open, __scr_close, __scr_submit, __scr_present
 PUBLIC __scr_wait, __scr_palette, __scr_activate, __scr_info
 PUBLIC __scr_sys_mode, __scr_sys_clear, __scr_sys_puts, __scr_panic
+PUBLIC __scr_key_mode, __scr_key_get, __scr_key_poll
+PUBLIC __scr_key_down, __scr_key_pressed, __scr_key_released
 
 __scr_vtable:
 __scr_detect:       jp scr_stub_detect          ; +0  mandatory
@@ -86,6 +99,12 @@ __scr_wait:         jp scr_wait_impl            ; +27 SYS_SCR_WAIT
 __scr_palette:      jp scr_stub_palette         ; +30 SYS_SCR_PALETTE
 __scr_activate:     jp scr_stub_activate        ; +33 SYS_SCR_ACTIVATE
 __scr_info:         jp scr_stub_info            ; +36 SYS_SCR_INFO
+__scr_key_mode:     jp scr_stub_key_mode        ; +39
+__scr_key_get:      jp scr_stub_key_get         ; +42
+__scr_key_poll:     jp scr_stub_key_poll        ; +45
+__scr_key_down:     jp scr_stub_key_down        ; +48
+__scr_key_pressed:  jp scr_stub_key_pressed     ; +51
+__scr_key_released: jp scr_stub_key_released    ; +54
 
 ; =============================================================================
 ; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA — только 6 байт горячего состояния!)
@@ -178,6 +197,37 @@ __scr_panic:
     db OVL_ID_SCR, 0
     dw scr_panic_ovl
 
+
+scr_stub_key_mode:
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_key_mode_ovl
+
+scr_stub_key_get:
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_key_get_ovl
+
+scr_stub_key_poll:
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_key_poll_ovl
+
+scr_stub_key_down:
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_key_down_ovl
+
+scr_stub_key_pressed:
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_key_pressed_ovl
+
+scr_stub_key_released:
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_key_released_ovl
+
 scr_q_head:         db 0
 scr_q_tail:         db 0
 scr_ovl_drawn:      db 0
@@ -211,6 +261,11 @@ scr_pump:
     push af
     ld a, (scr_buf_seg)
     out (MMU_PORT_BANK_2), a
+    
+    call ovl_call
+    db OVL_ID_SCR, 0
+    dw scr_input_pump_locked
+
     ld a, (scr_q_head)
     ld e, a
     ld d, 0
@@ -554,6 +609,9 @@ scr_open_ovl:
     ld (ix + 6), 0
     ld a, (scr_active)
     ld (ix + 7), a
+    ld (ix + 8), SCR_IN_BOTH
+    ld (ix + 9), 0
+    ld (ix + 10), 0
     push bc
     ld a, b
     add a, a
@@ -807,5 +865,415 @@ scr_activate_ovl:
     scr_sys_clear_ovl:
     scr_sys_puts_ovl:
     scr_panic_ovl:
+    xor a
+    ret
+
+; =============================================================================
+; МАРШРУТИЗАЦИЯ ВВОДА, ГОРЯЧИЕ КЛАВИШИ CTRL+F1..F8 И СОСТОЯНИЯ ЭКРАНОВ
+; =============================================================================
+
+; Локальный 2-байтный буфер события key_event_t в оверлее
+scr_ev_tmp:     db 0, 0
+
+; Вычисляет адрес байта и маску бита для HID-кода A в 32-байтном массиве HL
+; Вход:  A = hid_code, HL = база 32-байтного массива
+; Выход: HL = адрес байта, D = маска (1 << (code & 7))
+scr_bit_addr:
+    ld c, a
+    rrca
+    rrca
+    rrca
+    and 0x1F
+    ld e, a
+    ld d, 0
+    add hl, de
+    ld a, c
+    and 0x07
+    ld c, a
+    ld a, 0x01
+    jr z, @ba_ok
+@ba_rot:
+    rlca
+    dec c
+    jr nz, @ba_rot
+@ba_ok:
+    ld d, a
+    ret
+
+; Вычитывает события из kbd_get_event, обновляет OFF_PHYS_KEYS, перехватывает Ctrl+F1..F8
+; и маршрутизирует события в активный экран scr_active. (Банк 2 должен быть scr_buf_seg)
+scr_input_pump_locked:
+    ld a, (scr_state)
+    or a
+    ret z
+@pump_loop:
+    ld hl, scr_ev_tmp
+    call __kbd_get_event
+    or a
+    ret z
+    ld a, (scr_ev_tmp)          ; code
+    ld b, a
+    ld a, (scr_ev_tmp + 1)      ; flags
+    ld c, a
+
+    ; 1. Обновляем физическую карту OFF_PHYS_KEYS
+    push bc
+    ld a, b
+    ld hl, 0x8000 + OFF_PHYS_KEYS
+    call scr_bit_addr
+    pop bc
+    bit 0, c                    ; KEY_EV_DOWN?
+    jr z, @phys_up
+    ld a, (hl)
+    or d
+    ld (hl), a
+    jr @chk_hotkey
+@phys_up:
+    ld a, d
+    cpl
+    and (hl)
+    ld (hl), a
+
+@chk_hotkey:
+    ; 2. Проверка горячей клавиши Ctrl+F1..F8 (code 0x3A..0x41 при KEY_EV_DOWN и KEY_MOD_CTRL)
+    bit 0, c                    ; KEY_EV_DOWN?
+    jr z, @chk_mask
+    bit 1, c                    ; игнорируем автоповтор (KEY_EV_REPEAT)
+    jr nz, @chk_mask
+    bit 5, c                    ; KEY_MOD_CTRL?
+    jr z, @chk_mask
+    ld a, b
+    sub 0x3A                    ; KEY_F1 = 0x3A
+    jr c, @chk_mask
+    cp SCR_MAX                  ; 0..7?
+    jr nc, @chk_mask
+    ; Проверяем, открыт ли целевой экран A
+    ld e, a
+    push ix
+    call scr_calc_desc_ix
+    ld a, (ix + 0)
+    pop ix
+    cp SCR_ST_CLOSED
+    jr z, @pump_loop            ; экран закрыт — поглощаем событие
+    ld a, (scr_active)
+    cp e
+    jr z, @pump_loop            ; экран уже активен — поглощаем событие
+    ld d, e
+    call scr_activate_ovl       ; переключаем фокус (внутри обновится OFF_KEY_MASK!)
+    jr @pump_loop
+
+@chk_mask:
+    ; 3. Фильтрация клавиш, зажатых до смены фокуса (OFF_KEY_MASK)
+    push bc
+    ld a, b
+    ld hl, 0x8000 + OFF_KEY_MASK
+    call scr_bit_addr
+    pop bc
+    ld a, (hl)
+    and d
+    jr z, @route_active
+    ; Клавиша в маске: если отпущена — снимаем бит маски; в любом случае поглощаем
+    bit 0, c
+    jr nz, @pump_loop
+    ld a, d
+    cpl
+    and (hl)
+    ld (hl), a
+    jr @pump_loop
+
+@route_active:
+    ; 4. Маршрутизация в активный экран scr_active
+    ld a, (scr_active)
+    cp SCR_MAX
+    jr nc, @pump_loop
+    ld e, a                     ; E = active_id
+    push ix
+    call scr_calc_desc_ix
+    ld a, (ix + 8)              ; input_mode
+    ; 4a. Режим STATE (SCR_IN_STATE = 0x02)
+    bit 1, a
+    jr z, @chk_stream
+    push af
+    push bc
+    push de
+    ld a, e
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    add a, a                    ; active_id * 32
+    ld l, a
+    ld h, 0
+    ld de, 0x8000 + OFF_KEY_CUR
+    add hl, de
+    ld a, b                     ; code
+    call scr_bit_addr
+    pop de
+    pop bc
+    bit 0, c
+    jr z, @st_up
+    ld a, (hl)
+    or d
+    ld (hl), a
+    jr @st_done
+@st_up:
+    ld a, d
+    cpl
+    and (hl)
+    ld (hl), a
+@st_done:
+    pop af
+
+@chk_stream:
+    ; 4b. Режим STREAM (SCR_IN_STREAM = 0x01)
+    bit 0, a
+    jr z, @route_done
+    ld a, (ix + 9)              ; q_head
+    ld d, a
+    inc a
+    and 15                      ; кольцо на 16 событий
+    cp (ix + 10)                ; == q_tail (полно)?
+    jr z, @route_done
+    ld (ix + 9), a              ; новый q_head
+    ; Адрес записи: 0x8000 + OFF_KEY_RINGS + active_id*32 + D*2
+    ld a, e
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    add a, a                    ; active_id * 32
+    ld l, a
+    ld h, 0
+    ld a, d
+    add a, a                    ; D * 2
+    add a, l
+    ld l, a
+    ld de, 0x8000 + OFF_KEY_RINGS
+    add hl, de
+    ld (hl), b                  ; code
+    inc hl
+    ld (hl), c                  ; flags
+@route_done:
+    pop ix
+    jp @pump_loop
+
+; ---- Сисколл scr_key_mode(D = id, E = mode) -> A = err ----
+scr_key_mode_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @km_bad
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    push ix
+    ld a, d
+    call scr_calc_desc_ix
+    ld a, (ix + 0)
+    cp SCR_ST_CLOSED
+    jr z, @km_closed
+    ld (ix + 8), e
+    pop ix
+    pop af
+    out (MMU_PORT_BANK_2), a
+    xor a
+    ret
+@km_closed:
+    pop ix
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, ERR_WRONG_STATE
+    scf
+    ret
+@km_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+; ---- Сисколл scr_key_get(D = id, HL = key_event_t *ev) -> A = 1 если прочитано, 0 если пусто ----
+scr_key_get_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @kg_empty
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    push de
+    push hl
+    call scr_input_pump_locked
+    pop hl
+    pop de
+    push ix
+    ld a, d
+    call scr_calc_desc_ix
+    ld a, (ix + 10)             ; q_tail
+    cp (ix + 9)                 ; == q_head?
+    jr z, @kg_none
+    ld c, a
+    inc a
+    and 15
+    ld (ix + 10), a             ; новый q_tail
+    ; Читаем событие из OFF_KEY_RINGS + D*32 + C*2
+    ld a, d
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld a, c
+    add a, a
+    add a, e
+    ld e, a
+    push hl
+    ld hl, 0x8000 + OFF_KEY_RINGS
+    add hl, de
+    ld c, (hl)
+    inc hl
+    ld b, (hl)
+    pop hl
+    ld (hl), c                  ; ev->code
+    inc hl
+    ld (hl), b                  ; ev->flags
+    pop ix
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, 1
+    ret
+@kg_none:
+    pop ix
+    pop af
+    out (MMU_PORT_BANK_2), a
+@kg_empty:
+    xor a
+    ret
+
+; ---- Сисколл scr_key_poll(D = id): копирует CUR[id] -> PREV[id] и прокачивает ввод ----
+scr_key_poll_ovl:
+    ld a, d
+    cp SCR_MAX
+    ret nc
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    ld a, d
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    add a, a                    ; id * 32
+    ld e, a
+    ld d, 0
+    ld hl, 0x8000 + OFF_KEY_CUR
+    add hl, de
+    ld de, 0x0100
+    push hl
+    add hl, de
+    ex de, hl                   ; DE = OFF_KEY_PREV + id*32
+    pop hl                      ; HL = OFF_KEY_CUR + id*32
+    ld bc, 32
+    ldir
+    call scr_input_pump_locked
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ret
+
+; Вспомогательная проверка бита E в таблице (HL = OFF_KEY_CUR или OFF_KEY_PREV, D = id)
+scr_get_bit_cur_prev:
+    ld a, d
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    ld c, a
+    ld b, 0
+    add hl, bc
+    ld a, e
+    call scr_bit_addr
+    ld a, (hl)
+    and d
+    ld a, 0
+    ret z
+    inc a
+    ret
+
+; ---- Сисколл scr_key_down(D = id, E = code) -> A = 0/1 ----
+scr_key_down_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @kd_zero
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    push de
+    call scr_input_pump_locked
+    pop de
+    ld hl, 0x8000 + OFF_KEY_CUR
+    call scr_get_bit_cur_prev
+    ld b, a
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, b
+    ret
+@kd_zero:
+    xor a
+    ret
+
+; ---- Сисколл scr_key_pressed(D = id, E = code) -> A = 1 если CUR && !PREV ----
+scr_key_pressed_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @kp_zero
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    push de
+    ld hl, 0x8000 + OFF_KEY_CUR
+    call scr_get_bit_cur_prev
+    ld b, a                     ; B = CUR
+    pop de
+    ld hl, 0x8000 + OFF_KEY_PREV
+    call scr_get_bit_cur_prev   ; A = PREV
+    xor 1
+    and b                       ; CUR && !PREV
+    ld b, a
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, b
+    ret
+@kp_zero:
+    xor a
+    ret
+
+; ---- Сисколл scr_key_released(D = id, E = code) -> A = 1 если !CUR && PREV ----
+scr_key_released_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @kr_zero
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    push de
+    ld hl, 0x8000 + OFF_KEY_CUR
+    call scr_get_bit_cur_prev
+    xor 1
+    ld b, a                     ; B = !CUR
+    pop de
+    ld hl, 0x8000 + OFF_KEY_PREV
+    call scr_get_bit_cur_prev   ; A = PREV
+    and b                       ; !CUR && PREV
+    ld b, a
+    pop af
+    out (MMU_PORT_BANK_2), a
+    ld a, b
+    ret
+@kr_zero:
     xor a
     ret
