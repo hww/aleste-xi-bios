@@ -156,16 +156,24 @@ $(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm) $(GPU_ASM_BIN)
 ALL_SRC = $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 OBJS    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(patsubst %.asm,$(BUILD_DIR)/%.o,$(ALL_SRC)))
 
-$(BUILD_DIR)/%.o: %.asm $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC) | inc
+$(BUILD_DIR)/%.o: %.asm | inc
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 	@mv -f $(<).lis $(@:.o=.asm.lis)
 
-$(BUILD_DIR)/%.o: %.c $(HEADERS) $(GPU_VEC_H) | inc
+$(BUILD_DIR)/%.o: %.c $(HEADERS) | inc
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 	sed -i '1,3d' $(<).lis
 	mv -f $(<).lis $(@:.o=.c.lis)
+
+GPU_USERS = \
+	$(BUILD_DIR)/drivers/gpu/gpu.o \
+	$(BUILD_DIR)/src/drivers/gpu.o \
+	$(BUILD_DIR)/src/drivers/display.o \
+	$(BUILD_DIR)/src/drivers/screen.o
+
+$(GPU_USERS): $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC)
 
 $(ROM): $(OBJS)
 	$(MAKE) -C tools

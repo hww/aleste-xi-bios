@@ -33,6 +33,7 @@ SCENE_PNGS := $(ASSETS_DIR)/bg/bg_art.png \
 BIOS_ABI   := ../../build/bios_abi.asm
 DRV_SRCS   := ../../src/drivers/gpu.c \
               ../../src/drivers/display.c \
+              ../../src/drivers/screen.c \
               ../../src/drivers/dma.c \
               ../../src/drivers/mmu.c \
               ../../src/drivers/mmu_mem.c \
@@ -69,8 +70,6 @@ $(FX_COM): p3fx.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 $(SCROLL_COM): p3scroll.c $(DRV_SRCS) $(BIOS_ABI) $(COMMON_DEPS)
 	$(CC) $(CFLAGS) p3scroll.c $(DRV_SRCS) $(BIOS_ABI) -o $(SCROLL_COM) -create-app
 
-$(P3PACK): FORCE ; $(MAKE) -C $(P3PACK_DIR)
-
 $(GENASS): $(ASSETS_DIR)/gen_assets.c $(P3PACK_DIR)/depts/lodepng.c | build
 	$(HOST_CC) -O2 -I$(P3PACK_DIR)/depts $^ -o $@
 
@@ -81,6 +80,7 @@ $(GAME_BNK): $(P3PACK) $(SCENE_PNGS) $(ASSETS_DIR)/p3game.json
 
 dump: $(GAME_BNK) ; $(P3PACK) --dump $(GAME_BNK)
 
-FORCE:
+$(P3PACK): $(wildcard $(P3PACK_DIR)/*.c $(P3PACK_DIR)/*.h $(P3PACK_DIR)/Makefile)
+	$(MAKE) -C $(P3PACK_DIR)
 
 clean: ; rm -rf build $(ASSETS_OUT) *.COM *.def
