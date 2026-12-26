@@ -2,6 +2,10 @@
 #define DRIVERS_DISPLAY_H
 
 #include <stdint.h>
+#ifndef __SDCC
+#define __sdcccall(x)
+#define __z88dk_fastcall
+#endif
 
 /* Видеорежимы (3 класса буферов: 16, 32 и 64 КБ; высота 200 строк) */
 enum {
