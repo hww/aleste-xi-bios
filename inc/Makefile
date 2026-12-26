@@ -12,7 +12,6 @@ OUT_FILES = \
 	$(OUT_DIR)/drivers/mmu.inc \
 	$(OUT_DIR)/drivers/palette.inc \
 	$(OUT_DIR)/drivers/screen.inc \
-	$(OUT_DIR)/drivers/vbuf.inc \
 	$(OUT_DIR)/bios/undefined_method.inc
 
 

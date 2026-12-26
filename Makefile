@@ -56,7 +56,6 @@ DRIVERS = \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \
 	drivers/palette/palette.asm drivers/palette/palette_12b.asm \
-	drivers/vbuf/vbuf_16k1b.asm drivers/vbuf/vbuf_64k8b.asm drivers/vbuf/vbuf.asm \
 	drivers/audio/aduio_ay8910.asm drivers/audio/audio.asm \
 	drivers/int/int.asm drivers/int/int_lx.asm \
 	drivers/timer/timer.asm drivers/timer/timer_lx.asm \
@@ -67,8 +66,7 @@ DRIVERS = \
 	bios/irqsave.asm bios/boot.asm bios/dosgate.asm \
 	drivers/fdc/fdc.asm drivers/fdc/fdc_765.asm \
 	src/drivers/mmu.c src/drivers/mmu_mem.c src/drivers/env.c \
-	src/drivers/crtc.c src/drivers/palette.c src/drivers/vbuf8.c \
-	src/drivers/vbuf.c src/drivers/audio.c \
+	src/drivers/crtc.c src/drivers/palette.c src/drivers/audio.c \
 	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c \
 	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
 	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c src/drivers/font.c

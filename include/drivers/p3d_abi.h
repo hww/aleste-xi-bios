@@ -4,6 +4,9 @@
 
 #include "gpu_vec.h"
 #include <stdint.h>
+#include "gfx2d.h"
+#include "drivers/p3d_abi.h"
+
 
 #ifndef __SDCC
 #pragma pack(push, 1)
@@ -459,6 +462,8 @@ typedef struct {
   int16_t scalar;
   int16_t scalar2;
 } MathJob;
+
+void gpu_bind_surface(GpuClientArgs *args, const surface_t *s);
 
 #ifndef __SDCC
 #pragma pack(pop)

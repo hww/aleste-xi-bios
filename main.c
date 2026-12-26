@@ -19,12 +19,13 @@
 #include "drivers/dma.h"
 #include "drivers/dma_queue.h"
 #include "drivers/kbd.h"
-#include "drivers/vbuf8.h"
+#include "drivers/display.h"
 #include "drivers/snd.h"
 #include "drivers/gpu.h"
 #include "drivers/p3d_abi.h"
 #include "drivers/display.h"
 #include "drivers/screen.h"
+#include "gfx2d.h"
 #include "tune.h"
 #include "mod.h"
 #include "drivers/fdc.h"
@@ -223,9 +224,9 @@ static void cmd_p3d(void) {
     display_deinit();
     int_set_handler(INT_LINE_VBLANK, on_vblank);
     int_enable(INT_LINE_VBLANK);
-    vbuf8_text_mode();
-    palette_set_color_12b(0, 0x0026);
-    palette_set_color_12b(1, 0x0FFF);
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
 
     con_puts("gpu_call=");  con_puthex(rc_call);
     con_puts(" wait=");     con_puthex(rc_wait);
@@ -597,27 +598,28 @@ static void gfx_palette(void) {
 
 static void cmd_gfx(void) {
     uint16_t i;
-    vbuf8_activate();
+    surface_t s;
+    display_set_mode(DISPLAY_MODE_M64_320);
+    display_surface(DISPLAY_FRONT, &s);
+    gfx2d_begin(&s);
     gfx_palette();
-    vbuf8_clear(0);
-    for (i = 0; i < 240; i++) vbuf8_vline(40 + i, 10, 60, (uint8_t)(16 + i));   /* la rueda de tonos */
-    for (i = 0; i < 16; i++) vbuf8_fill_rect(8 + i * 19, 80, 16, 24, (uint8_t)i);
-    for (i = 0; i < 16; i++) vbuf8_line(160, 190, (uint16_t)(i * 21), 112, (uint8_t)(16 + i * 15));
-    vbuf8_rect(4, 4, 312, 192, 15);
-    vbuf8_rect(6, 6, 308, 188, 9);
-    vbuf8_colors(15, 0, 1);
-    vbuf8_text("Aleste LX - 320x200, 256 colours", 32, 30);
-    vbuf8_colors(14, 1, 0);
-    vbuf8_text(" vbuf_64k8b ", 112, 46);
-    vbuf8_key(0, 1);
-    for (i = 0; i < 4; i++) vbuf8_bitmap(gfx_sprite, 40 + i * 70, 130, 16, 16);
-    vbuf8_key(0, 0);
-    vbuf8_copy(40, 130, 250, 160, 16, 16);
-    while (!kbd_hit()) ;
+    gfx2d_clear(0);
+    for (i = 0; i < 240; i++) gfx2d_vline(40 + i, 10, 60, (uint8_t)(16 + i));
+    for (i = 0; i < 16; i++) gfx2d_fill(8 + i * 19, 80, 16, 24, (uint8_t)i);
+    for (i = 0; i < 16; i++) gfx2d_line(160, 190, (uint16_t)(i * 21), 112, (uint8_t)(16 + i * 15));
+    gfx2d_rect(4, 4, 312, 192, 15);
+    gfx2d_rect(6, 6, 308, 188, 9);
+    gfx2d_set_colors(15, GFX2D_TRANSPARENT);
+    gfx2d_text(32, 30, "Aleste LX - 320x200, 256 colours");
+    gfx2d_set_colors(14, 1);
+    gfx2d_text(112, 46, " display + gfx2d ");
+    for (i = 0; i < 4; i++) gfx2d_blit(dma_phys(gfx_sprite), 16, 40 + i * 70, 130, 16, 16, 0);
+    gfx2d_copy(40, 130, 250, 160, 16, 16);
     kbd_getc();
-    vbuf8_text_mode();
-    palette_set_color_12b(0, 0x0026);
-    palette_set_color_12b(1, 0x0FFF);
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
+    con_init();
 }
 
 static char line[64];
