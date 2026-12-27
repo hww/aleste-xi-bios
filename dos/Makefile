@@ -140,7 +140,7 @@ $(SYS_DIR)/ENVSYS.COM: test/sys/envsys.c test/sys/envsys_b.asm $(SYS_DIR)/envsys
 	@rm -f $(SYS_DIR)/*_CODE.bin $(SYS_DIR)/*.def test/sys/*.def
 
 $(SYS_DIR)/SCRTEST.COM: test/sys/scrtest.c $(ABI)
-	$(call BUILD_SYS_COM,scrtest.c ../../../src/drivers/screen.c ../../../src/drivers/kbd.c ../../../src/drivers/dma.c ../../../src/drivers/display.c ../../../src/drivers/gpu.c,SCRTEST.COM)
+	$(call BUILD_SYS_COM,scrtest.c ../../../src/drivers/screen.c ../../../src/drivers/kbd.c ../../../src/drivers/dma.c ../../../src/drivers/display.c ../../../src/drivers/gpu.c ../../../src/drivers/font.c ../../../src/drivers/mmu.c,SCRTEST.COM)
 
 $(SYS_DIR)/ENVTEST.COM: test/sys/envtest.c test/sys/tlib.h $(ABI)
 	$(call BUILD_SYS_COM,envtest.c,ENVTEST.COM)
