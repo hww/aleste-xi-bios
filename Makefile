@@ -107,13 +107,23 @@ rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(ABI) $(ABI_ID)
 	$(MAKE) -C dos dos
 
-disk: rom $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H)
-	$(MAKE) -C dos disk
+DBG_MAPS = $(BUILD_DIR)/aleste.map $(BUILD_DIR)/dos/lxdos.map \
+           $(BUILD_DIR)/dos/test/sys/SCRTEST.map \
+           $(BUILD_DIR)/dos/p3de/P3LINES.map \
+           $(BUILD_DIR)/dos/p3de/P3GAME.map
+
+$(BUILD_DIR)/dbg.json: $(DBG_MAPS)
 	$(MAKE) -C tools mkdbg
-	./tools/mkdbg -o $(BUILD_DIR)/dbg.json \
+	./tools/mkdbg -o $@ \
 		--mod $(BUILD_DIR)/aleste.map $(BUILD_DIR) 0x000000 \
 		--mod $(BUILD_DIR)/dos/lxdos.map $(BUILD_DIR)/dos 0xF00000 \
-		--mod dos/p3de/P3LINES.map dos/p3de/p3lines.c.lis 0xF40000
+		--mod $(BUILD_DIR)/dos/test/sys/SCRTEST.map $(BUILD_DIR)/dos/test/sys/scrtest.c.lis 0xF40000 \
+		--mod $(BUILD_DIR)/dos/p3de/P3LINES.map $(BUILD_DIR)/dos/p3de/p3lines.c.lis 0xF40000 \
+		--mod $(BUILD_DIR)/dos/p3de/P3GAME.map $(BUILD_DIR)/dos/p3de/p3game.c.lis 0xF40000
+
+disk: rom $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H)
+	$(MAKE) -C dos disk
+	$(MAKE) $(BUILD_DIR)/dbg.json
 
 songs:
 	$(MAKE) -C dos songs

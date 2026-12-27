@@ -238,15 +238,33 @@ scr_stub_key_released:
     db OVL_ID_SCR, 0
     dw scr_key_released_ovl
 
+scr_map_depth:      db 0
+
 scr_map_buf:
     di
+    push hl
+    ld hl, scr_map_depth
+    ld a, (hl)
+    inc (hl)
+    or a
+    jr nz, @already_mapped
+    in a, (MMU_PORT_BANK_2)
+    ld (scr_win2_bank), a
+@already_mapped:
+    pop hl
     ld a, (scr_buf_seg)
     out (MMU_PORT_BANK_2), a
     ret
 
 scr_unmap_buf:
+    push hl
+    ld hl, scr_map_depth
+    dec (hl)
+    pop hl
+    ret nz
     ld a, (scr_win2_bank)
     out (MMU_PORT_BANK_2), a
+    ei
     ret
 
 
@@ -534,7 +552,10 @@ scr_init_ovl:
     ld a, (scr_state)
     or a
     jr nz, @rehook
-    ld a, MM_SYS_SEG + 3
+    ld b, 0x41
+    ld c, 0
+    call __mmu_mgr_alloc_seg
+    ret c
     ld (scr_buf_seg), a
     call scr_map_buf
 
@@ -600,6 +621,7 @@ scr_open_ovl:
     pop de
     ret c
 @already_init:
+    push ix
     call scr_map_buf
     ld b, 0
     ld ix, 0x8000 + OFF_SCR_TABLE
@@ -644,11 +666,13 @@ scr_open_ovl:
     ld (hl), 0x0F
     pop bc
     call scr_unmap_buf
+    pop ix
     ld a, b
     or a
     ret
 @no_slots:
     call scr_unmap_buf
+    pop ix
     ld a, ERR_OUT_OF_MEMORY
     scf
     ret
@@ -673,9 +697,11 @@ scr_palette_ovl:
     ld (hl), c
     inc hl
     ld (hl), b
+    push ix
     ld a, d
     call scr_calc_desc_ix
     set 7, (ix + 3)
+    pop ix
     call scr_unmap_buf
     ld a, (scr_active)
     cp d
@@ -705,6 +731,7 @@ scr_activate_ovl:
     ld (scr_flip_pend), a
     ei
     call scr_map_buf
+    push ix
     ld a, d
     call scr_calc_desc_ix
     ld a, (ix + 0)
@@ -747,8 +774,16 @@ scr_activate_ovl:
     ld a, b
     cp c
     jr z, @same_mode
+    push bc
+    push de
+    push hl
+    push ix
     ld a, b
     call __display_set_mode
+    pop ix
+    pop hl
+    pop de
+    pop bc
 @same_mode:
     ld a, d
     call scr_calc_desc_ix
@@ -826,10 +861,12 @@ scr_activate_ovl:
     jp (hl)
 @new_ret:
 @new_no_ops:
+    pop ix
     call scr_unmap_buf
     xor a
     ret
 @err_closed:
+    pop ix
     call scr_unmap_buf
     ld a, ERR_WRONG_STATE
     scf
@@ -843,12 +880,14 @@ scr_activate_ovl:
     cp SCR_MAX
     jr nc, @bad
     call scr_map_buf
+    push ix
     ld a, d
     call scr_calc_desc_ix
     ld e, (ix + 7)
     ld (ix + 0), SCR_ST_CLOSED
     ld (ix + 4), 0
     ld (ix + 5), 0
+    pop ix
     call scr_unmap_buf
     ld a, (scr_active)
     cp d
@@ -877,10 +916,12 @@ scr_activate_ovl:
     cp SCR_MAX
     jr nc, @zero
     call scr_map_buf
+    push ix
     ld a, d
     call scr_calc_desc_ix
     ld b, (ix + 6)
     ld (ix + 6), 0
+    pop ix
     call scr_unmap_buf
     ld a, b
     ret
@@ -977,8 +1018,10 @@ scr_input_pump_locked:
     jr z, @chk_mask
     bit 1, c                    ; игнорируем автоповтор (KEY_EV_REPEAT)
     jr nz, @chk_mask
-    bit 5, c                    ; KEY_MOD_CTRL?
-    jr z, @chk_mask
+    ld a, c
+    and 0xF0
+    cp 0x60                     ; Linux tty style: Ctrl+Alt+F1..F8
+    jr nz, @chk_mask
     ld a, b
     sub 0x3A                    ; KEY_F1 = 0x3A
     jr c, @chk_mask

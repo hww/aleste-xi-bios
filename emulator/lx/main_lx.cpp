@@ -543,7 +543,7 @@ POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) 
                     continue;
                 }
                 // Эмуляторные хоткеи перенесены на Ctrl+Alt+F1..F5, чтобы Ctrl+F1..F8 уходили в Aleste LX
-                bool ctrl_alt = (SDL_GetModState() & KMOD_CTRL) && (SDL_GetModState() & KMOD_ALT);
+                bool ctrl_alt = (SDL_GetModState() & KMOD_CTRL) && (SDL_GetModState() & KMOD_SHIFT);
                 if (ctrl_alt && e.key.keysym.scancode == SDL_SCANCODE_F5) {
                     if (down) set_grab(!mouse_grab);
                     continue;
