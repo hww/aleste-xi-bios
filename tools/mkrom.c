@@ -42,14 +42,14 @@ typedef struct {
 } Section;
 
 static Section SECTIONS[] = {
-    { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0x0000, 0x0200  },
-    { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0x0200, 0xC000  },
-    { "DOS_TOP",    "DOS_TOP",        "_DOS_TOP.bin",        0xC000, 0xCA40  },
-    { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0xC000, 0xE900  },
-    { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0xF000, 0xFC00  },
-    { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },
-    { "DRV_KSTACK", "DRV_KSTACK",     "_DRV_KSTACK.bin",     0xFF40, 0xFFFD  },
-    { "DRV_GATE",   "DRV_GATE",       "_DRV_GATE.bin",       0xFFFD, 0x10000 },
+    { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0, 0 },
+    { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0, 0 },
+    { "DOS_TOP",    "DOS_TOP",        "_DOS_TOP.bin",        0, 0 },
+    { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0, 0 },
+    { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0, 0 },
+    { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0, 0 },
+    { "DRV_KSTACK", "DRV_KSTACK",     "_DRV_KSTACK.bin",     0, 0 },
+    { "DRV_GATE",   "DRV_GATE",       "_DRV_GATE.bin",       0, 0 },
 };
 
 #define NUM_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))

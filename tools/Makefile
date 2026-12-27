@@ -1,7 +1,7 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-TOOLS       = mkrom mkdos geninc aleste-dap mkdbg bin2font
+TOOLS       = mkrom mkdos geninc aleste-dap mkdbg bin2font inc2h
 DAP_SRC     = $(abspath ../.vscode/aleste-dap)
 WSL_EXT     = $(HOME)/.vscode-server/extensions/local.aleste-dap-0.1.0
 DAP_STAMP   = .dap-installed

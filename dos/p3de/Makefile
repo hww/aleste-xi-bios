@@ -39,7 +39,7 @@ DRV_SRCS   := ../../src/drivers/gpu.c \
               ../../src/drivers/mmu_mem.c \
               ../../src/drivers/kbd.c
 
-INC_FLAGS  := -I../../include -I../../build -I../../build/inc -I.
+INC_FLAGS  := -I../../include -I../../build/include -I../../build -I../../build/inc -I.
 CFLAGS     := +cpm -compiler=sdcc --list --c-code-in-asm -m -O3 $(INC_FLAGS)
 
 

@@ -26,7 +26,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "hw.h"
-#include "../../include/hardware/memmap.h"
+#include "hardware/memmap.h"
 #include "demo.h"
 #ifdef GPUDEMO2
 #define BENCH_FILE "BENCH2.TXT"

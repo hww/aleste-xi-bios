@@ -30,11 +30,11 @@ pk2_%.h: gpu2/%.asm $(GPU1_INC) $(GPU2_INC)
 	$(GPU_ASM) $< -c pk_$* > $@
 
 GPUDEMO.COM: $(C_SRCS) $(C_HDRS) $(ALL_PK_H) $(ABI)
-	$(CC) +cpm -compiler=sdcc -SO3 $(C_SRCS) $(ABI) -o $@ -create-app
+	$(CC) +cpm -compiler=sdcc -SO3 -I../../include -I../../build/include $(C_SRCS) $(ABI) -o $@ -create-app
 	rm -f *.def
 
 GPUDEMO2.COM: $(C_SRCS) $(C_HDRS) $(ALL_PK_H) $(ABI)
-	$(CC) +cpm -compiler=sdcc -SO3 -DGPUDEMO2 $(C_SRCS) $(ABI) -o $@ -create-app
+	$(CC) +cpm -compiler=sdcc -SO3 -I../../include -I../../build/include -DGPUDEMO2 $(C_SRCS) $(ABI) -o $@ -create-app
 	rm -f *.def
 
 clean:

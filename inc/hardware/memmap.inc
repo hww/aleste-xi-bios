@@ -53,3 +53,19 @@ defc MM_TPA_TOP       = 0xC5A0            ; 0006h: BDOS entry, top of the progra
 defc MM_CPM_SIZE      = 0x00A0            ; CP/M entry points at MM_TPA_TOP
 defc MM_STACK_LOW     = MM_TPA_TOP + MM_CPM_SIZE    ; 0xC640: bottom of the LX-DOS stack
 defc MM_STACK_TOP     = 0xCA40            ; top of the LX-DOS stack = end of DOS_TOP
+
+; 24-bit physical addresses (for C / DMA)
+defc MM_KERNEL_PHYS   = 0xC00000
+defc MM_SYS_PHYS      = 0xF00000
+defc MM_TPA_PHYS      = 0xF40000
+defc MM_TEXT_PHYS     = 0xFD0000
+defc MM_GFX8_PHYS     = 0xFA0000
+
+; LX.ROM section layout (used by asm/sections.asm and tools/mkrom.c)
+defc MM_ROM_START     = 0xC00000
+defc MM_ROM_CODE      = 0xC00200
+defc MM_DRV_CODE      = 0xC0CA40
+defc MM_DRV_DATA      = 0xC0EF00
+defc MM_DRV_VTABLE    = 0xC0FBA0
+defc MM_DRV_KSTACK    = 0xC0FF40
+defc MM_DRV_GATE      = 0xC0FFFD
