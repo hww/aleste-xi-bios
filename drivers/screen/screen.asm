@@ -33,9 +33,16 @@ defc CMD_OWNER_EXIT         = 0x70
 defc GPU_CMD_SET_HOOK       = 0x21
 
 ; ---- Режимы системного экрана 0 ----
-defc SYS_HIDDEN             = 0
-defc SYS_OVERLAY            = 1
-defc SYS_EXCLUSIVE          = 2
+defc SCR_EVT_ACTIVATED      = 0x01
+defc SCR_EVT_DEACTIVATED    = 0x02
+
+defc SCR_SYS_HIDDEN         = 0
+defc SCR_SYS_OVERLAY        = 1
+defc SCR_SYS_EXCLUSIVE      = 2
+
+defc SYS_HIDDEN             = SCR_SYS_HIDDEN
+defc SYS_OVERLAY            = SCR_SYS_OVERLAY
+defc SYS_EXCLUSIVE          = SCR_SYS_EXCLUSIVE
 
 ; ---- Состояния клиентского экрана ----
 defc SCR_ST_CLOSED          = 0
@@ -61,6 +68,7 @@ defc P3D_USER_FIRST         = 2
 defc P3D_ENTRY_CLEAR        = 2
 defc P3D_ENTRY_TEXT         = 3
 
+defc SCR_IN_NONE            = 0x00
 defc SCR_IN_STREAM          = 0x01
 defc SCR_IN_STATE           = 0x02
 defc SCR_IN_BOTH            = 0x03

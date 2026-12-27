@@ -32,9 +32,16 @@ defc DISP_CMD_SET_HOOK      = 0x22
 
 ; ---- Аппаратные константы ----
 defc IRQ_LINE_VBLANK        = 2
-defc DISPLAY_MODE_COUNT     = 9
 defc DISPLAY_MODE_M16_640   = 0
+defc DISPLAY_MODE_M16_320   = 1
+defc DISPLAY_MODE_M16_160   = 2
+defc DISPLAY_MODE_M16_80    = 3
+defc DISPLAY_MODE_M32_640   = 4
+defc DISPLAY_MODE_M32_320   = 5
+defc DISPLAY_MODE_M32_160   = 6
+defc DISPLAY_MODE_M64_640   = 7
 defc DISPLAY_MODE_M64_320   = 8
+defc DISPLAY_MODE_COUNT     = 9
 
 defc DISPLAY_FRONT          = 0
 defc DISPLAY_BACK           = 1

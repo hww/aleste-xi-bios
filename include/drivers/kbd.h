@@ -2,6 +2,7 @@
 #define __KBD_H__
 
 #include <stdint.h>
+#include "drivers/kbd_defs.h"
 
 /* Специальные коды, возвращаемые key_to_char() / kbd_getc() */
 #define KBD_UP      0x80
@@ -24,17 +25,8 @@
 #define KBD_SH_CAPS  0x04
 
 /* Флаги события key_event_t.flags */
-#define KEY_EV_DOWN     0x01
-#define KEY_EV_REPEAT   0x02
-#define KEY_MOD_SHIFT   0x10
-#define KEY_MOD_CTRL    0x20
-#define KEY_MOD_ALT     0x40
-#define KEY_MOD_ALTGR   0x80
 
 /* Флаги индикаторов kbd_locks() */
-#define KBD_LOCK_CAPS   0x01
-#define KBD_LOCK_NUM    0x02
-#define KBD_LOCK_SCROLL 0x04
 
 /* Коды клавиш USB HID Keyboard Page (0x07) */
 #define KEY_NONE        0x00

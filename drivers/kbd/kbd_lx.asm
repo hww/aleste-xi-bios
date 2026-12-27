@@ -29,6 +29,16 @@ defc LOCK_CAPS      = 0x01
 defc LOCK_NUM       = 0x02
 defc LOCK_SCROLL    = 0x04
 
+defc KEY_EV_DOWN    = EV_DOWN
+defc KEY_EV_REPEAT  = EV_REPEAT
+defc KEY_MOD_SHIFT  = MOD_SHIFT
+defc KEY_MOD_CTRL   = MOD_CTRL
+defc KEY_MOD_ALT    = MOD_ALT
+defc KEY_MOD_ALTGR  = MOD_ALTGR
+defc KBD_LOCK_CAPS  = LOCK_CAPS
+defc KBD_LOCK_NUM   = LOCK_NUM
+defc KBD_LOCK_SCROLL = LOCK_SCROLL
+
 EXTERN __int_set_handler, __int_enable, __int_disable
 
 SECTION DRV_CODE

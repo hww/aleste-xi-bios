@@ -156,11 +156,13 @@ int main(int argc, char **argv) {
             char expr[512];
             convert_expr(expr_start, expr, sizeof(expr));
             if (expr[0]) {
+                fprintf(fout, "#ifndef %s\n", name);
                 if (cmt_buf[0]) {
                     fprintf(fout, "#define %-28s (%s) /* %s */\n", name, expr, cmt_buf);
                 } else {
                     fprintf(fout, "#define %-28s (%s)\n", name, expr);
                 }
+                fprintf(fout, "#endif\n");
             }
         }
     }

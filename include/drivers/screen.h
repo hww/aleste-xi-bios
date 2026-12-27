@@ -3,21 +3,7 @@
 
 #include <stdint.h>
 #include "drivers/kbd.h"
-
-/* События экрана (поллятся приложением в своём адресном пространстве) */
-#define SCR_EVT_ACTIVATED    0x01
-#define SCR_EVT_DEACTIVATED  0x02
-
-/* Режимы системного оверлея */
-#define SCR_SYS_HIDDEN       0
-#define SCR_SYS_OVERLAY      1
-#define SCR_SYS_EXCLUSIVE    2
-
-/* Режимы клавиатурного ввода экрана (Spec Section 9.2) */
-#define SCR_IN_NONE          0x00
-#define SCR_IN_STREAM        0x01
-#define SCR_IN_STATE         0x02
-#define SCR_IN_BOTH          0x03
+#include "drivers/screen_defs.h"
 
 /* Доверенные коллбэки только для резидентного кода ядра (NULL для .COM) */
 typedef struct {

@@ -23,7 +23,10 @@ H_FILES = \
 	$(H_OUT_DIR)/bios/errors.h \
 	$(H_OUT_DIR)/bios/drivers_defs.h \
 	$(H_OUT_DIR)/hardware/memory_aleste_defs.h \
-	$(H_OUT_DIR)/hardware/ports_cpc_defs.h
+	$(H_OUT_DIR)/hardware/ports_cpc_defs.h \
+	$(H_OUT_DIR)/drivers/display_defs.h \
+	$(H_OUT_DIR)/drivers/screen_defs.h \
+	$(H_OUT_DIR)/drivers/kbd_defs.h
 
 .PHONY: all clean
 
@@ -87,7 +90,23 @@ $(H_OUT_DIR)/hardware/memory_aleste_defs.h: hardware/memory_aleste.inc $(INC2H)
 	@mkdir -p $(dir $@)
 	$(INC2H) -o $@ $<
 
-$(H_OUT_DIR)/hardware/ports_cpc_defs.h: hardware/ports_cpc.inc $(INC2H)
+$(H_OUT_DIR)/hardware/ports_cpc_defs.h \
+	$(H_OUT_DIR)/drivers/display_defs.h \
+	$(H_OUT_DIR)/drivers/screen_defs.h \
+	$(H_OUT_DIR)/drivers/kbd_defs.h: hardware/ports_cpc.inc $(INC2H)
+	@mkdir -p $(dir $@)
+	$(INC2H) -o $@ $<
+
+
+$(H_OUT_DIR)/drivers/display_defs.h: $(DRV_DIR)/display/display.asm $(INC2H)
+	@mkdir -p $(dir $@)
+	$(INC2H) -o $@ $<
+
+$(H_OUT_DIR)/drivers/screen_defs.h: $(DRV_DIR)/screen/screen.asm $(INC2H)
+	@mkdir -p $(dir $@)
+	$(INC2H) -o $@ $<
+
+$(H_OUT_DIR)/drivers/kbd_defs.h: $(DRV_DIR)/kbd/kbd_lx.asm $(INC2H)
 	@mkdir -p $(dir $@)
 	$(INC2H) -o $@ $<
 
