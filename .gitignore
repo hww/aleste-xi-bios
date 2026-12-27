@@ -73,6 +73,8 @@ tools/mkrom
 tools/geninc
 tools/mkdos
 tools/mkdbg
+tools/inc2h
+tools/bin2font
 tools/msxdisk/make_msxdisk
 dos/test/gpu/tools/mkspr
 dos/test/mag/tools/mkpal
