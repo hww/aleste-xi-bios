@@ -31,13 +31,13 @@ uint8_t scr_deinit(void);
 
 /* Открыть экран с заданным режимом CRTC, страницей таблиц P3D и опциональными ops ядра.
    Возвращает ID экрана (0..7) или 0xFF при ошибке. */
-uint8_t scr_open(uint8_t mode, uint8_t table_page, const scr_ops_t *kernel_ops);
+uint8_t scr_open(uint8_t mode, uint8_t table_page, const scr_ops_t *kernel_ops) __sdcccall(0);
 
 /* Закрыть экран (если он был активен — фокус автоматически возвращается предыдущему экрану) */
 uint8_t scr_close(uint8_t id) __z88dk_fastcall;
 
 /* Установить цвет палитры экрана (пишет в OFF_PAL_SAVE[id] и в железо, если экран активен) */
-uint8_t scr_palette(uint8_t id, uint8_t index, uint16_t rgb12) __naked ;
+uint8_t scr_palette(uint8_t id, uint8_t index, uint16_t rgb12) __sdcccall(0);
 
 /* Загрузить диапазон цветов палитры (count записей uint16_t rgb12 начиная с first) */
 uint8_t scr_palette_load(uint8_t id, uint8_t first, uint16_t count, const uint16_t *rgb12_arr);

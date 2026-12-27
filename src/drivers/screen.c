@@ -27,7 +27,7 @@ uint8_t scr_deinit(void) __naked {
     __endasm;
 }
 
-uint8_t scr_open(uint8_t mode, uint8_t table_page, const scr_ops_t *kernel_ops) __naked  {
+uint8_t scr_open(uint8_t mode, uint8_t table_page, const scr_ops_t *kernel_ops)  __sdcccall(0)  __naked {
     (void)mode;
     (void)table_page;
     (void)kernel_ops;
@@ -65,7 +65,7 @@ uint8_t scr_close(uint8_t id) __z88dk_fastcall __naked {
     __endasm;
 }
 
-uint8_t scr_palette(uint8_t id, uint8_t index, uint16_t rgb12) __naked  {
+uint8_t scr_palette(uint8_t id, uint8_t index, uint16_t rgb12) __naked   __sdcccall(0) {
     (void)id;
     (void)index;
     (void)rgb12;
@@ -214,6 +214,15 @@ uint8_t scr_key_released(uint8_t id, uint8_t code) __sdcccall(0) __naked {
         inc hl
         ld e, (hl)
         call __scr_key_released
+        ld l, a
+        ret
+    __endasm;
+}
+
+uint8_t scr_key_locks(void) __naked {
+    __asm
+        EXTERN __kbd_locks
+        call __kbd_locks
         ld l, a
         ret
     __endasm;

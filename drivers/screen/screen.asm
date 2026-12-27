@@ -13,10 +13,10 @@ include "drivers/display.inc"
 EXTERN __gpu_call, __gpu_poll, __gpu_wait, __gpu_command, __gpu_load
 EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load
 EXTERN __display_wait_vblank, __display_command
-EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg
+EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg, __mmu_set_page
 EXTERN __env_cur_id, __env_handle_to_phys
 EXTERN __kbd_get_event, __kbd_locks
-EXTERN ovl_call, OVL_ID_SCR
+EXTERN ovl_call, ovl_depth, OVL_ID_SCR
 
 ; ---- Константы драйвера и команд ----
 defc API_STATIC_BIT         = 1 << 1
@@ -84,6 +84,7 @@ PUBLIC __scr_wait, __scr_palette, __scr_activate, __scr_info
 PUBLIC __scr_sys_mode, __scr_sys_clear, __scr_sys_puts, __scr_panic
 PUBLIC __scr_key_mode, __scr_key_get, __scr_key_poll
 PUBLIC __scr_key_down, __scr_key_pressed, __scr_key_released
+PUBLIC scr_win2_bank
 
 __scr_vtable:
 __scr_detect:       jp scr_stub_detect          ; +0  mandatory
@@ -117,6 +118,7 @@ scr_sys_mode:       db SYS_HIDDEN   ; режим системного экран
 scr_q_count:        db 0            ; записей в очереди
 scr_flip_pend:      db 0            ; 1 = ждём завершения VBlank flip
 scr_frame_closed:   db 0            ; 1 = present вызван, ждём конца очереди
+scr_win2_bank:      db 0x02         ; текущий банк Окна 2 (0x02=ROM, 0xC2=LX-DOS, 0xD2=TPA)
 
 if ($ & 1)
     db 0
@@ -228,6 +230,18 @@ scr_stub_key_released:
     db OVL_ID_SCR, 0
     dw scr_key_released_ovl
 
+scr_map_buf:
+    di
+    ld a, (scr_buf_seg)
+    out (MMU_PORT_BANK_2), a
+    ret
+
+scr_unmap_buf:
+    ld a, (scr_win2_bank)
+    out (MMU_PORT_BANK_2), a
+    ret
+
+
 scr_q_head:         db 0
 scr_q_tail:         db 0
 scr_ovl_drawn:      db 0
@@ -249,6 +263,16 @@ scr_on_vblank:
     jp scr_pump
 
 scr_pump:
+    ld a, (ovl_depth)
+    or a
+    ret nz
+    ld a, (scr_q_count)
+    or a
+    jr nz, @pump_work
+    ld a, (scr_frame_closed)
+    or a
+    ret z
+@pump_work:
     call __gpu_poll
     ret c
     ld a, (scr_flip_pend)
@@ -257,10 +281,7 @@ scr_pump:
     ld a, (scr_q_count)
     or a
     jr z, @queue_empty
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     
     call ovl_call
     db OVL_ID_SCR, 0
@@ -305,13 +326,11 @@ scr_pump:
     ld (scr_q_head), a
     ld hl, scr_q_count
     dec (hl)
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ret
 @back_not_ready:
     pop hl
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ret
 @queue_empty:
     ld a, (scr_frame_closed)
@@ -344,10 +363,7 @@ scr_submit_impl:
     ld a, e
     or a
     ret z
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     ld a, d
     add a, a
     add a, a
@@ -436,14 +452,12 @@ scr_submit_impl:
     ld (scr_q_count), a
     dec e
     jr nz, @sub_loop
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     call scr_pump
     xor a
     ret
 @bad_rec:
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, ERR_INVALID_PARAM
     scf
     ret
@@ -491,7 +505,7 @@ scr_wait_impl:
 ; =============================================================================
 ; УПРАВЛЕНИЕ ЭКРАНАМИ И АКТИВАЦИЯ В ОВЕРЛЕЕ (OVL_GPU_P1, сегмент B2h)
 ; =============================================================================
-    SECTION OVL_GPU_P1
+    SECTION OVL_SCR_P1
     scr_info_block:
     dw scr_name
     db 1, 0
@@ -507,57 +521,52 @@ scr_wait_impl:
     ld a, 1
     or a
     ret
-    scr_init_ovl:
+
+scr_init_ovl:
     ld a, (scr_state)
     or a
-    jr nz, @ok
-    ld b, 0
-    ld c, OWNER_SYSTEM
-    call __mmu_mgr_alloc_seg
-    ret c
+    jr nz, @rehook
+    ld a, MM_SYS_SEG + 3
     ld (scr_buf_seg), a
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
+
     ld hl, 0x8000
     ld de, 0x8001
     ld (hl), 0
     ld bc, 0x3FFF
     ldir
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
+@rehook:
     ld a, GPU_CMD_SET_HOOK
     ld hl, scr_on_gpu_done
     call __gpu_command
     ld a, DISP_CMD_SET_HOOK
     ld hl, scr_on_vblank
     call __display_command
-    ld a, 0xFF
-    ld (scr_active), a
     ld a, 1
     ld (scr_state), a
-@ok:
     xor a
     ret
-    scr_deinit_ovl:
-    ld a, GPU_CMD_SET_HOOK
-    ld hl, scr_on_gpu_done
-    call __gpu_command
-    ld a, DISP_CMD_SET_HOOK
-    ld hl, scr_on_vblank
-    call __display_command
-    ld a, (scr_buf_seg)
+
+scr_deinit_ovl:
+    ld a, (scr_state)
     or a
-    jr z, @done
-    ld c, OWNER_SYSTEM
+    ret z
+    di
+    xor a
+    ld (scr_q_count), a
+    ld (scr_frame_closed), a
+    ld (scr_flip_pend), a
+    ld (scr_state), a
+    ld a, 0xFF
+    ld (scr_active), a
+    ei
+    ld a, (scr_buf_seg)
     call __mmu_mgr_release_seg
     xor a
     ld (scr_buf_seg), a
-@done:
-    xor a
-    ld (scr_state), a
     ret
+
 
 scr_calc_desc_ix:
     push de
@@ -573,17 +582,17 @@ scr_calc_desc_ix:
     ret
 
 scr_open_ovl:
-    push de
-    push hl
     ld a, (scr_state)
     or a
-    call z, scr_init_ovl
+    jr nz, @already_init
+    push de
+    push hl
+    call scr_init_ovl
     pop hl
     pop de
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    ret c
+@already_init:
+    call scr_map_buf
     ld b, 0
     ld ix, 0x8000 + OFF_SCR_TABLE
 @find_slot:
@@ -626,14 +635,12 @@ scr_open_ovl:
     inc hl
     ld (hl), 0x0F
     pop bc
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, b
     or a
     ret
 @no_slots:
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, ERR_OUT_OF_MEMORY
     scf
     ret
@@ -642,10 +649,7 @@ scr_palette_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @bad
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     push hl
     ld a, d
     add a, a
@@ -661,8 +665,10 @@ scr_palette_ovl:
     ld (hl), c
     inc hl
     ld (hl), b
-    pop af
-    out (MMU_PORT_BANK_2), a
+    ld a, d
+    call scr_calc_desc_ix
+    set 7, (ix + 3)
+    call scr_unmap_buf
     ld a, (scr_active)
     cp d
     jr nz, @done
@@ -690,10 +696,7 @@ scr_activate_ovl:
     ld (scr_frame_closed), a
     ld (scr_flip_pend), a
     ei
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     ld a, d
     call scr_calc_desc_ix
     ld a, (ix + 0)
@@ -739,6 +742,10 @@ scr_activate_ovl:
     ld a, b
     call __display_set_mode
 @same_mode:
+    ld a, d
+    call scr_calc_desc_ix
+    bit 7, (ix + 3)             ; палитра задавалась через scr_palette?
+    jr z, @skip_pal
     push de
     ld a, d
     add a, a
@@ -761,9 +768,41 @@ scr_activate_ovl:
     inc b
     jr nz, @pal_loop
     pop de
+@skip_pal:
+    ; Очищаем OFF_KEY_CUR[D] (32 байта) и OFF_KEY_PREV[D] (32 байта)
+    push de
+    ld a, d
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    add a, a                    ; D * 32
+    ld e, a
+    ld d, 0
+    ld hl, 0x8000 + OFF_KEY_CUR
+    add hl, de
+    push hl
+    ld d, h
+    ld e, l
+    inc de
+    ld (hl), 0
+    ld bc, 31
+    ldir
+    pop hl
+    ld de, 0x0100               ; OFF_KEY_PREV - OFF_KEY_CUR
+    add hl, de
+    ld d, h
+    ld e, l
+    inc de
+    ld (hl), 0
+    ld bc, 31
+    ldir
+    pop de
     ld a, d
     call scr_calc_desc_ix
     ld (ix + 0), SCR_ST_ACTIVE
+
+
     ld a, (ix + 6)
     or 0x01
     ld (ix + 6), a
@@ -779,13 +818,11 @@ scr_activate_ovl:
     jp (hl)
 @new_ret:
 @new_no_ops:
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     xor a
     ret
 @err_closed:
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, ERR_WRONG_STATE
     scf
     ret
@@ -797,18 +834,14 @@ scr_activate_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @bad
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     ld a, d
     call scr_calc_desc_ix
     ld e, (ix + 7)
     ld (ix + 0), SCR_ST_CLOSED
     ld (ix + 4), 0
     ld (ix + 5), 0
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, (scr_active)
     cp d
     jr nz, @done
@@ -835,16 +868,12 @@ scr_activate_ovl:
 @poll_evt:
     cp SCR_MAX
     jr nc, @zero
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     ld a, d
     call scr_calc_desc_ix
     ld b, (ix + 6)
     ld (ix + 6), 0
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, b
     ret
 @zero:
@@ -1062,10 +1091,7 @@ scr_key_mode_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @km_bad
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     push ix
     ld a, d
     call scr_calc_desc_ix
@@ -1074,14 +1100,12 @@ scr_key_mode_ovl:
     jr z, @km_closed
     ld (ix + 8), e
     pop ix
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     xor a
     ret
 @km_closed:
     pop ix
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, ERR_WRONG_STATE
     scf
     ret
@@ -1095,10 +1119,7 @@ scr_key_get_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @kg_empty
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     push de
     push hl
     call scr_input_pump_locked
@@ -1138,14 +1159,12 @@ scr_key_get_ovl:
     inc hl
     ld (hl), b                  ; ev->flags
     pop ix
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, 1
     ret
 @kg_none:
     pop ix
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
 @kg_empty:
     xor a
     ret
@@ -1155,10 +1174,7 @@ scr_key_poll_ovl:
     ld a, d
     cp SCR_MAX
     ret nc
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     ld a, d
     add a, a
     add a, a
@@ -1177,8 +1193,7 @@ scr_key_poll_ovl:
     ld bc, 32
     ldir
     call scr_input_pump_locked
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ret
 
 ; Вспомогательная проверка бита E в таблице (HL = OFF_KEY_CUR или OFF_KEY_PREV, D = id)
@@ -1206,18 +1221,14 @@ scr_key_down_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @kd_zero
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     push de
     call scr_input_pump_locked
     pop de
     ld hl, 0x8000 + OFF_KEY_CUR
     call scr_get_bit_cur_prev
     ld b, a
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, b
     ret
 @kd_zero:
@@ -1229,10 +1240,7 @@ scr_key_pressed_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @kp_zero
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     push de
     ld hl, 0x8000 + OFF_KEY_CUR
     call scr_get_bit_cur_prev
@@ -1243,8 +1251,7 @@ scr_key_pressed_ovl:
     xor 1
     and b                       ; CUR && !PREV
     ld b, a
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, b
     ret
 @kp_zero:
@@ -1256,10 +1263,7 @@ scr_key_released_ovl:
     ld a, d
     cp SCR_MAX
     jr nc, @kr_zero
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (scr_buf_seg)
-    out (MMU_PORT_BANK_2), a
+    call scr_map_buf
     push de
     ld hl, 0x8000 + OFF_KEY_CUR
     call scr_get_bit_cur_prev
@@ -1270,8 +1274,7 @@ scr_key_released_ovl:
     call scr_get_bit_cur_prev   ; A = PREV
     and b                       ; !CUR && PREV
     ld b, a
-    pop af
-    out (MMU_PORT_BANK_2), a
+    call scr_unmap_buf
     ld a, b
     ret
 @kr_zero:

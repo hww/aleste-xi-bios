@@ -38,6 +38,7 @@
 #include <stdint.h>
 #include "drivers/dma.h"
 #include "drivers/kbd.h"
+#include "drivers/screen.h"
 #include "console.h"
 #include "fat.h"
 #include "bdos.h"
@@ -771,8 +772,8 @@ typedef char cpm_entries_fit[(BIOS_STUB - TPA_TOP + 5 * BIOS_N <= MM_CPM_SIZE) ?
 uint8_t dos_run(const char* name, const char* args) {
     char fname[13];
     fat_entry_t e;
-    uint8_t i, r, dot = 0;
     uint16_t a;
+    uint8_t i, r, dot = 0, prev_scr;
 
     /* NOMBRE -> NOMBRE.COM */
     for (i = 0; name[i] && i < 8 + 4; i++) { fname[i] = up(name[i]); if (name[i] == '.') dot = 1; }
@@ -825,9 +826,16 @@ uint8_t dos_run(const char* name, const char* args) {
 
     _dos_bdos_vec = (uint16_t)bdos_c;
     _dos_bios_vec = (uint16_t)bios_c;
-   ctrl_c_pressed  = 0;
+    ctrl_c_pressed  = 0;
     dma_addr = 0x80;
+
+    
     gfx8_save_console();
+    prev_scr = scr_active_id();
+    if (prev_scr != 0xFF) {
+        scr_close(prev_scr);
+    }
+    scr_deinit();
     exec_asm();
     if (ctrl_c_pressed) {                       /* cortado con Ctrl+C: la musica que */
         ctrl_c_pressed = 0;                     /* hubiera puesto (A0h) tambien se para */
@@ -836,7 +844,13 @@ uint8_t dos_run(const char* name, const char* args) {
     gfx8_mode(0);                               /* si dejo el modo grafico, al texto */
     display_deinit();                           /* si dejo el driver display en marcha (Ctrl+C) */
     gfx8_restore_console();                     /* y la pantalla como antes del programa */
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
+
     fat_sync();                                 /* lo que el programa dejo a medias */
     if (con_getx()) con_putc('\n');
     return DOS_RUN_OK;
+
+
 }

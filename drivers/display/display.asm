@@ -700,8 +700,12 @@ disp_wait_vblank_ovl:
     ld a, (disp_cur_mode)
     jp disp_set_mode_ovl
 @cmd_set_hook:
+    ld a, i
+    push af
     di
     ld (disp_hook), hl
+    pop af
+    ret po
     ei
     xor a
     ret

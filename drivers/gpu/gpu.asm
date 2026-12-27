@@ -699,11 +699,17 @@ gpu_command_ovl:
 @cmd_load_fw:
     jp gpu_load_fw_desc
 @cmd_set_hook:
+    ld a, i
+    push af
     di
     ld (gpu_hook), hl
+    pop af
+    jp po, @hook_no_ei
     ei
+@hook_no_ei:
     xor a
     ret
+
 @cmd_set_limit:
     ld (gpu_wait_limit), de
     xor a

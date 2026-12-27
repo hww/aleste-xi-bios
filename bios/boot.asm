@@ -15,6 +15,8 @@ module boot
 
 include "../inc/hardware/memmap.inc"
 
+EXTERN scr_win2_bank
+
 defc SYS_BANK0 = MM_SYS_SEG
 defc SYS_BANK1 = MM_SYS_SEG + 1
 defc SYS_BANK2 = MM_SYS_SEG + 2
@@ -30,6 +32,7 @@ __boot_jump:
     out (0xED), a               ; ventana 1
     ld a, SYS_BANK2
     out (0xEE), a               ; ventana 2 (la pila del sistema, arriba)
+    ld (scr_win2_bank), a
     jp 0x0000
 
 ; Vuelve a la ROM (el monitor): ventanas 0-2 a los bancos 0-2 de la BIOS y

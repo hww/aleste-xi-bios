@@ -3,11 +3,27 @@
 #include "drivers/display.h"
 #include "drivers/font.h"
 #include "drivers/kbd.h"
+#include "drivers/screen.h"
 #include "hardware/memmap.h"
 
 static surface_t con_surf;
 static uint8_t cx, cy, win_top, win_bot = CON_ROWS - 1;
 static uint8_t con_ready;
+
+static uint8_t con_poll_char(void) {
+    uint8_t sid = scr_active_id();
+    if (sid != 0xFF) {
+        key_event_t ev;
+        while (scr_key_get(sid, &ev)) {
+            if (ev.flags & KEY_EV_DOWN) {
+                uint8_t c = key_to_char(ev.code, ev.flags, scr_key_locks());
+                if (c) return c;
+            }
+        }
+        return 0;
+    }
+    return kbd_hit() ? kbd_getc() : 0;
+}
 
 static void ensure_surface(void) {
     if (con_ready) return;

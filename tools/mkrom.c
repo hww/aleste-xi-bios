@@ -87,6 +87,39 @@ static int cmp_sec_start(const void *a, const void *b) {
     return 0;
 }
 
+/* Записать файл только если содержимое отличается от существующего.
+ * Возвращает 1 если файл обновлён, 0 если не тронут, -1 при ошибке. */
+static int write_if_changed(const char *path, const void *data, size_t len) {
+    /* Прочитать существующий файл и сравнить */
+    FILE *old = fopen(path, "rb");
+    if (old) {
+        fseek(old, 0, SEEK_END);
+        long old_len = ftell(old);
+        fseek(old, 0, SEEK_SET);
+        if (old_len == (long)len) {
+            unsigned char *buf = (unsigned char *)malloc(len ? len : 1);
+            if (buf) {
+                size_t n = fread(buf, 1, len, old);
+                int same = (n == len) && (len == 0 || memcmp(buf, data, len) == 0);
+                free(buf);
+                fclose(old);
+                if (same) return 0;   /* идентично — не трогаем */
+            } else {
+                fclose(old);
+            }
+        } else {
+            fclose(old);
+        }
+    }
+
+    /* Записать новый */
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return -1; }
+    if (len && fwrite(data, 1, len, f) != len) { fclose(f); return -1; }
+    fclose(f);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc != 5) {
         fprintf(stderr, "Usage: %s <build_prefix> <out.rom> <out_abi.asm> <out_abi_id.inc>\n", argv[0]);
@@ -316,23 +349,16 @@ int main(int argc, char **argv) {
     rom[abi_at] = (uint8_t)(abi_id & 0xFF);
     rom[abi_at + 1] = (uint8_t)((abi_id >> 8) & 0xFF);
     // 5. Запись всех выходных файлов на диск
-    FILE *f_abi = fopen(abi_path, "wb");
-    if (!f_abi)
-    {
-        fprintf(stderr, "Error: cannot write '%s'\n", abi_path);
-        return 1;
-    }
-    fwrite(abi_buf, 1, abi_len, f_abi);
-    fclose(f_abi);
+       // 5. Запись всех выходных файлов на диск
+    int abi_changed = write_if_changed(abi_path, abi_buf, abi_len);
+    if (abi_changed < 0) { free(abi_buf); return 1; }
     free(abi_buf);
-    FILE *f_id = fopen(abiid_path, "w");
-    if (!f_id)
-    {
-        fprintf(stderr, "Error: cannot write '%s'\n", abiid_path);
-        return 1;
-    }
-    fprintf(f_id, "defc ABI_ID = 0x%04X\n", abi_id);
-    fclose(f_id);
+
+    char id_buf[64];
+    int id_len = snprintf(id_buf, sizeof(id_buf), "defc ABI_ID = 0x%04X\n", abi_id);
+    int id_changed = write_if_changed(abiid_path, id_buf, (size_t)id_len);
+    if (id_changed < 0) return 1;
+
     FILE *f_rom = fopen(rom_path, "wb");
     if (!f_rom)
     {
@@ -341,8 +367,10 @@ int main(int argc, char **argv) {
     }
     fwrite(rom, 1, IMAGE_SIZE, f_rom);
     fclose(f_rom);
-    printf(" ABI Symbols : %d exported -> %s\n", sym_count, abi_path);
-    printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s\n", abi_id, abi_at, abiid_path);
+    printf(" ABI Symbols : %d exported -> %s%s\n", sym_count, abi_path,
+           abi_changed ? "" : " (unchanged)");
+    printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s%s\n", abi_id, abi_at, abiid_path,
+           id_changed ? "" : " (unchanged)");
     printf(" Output ROM  : %s (128 KB: the BIOS, then %d overlay(s))\n\n", rom_path, novl);
     return 0;
 }

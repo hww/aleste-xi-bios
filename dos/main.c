@@ -307,16 +307,7 @@ void main(void) {
     snd_install();
     dma_install();
 
-    //scr_init();
-    //con_scr = scr_open(3, 0, 0);
-    //scr_palette(con_scr, 0, 0x000);
-    //scr_palette(con_scr, 1, 0xFFF);
-    //scr_activate(con_scr);
     display_set_mode(DISPLAY_MODE_M16_640);
-    display_pal_set(0, 0x000);
-    display_pal_set(1, 0xFFF);
-    display_pal_set(0, 0x000);
-    display_pal_set(1, 0xFFF);
     display_pal_set(0, 0x000);
     display_pal_set(1, 0xFFF);
     con_init();
