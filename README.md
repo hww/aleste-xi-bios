@@ -47,25 +47,24 @@ The emulator, `alestelx`, lives in `emulator/lx/`. It runs the Z80 on the bundle
 
 ### 2. BIOS and Drivers
 
-The BIOS and drivers are written in Z80 assembly and live under `bios/`, `drivers/`, and `fonts/`.
+The BIOS and drivers are written in Z80 assembly and live under `rom/`, `drivers/`, and `fonts/`.
 
 Drivers are registered in a **driver table** with a defined method layout. Applications can invoke driver functionality through a stable interface rather than relying on hard-coded hardware addresses.
 
 ### 3. Applications
 
-Applications can be written in C or assembly. See `main.c` for an example.
+Applications can be written in C or assembly. See `rom/main.c` and `dos/` for examples.
 
 They access the BIOS interface through the headers and definitions provided in `include/` and `inc/`.
 
-### The Include Directory Split
+### Single Source of Truth for Headers (`inc/` -> `build/`)
 
-The project separates public interfaces from internal implementation details:
+Hardware ports, memory map layout, error codes, and driver constants are defined once in `inc/`:
 
-- `include/` — public C headers for application developers.
-- `inc/` — corresponding assembly includes, constants, and equates.
-- `drivers/` — internal driver implementations, built into the BIOS image.
-
-This separation keeps the application-facing ABI independent of driver implementation details.
+- `inc/` — canonical assembly definitions (`inc/hardware/memmap.inc`, `inc/hardware/ports_aleste.inc`, `inc/bios/errors.inc`, `inc/bios/drivers.inc`).
+- `build/inc/` & `build/include/` — auto-generated at build time by `tools/geninc` (VTable/overlay `.inc` exports) and `tools/inc2h` (C `#define` headers matching `.inc` definitions).
+- `include/` — public C function prototypes, structs, and inline helpers (`include/drivers/*.h`, `include/bios/*.h`, `include/hardware/*.h`).
+- `drivers/` — internal driver implementations built into `LX.ROM`.
 
 ---
 
@@ -73,29 +72,38 @@ This separation keeps the application-facing ABI independent of driver implement
 
 ```text
 aleste-xi-bios/
-├── asm/                 CRT0 and linker sections for the BIOS image
-├── bios/                BIOS entry points and error handling
-├── drivers/             Driver implementations (assembly)
-│   ├── audio/           AY-8910 driver
-│   ├── crtc/            CRTC driver and video modes
-│   ├── dma/             DMA blitter (all drawing goes through it)
+├── rom/                 ROM kernel, linker sections, startup, gates, and ROM monitor
+│   ├── sections.asm     Fixed ROM & overlay memory layout (uses inc/hardware/memmap.inc)
+│   ├── crt0.asm         Reset vector, IM 1 entry, and initial stack setup
+│   ├── boot.asm         LXDOS.SYS loader and context switch
+│   ├── dosgate.asm      Gates between .COM programs and LX-DOS
+│   ├── errors.asm       Error status helpers
+│   ├── irqsave.asm      Interrupt state save/restore helpers
+│   ├── undefined_method.asm  Fallback handler for unimplemented driver methods
+│   └── main.c           The ROM monitor
+├── drivers/             Driver and system service implementations (assembly)
+│   ├── audio/           AY-8910 sound driver
+│   ├── crtc/            Legacy CRTC register driver (520EX compatibility)
+│   ├── display/         Display modes, double-buffering, VBlank hooks, and 12-bit palette
+│   ├── dma/             DMA blitter and asynchronous DMA queue
 │   ├── fdc/             uPD765 floppy controller
+│   ├── gpu/             LX-GPU driver and default firmware
 │   ├── int/             Interrupt dispatcher for the native PIC (IM 1)
-│   ├── kbd/             PS/2 keyboard
-│   ├── mmu/             Memory management unit driver
-│   ├── palette/         12-bit palette driver
-│   ├── snd/             Magic Sound 2
-│   ├── timer/           System timer
-│   ├── vbuf/            Video buffer driver (640x200x2, 320x200x256)
-│   └── video/           Video composition
+│   ├── kbd/             PS/2 keyboard driver and event queue
+│   ├── mmu/             Memory management unit HAL, segment allocator, and environments
+│   ├── ovl/             16 KB ROM overlay manager
+│   ├── palette/         Legacy 12-bit palette helper (520EX compatibility)
+│   ├── screen/          Screen manager (multi-screen focus, input routing, render queue)
+│   ├── snd/             Magic Sound 2 driver
+│   ├── storage/         Block storage abstraction
+│   └── timer/           System timer
 ├── fonts/               Bitmap fonts (Windows-1252)
-├── inc/                 Assembly includes (bios/, drivers/, hardware/)
-├── include/             C headers (bios/, drivers/, hardware/)
-├── src/                 Console, FAT12, MOD player, boot tune
+├── inc/                 Canonical assembly definitions (bios/, hardware/) and generator Makefile
+├── include/             Public C headers: prototypes, structs, inline wrappers
+├── src/                 Console, 2D graphics, FAT12, MOD player, boot tune
 ├── src/drivers/         C-side driver wrappers
-├── dos/                 LX-DOS (loaded from floppy as LXDOS.SYS) and its test programs
-├── tools/               Floppy images (MSX-DOS, EDSK), LXI images, the test MOD (Python)
-├── services/            Higher-level services (console, filesystem, players) — planned
+├── dos/                 LX-DOS (loaded from floppy as LXDOS.SYS), 3D demos (p3de/), and tests
+├── tools/               Host build tools (mkrom, mkdos, geninc, inc2h, bin2font, mkdbg, msxdisk, p3pack)
 ├── emulator/            The emulator
 │   ├── lx/              alestelx: the machine, debugger, GDB server (README, USAGE, GDB guides)
 │   ├── tests/           Keyboard matrix and GDB server tests, Z80 test programs
@@ -103,8 +111,7 @@ aleste-xi-bios/
 │   └── disks/, roms/    520EX disks, test tape and ROM for the packages
 ├── deps/z80ex/          Bundled Z80 CPU emulation library
 ├── deps/lx-gpu-rtl/     The LX-GPU: RTL, C++ model and assembler (submodule)
-├── output/              LX.ROM (128 KB), bios_abi.asm, LXDOS.SYS (built)
-└── main.c               The ROM monitor
+└── output/              LX.ROM (128 KB), bios_abi.asm, LXDOS.SYS, LXDOS.DSK (built)
 ```
 
 ## Documentation
@@ -242,17 +249,17 @@ The core takes `output/LX.ROM` from this repository. What each part does:
 
 | Part | Where | What it does |
 |---|---|---|
-| Linker map and startup | `asm/sections.asm`, `asm/crt0_aleste.asm` | Places every section at its fixed address (see *Building*); IM 1 at 0038h jumps to the interrupt driver; the stack is at the top of window 2 (BFF0h) |
+| Linker map and startup | `rom/sections.asm`, `rom/crt0.asm` | Places every section at its fixed address (see *Building*); IM 1 at 0038h jumps to the interrupt driver; the stack is at the top of window 2 (BFF0h) |
 | Interrupts | `drivers/int` | Dispatches the native PIC lines (0 floppy, 1 DMA, 2 VBlank, 3 Magic Sound 2, 4 Gate Array 300 Hz, 6 timer) to one handler each |
 | Timer | `drivers/timer` | Milliseconds and uptime |
 | DMA | `drivers/dma` | Copies and fills rectangles in physical memory; all drawing goes through it, so no window is needed for VRAM |
-| Video | `drivers/crtc`, `drivers/vbuf`, `drivers/palette` | Video modes (640x200x2 text, 320x200x256), glyph drawing, the 12-bit palette |
+| Video | `drivers/display`, `drivers/gpu`, `drivers/screen` | Video modes (640x200x2 text, 320x200x256), glyph drawing, the 12-bit palette |
 | Keyboard, sound, floppy | `drivers/kbd`, `drivers/snd`, `drivers/fdc` | PS/2 keyboard; Magic Sound 2; uPD765 sectors (720 KB) |
 | Console, files, music | `src/console.c`, `src/fat.c`, `src/mod.c`, `src/tune.c` | Text console with a status line; FAT12 read/write; MOD player; the boot tune |
-| ROM monitor | `main.c` | HELP, CLS, TIME, BEEP, KEYB, PLAY, DIR, LOAD, MOD, STOP, DUMP, KEYS, DEMO, BOOT (LX-DOS), 520EX (the compatible mode) |
-| Booting a system | `bios/boot.asm` | Maps LXDOS.SYS (banks 20h-22h of slot 3) into windows 0-2 and jumps to it; window 3 keeps the drivers |
+| ROM monitor | `rom/main.c` | HELP, CLS, TIME, BEEP, KEYB, PLAY, DIR, LOAD, MOD, STOP, DUMP, KEYS, DEMO, BOOT (LX-DOS), 520EX (the compatible mode) |
+| Booting a system | `rom/boot.asm` | Maps LXDOS.SYS (banks 20h-22h of slot 3) into windows 0-2 and jumps to it; window 3 keeps the drivers |
 | ABI | `output/bios_abi.asm` | The fixed addresses of the resident drivers; programs such as LX-DOS are linked against it, and its fingerprint is checked at boot |
-| LX-DOS | `dos/` | CP/M 2.2 and MSX-DOS 1 compatible DOS, with LX extensions for music and graphics; `bios/dosgate.asm` holds the gates between .COM programs and LX-DOS. Its command line (`dos/edit.c`) edits the line (arrows, Home, End, Delete, Esc), keeps the last 8 commands (Up/Down) and completes commands and file names with Tab |
+| LX-DOS | `dos/` | CP/M 2.2 and MSX-DOS 1 compatible DOS, with LX extensions for music and graphics; `rom/dosgate.asm` holds the gates between .COM programs and LX-DOS. Its command line (`dos/edit.c`) edits the line (arrows, Home, End, Delete, Esc), keeps the last 8 commands (Up/Down) and completes commands and file names with Tab |
 | Tests | `dos/test/` | Programs with their prebuilt .COM files: files, MSX-DOS calls, graphics, the syscall protocol (`sys/SYSTEST`: `OUT (F2h),A`, exit on RET, interrupt hold; `sys/ENVSYS`: the environment manager's syscalls from user mode) and ZEXALL/ZEXDOC |
 
 The supervisor/user mode and the syscall protocol (`OUT (F2h),A`, the exit on
@@ -268,7 +275,7 @@ Drivers are exposed through a **call table**, rather than through a collection o
 
 Each driver has a struct-like method layout defined in `inc/drivers/*.inc` and `include/drivers/*.h`. The BIOS dispatches calls through this interface, allowing applications to use driver functionality without accessing hardware ports directly.
 
-Driver methods return error codes defined in `inc/bios/errors.inc`, such as `ERR_SUCCESS`. Unknown methods are routed to `bios/undefined_method.asm`, allowing unsupported calls to fail predictably instead of producing undefined behavior.
+Driver methods return error codes defined in `inc/bios/errors.inc`, such as `ERR_SUCCESS`. Unknown methods are routed to `rom/undefined_method.asm`, allowing unsupported calls to fail predictably instead of producing undefined behavior.
 
 This approach provides three important benefits for an 8-bit development platform:
 
@@ -309,7 +316,7 @@ The following components are available:
 
 The following areas remain incomplete:
 
-- Some drivers, including `video` and `storage`, are stubs; parts of `services/` are planned or unfinished.
+- Some drivers, including `video` and `storage`, are stubs; the `storage` driver is a stub.
 
 The main reason to explore or fork this repository is its **architecture and development workflow**, not its completeness as a finished product.
 
