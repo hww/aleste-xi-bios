@@ -58,9 +58,11 @@ sv_lp:  in a, (c)
         push hl
         ld a, 06h              ; native + traps
         out (0F0h), a          ; MMU v4a: the configuration first; 7F10h only arms
+        out (0E8h), a          ; MMU v4b: INT_OFF, masked until the RET
         jp T
 
 back:   ld sp, (ksp)           ; back in supervisor
+        out (0E9h), a          ; MMU v4b: INT_ON (the OUT (F2h),A added 1)
         ld (rb), bc
         ld a, d
         ld (rd), a

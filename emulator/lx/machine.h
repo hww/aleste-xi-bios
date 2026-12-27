@@ -123,7 +123,20 @@ private:
     uint16_t mmu_gate = 0, last_m1 = 0;
     bool    int_ack = false;      // INTA en modo usuario: el M1 del vector, ya en supervisor
     bool    supervisor = true, exit_pending = false;
-    bool    int_hold = false;     // bloqueo de interrupciones (bit 3 del control, como mmu_native.sv)
+    // MMU v4b (hww, 26-12-2026), como mmu_native.sv: contadores INT_OFF/INT_ON
+    // (E8h/E9h supervisor, F8h/F9h usuario); las interrupciones llegan solo con
+    // los dos a 0 (bit 3 de F0h, de solo lectura). Fuera de 0..255: depth_error
+    // (F1h bit 3, lo borra el supervisor escribiendo F1h con el bit 3 a 1) y una
+    // NMI. Cada entrada desde el usuario suma 1 al del supervisor; la salida
+    // (RET, o RETN = ED 45h) resta 1. RST 20h desde el usuario entra al
+    // supervisor; RST_SRC (E0h-E1h) = la direccion de vuelta.
+    int     sup_depth = 0, usr_depth = 0;
+    bool    depth_error = false, mmu_nmi = false;
+    uint16_t rst_src = 0;
+    bool    ed_prev = false, cb_prev = false, ix_prev = false;   // prefijos del ultimo M1
+    bool    int_masked() const { return sup_depth != 0 || usr_depth != 0; }
+    void    depth_add(int& d, int delta);
+    void    enter_super() { supervisor = true; exit_pending = false; prev_super = false; depth_add(sup_depth, 1); }
     uint8_t cur_slot(int page) const;
     uint8_t mmu_read(uint8_t reg, uint16_t port);
     void    mmu_write(uint8_t reg, uint8_t v);

@@ -12,7 +12,7 @@ or linear addressing (R20) and 2 to 16 bytes per character (R21); the
 320x200x256 mode (8 bpp linear) matches the core pixel for pixel.
 
 Emulated: 16 MB of physical memory, native MMU (mapper v3: a slot and four
-banks per mode, EBh/ECh-EFh and FBh/FCh-FFh, GATE at E2h-E3h (MMU v4a: also one MMIO page per mode, EAh/FAh, EXIT_STATUS at F1h and MMU_VERSION 04h at E7h),
+banks per mode, EBh/ECh-EFh and FBh/FCh-FFh, GATE at E2h-E3h (MMU v4a: also one MMIO page per mode, EAh/FAh, EXIT_STATUS at F1h and MMU_VERSION 04h at E7h; MMU v4b: INT_OFF/INT_ON depth counters at E8h-E9h/F8h-F9h with depth_error and its NMI, RST 20h trap with RST_SRC at E0h-E1h, exit also on RETN),
 supervisor/user, syscall, traps), PIC v2 (CLAIM/COMPLETE, priorities) and
 the system timer rev 6 (16-bit RT at 1 MHz and a comparator at F4h-F6h), MC146818 clock (PC time), palette and CRTC with the LX extended registers (linear 1/2/4 bpp
 modes), DMA/blitter, the LX-GPU (MMIO page 3, PIC line 5; the C++ model of
@@ -214,7 +214,7 @@ LX-DOS use it.
 | `modplay lxdemo.mod` | bass C3 and melody E4/F4, as in the core |
 | ZEXDOC.COM (whole run) | all 67 tests OK |
 | GFX8TEST.COM (`dos/test/gfx/gfx8test.asm`): 320x200, 256 colours, 8 bpp linear | identical, pixel by pixel, to the core in simulation |
-| SYSTEST.COM (`dos/test/sys/systest.asm`): `OUT (F2h),A` syscalls from user mode, exit on RET and interrupt hold (control bit 3), both hww's proposals; private user stack, no DI/EI; keys pressed during its 1 s wait | same result as the core in simulation: 20009 calls, 8 interrupts taken in user mode, private pages OK; 427 cycles per loop iteration (a null call plus the loop). With `VBLANK equ 1`: 69 interrupts in user mode, all returning through the RET (103 in the core simulation, same result) |
+| SYSTEST.COM (`dos/test/sys/systest.asm`): `OUT (F2h),A` syscalls from user mode, exit on RET and interrupt masking (control bit 3; MMU v4b: the INT_OFF/INT_ON depth counters), both hww's proposals; private user stack, no DI/EI; keys pressed during its 1 s wait | same result as the core in simulation: 20009 calls, 8 interrupts taken in user mode, private pages OK; 427 cycles per loop iteration (a null call plus the loop). With `VBLANK equ 1`: 69 interrupts in user mode, all returning through the RET (103 in the core simulation, same result) |
 | MAPTEST.COM and MAPTEST2.COM (`../dos/test/sys/`): leaving the supervisor on a RET (armed by `OUT (F1h),A`; before MMU v4a, `OUT (F0h),A`), which map the next instructions and the RET's stack come from | 2, 2, 2 and B = 2: all from the user's map, as in the core |
 | TIMTEST.COM (`../dos/test/sys/timtest.asm`): the system timer rev 6 (F4h-F6h, `lx_sys.sv`): RT over three frames, the snapshot (F5h does not re-latch), separate user and supervisor snapshots, the comparator (WINDOW, ARMED/ENABLE, fires once with FIRED, a past target fires on commit) | C351h µs for 3 frames at 60 Hz, all six checks pass, OK; as in the core |
 | FDCINT.COM (`../dos/test/sys/fdcint.asm`): the floppy INT on PIC line 0 (idle, after a seek, after SENSE INT, READ ID result, after it, READ DATA execution, after it) | `0101010`, as the uPD765 without DMA (also the PPI PB1 bit in 520EX mode) |

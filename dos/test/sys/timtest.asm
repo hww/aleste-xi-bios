@@ -354,8 +354,10 @@ sv_lp:  in a, (c)
         push hl
         ld a, 16h              ; nativo + trampas + bloqueo de puertos
         out (0F0h), a          ; MMU v4a: la configuracion antes; 7F10h solo arma
+        out (0E8h), a          ; MMU v4b: INT_OFF, tapadas hasta el RET
         jp T
 back:   ld sp, (ksp)           ; ya en supervisor (por el OUT (F2h),A)
+        out (0E9h), a          ; MMU v4b: INT_ON (el OUT (F2h),A sumo 1)
         ld c, TLO + 1
         in a, (c)              ; F5h sin F4h: el alto de s0
         ld (u_h), a

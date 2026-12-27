@@ -161,11 +161,25 @@ loop_ok:
     ld a, (errs)
     and a
     call log
-    ; 19: ENV_EXIT 5Ah: does not come back
+    ; 19: RST 20h (MMU v4b, RST_USER_HOOK): traps into the supervisor, which
+    ;     comes straight back (env_rst_hook): A, F, BC, DE and HL kept
+    ld a, 0x3C
+    ld bc, 0x1234
+    ld de, 0x5678
+    ld hl, 0x9ABC
+    scf
+    rst 0x20
+rst_ret:
+    call log
+    ; 20: HL = the return address that RST_SRC (E0h-E1h) should hold
+    ld hl, rst_ret
+    xor a
+    call log
+    ; 21: ENV_EXIT 5Ah: does not come back
     ld c, 0x5A
     ld a, 0x31
     call __env_syscall
-    ; 20: if it did
+    ; 22: if it did
     call log
     halt
 

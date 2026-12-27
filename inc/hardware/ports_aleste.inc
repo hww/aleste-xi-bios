@@ -14,14 +14,30 @@
 MMU_PORT_CTRL           equ 0xF0    ; Регистр управления режимами
 MMU_PORT_MMIO_PAGE      equ 0xEA    ; MMU v4a: MMIO page of the supervisor (the BIOS's; before, F1h)
 MMU_PORT_USER_MMIO_PAGE equ 0xFA    ; MMU v4a: MMIO page of the user
-MMU_PORT_EXIT           equ 0xF1    ; MMU v4a: EXIT_STATUS: OUT arms the exit (and holds the interrupts);
-                                    ; IN: b0 supervisor, b1 exit armed, b2 prev_super
+MMU_PORT_EXIT           equ 0xF1    ; EXIT_STATUS: OUT with bit 3 = 0 arms the exit (v4a; leaves on the
+                                    ; next RET or RETN), OUT with bit 3 = 1 clears depth_error (v4b);
+                                    ; IN: b0 supervisor, b1 exit armed, b2 prev_super, b3 depth_error
+MMU_EXIT_CLEAR_ERROR    equ 0x08    ; MMU v4b: OUT (F1h) with this bit: clear depth_error, no arming
+MMU_PORT_RST_SRC_LO     equ 0xE0    ; MMU v4b: RST_SRC, read-only: the return address of the last
+MMU_PORT_RST_SRC_HI     equ 0xE1    ;   RST 20h trap (the RST's address + 1)
+MMU_PORT_INT_OFF        equ 0xE8    ; MMU v4b: supervisor INT_OFF: OUT = depth + 1, IN = depth
+MMU_PORT_INT_ON         equ 0xE9    ; MMU v4b: supervisor INT_ON: OUT = depth - 1
+MMU_PORT_USER_INT_OFF   equ 0xF8    ; MMU v4b: the same for the user (user writes need the ports unlocked)
+MMU_PORT_USER_INT_ON    equ 0xF9
+                                    ; Interrupts reach the CPU only with both depths at 0 (F0h bit 3,
+                                    ; read-only). Out of 0..255: depth_error and an NMI. Every entry
+                                    ; from the user adds 1 to the supervisor depth, the exit (RET/RETN)
+                                    ; takes 1 off.
+RST_USER_HOOK           equ 0x20    ; MMU v4b: RST 20h from the user traps into the supervisor
 MMU_PORT_VERSION        equ 0xE7    ; MMU v4a: MMU_VERSION, read-only (04h)
 MMU_PORT_SYSCALL        equ 0xF2    ; Системный вызов
 MMU_PORT_CLOCK_CTRL     equ 0xF3    ; Управление частотой CPU
 ; Mapper v3 (hww, 9-12-2026): one set per mode, A4 picks the set.
 ; MMU v4a (23-12-2026): GATE at E2h-E3h, one MMIO page per mode (EAh/FAh),
-; EXIT_STATUS at F1h, bit 0 of F0h read-only, E8h-E9h/F8h-F9h read 00h (v4b).
+; EXIT_STATUS at F1h, bit 0 of F0h read-only.
+; MMU v4b (26-12-2026): INT_OFF/INT_ON depth counters (E8h-E9h, F8h-F9h), F0h
+; bit 3 read-only (the effective mask), RST 20h trap with RST_SRC at E0h-E1h,
+; RETN leaves like RET, depth_error at F1h bit 3.
 ; The BIOS runs in supervisor mode, so MMU_PORT_BANK_n is ITS set (ECh-EFh);
 ; the user's set is MMU_PORT_USER_BANK_n (FCh-FFh).
 MMU_PORT_GATE_LO        equ 0xE2    ; GATE: OUT (F2h),A only counts from here
@@ -42,6 +58,7 @@ MMU_PORT_USER_BANK_3    equ 0xFF
 MMU_CTRL_SUPERVISOR_BIT equ 0x01    ; Бит 0: режим супервизора (1=вкл); v4a: read-only
 MMU_CTRL_NATIVE_BIT     equ 0x02    ; Бит 1: нативный режим (1=вкл)
 MMU_CTRL_TRAP_BIT       equ 0x04    ; Бит 2: захват прерываний (1=вкл)
+MMU_CTRL_INT_MASKED_BIT equ 0x08    ; Bit 3 (v4b, read-only): interrupts masked by INT_OFF depth
 MMU_CTRL_USER_LOCK_BIT  equ 0x10    ; Бит 4: блокировка MMIO в User режиме
 
 ; Предустановленные режимы MMU

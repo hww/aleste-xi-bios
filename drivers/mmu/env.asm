@@ -15,11 +15,12 @@ include "../../inc/bios/errors.inc"
 defc ENV_ENABLE_PLANNED = 0
 
 defc PORT_SYS_MODE          = 0xF0
-defc PORT_EXIT              = 0xF1   ; MMU v4a: OUT (F1h),A arms the exit (and holds)
+defc PORT_EXIT              = 0xF1   ; MMU v4a: OUT (F1h),A arms the exit (v4b: with bit 3 = 0)
 defc PORT_SYSCALL           = 0xF2
+defc PORT_INT_OFF           = 0xE8   ; MMU v4b: supervisor INT_OFF (depth + 1)
+defc PORT_INT_ON            = 0xE9   ; MMU v4b: supervisor INT_ON (depth - 1)
 
-defc SYS_MODE_SUPER         = 0x07   ; native, traps; bit 3 = 0: no hold (bit 0 is read-only, v4a)
-defc SYS_MODE_USER          = 0x0E   ; native, traps, ports unlocked; bit 3 = 1: keep the hold
+defc SYS_MODE_USER          = 0x06   ; native, traps, ports unlocked (bits 0 and 3 are read-only)
                                      ; (the first enter_user turns the traps on: 13h after reset)
 defc USER_SLOT_ALL_S3       = 0xFF
 ; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
@@ -126,6 +127,7 @@ env_ctx:            db 0        ; 1 = the CPU is in user mode (for the ISR)
 env_fn:             db 0        ; the function number during a syscall
 __env_uirq:         dw 0        ; interrupts taken in user mode (statistics)
 env_sys_isr:        dw 0        ; the caller's interrupt handler (its 0038h)
+env_sys_rst:        ds 3        ; the caller's 0020h-0022h (MMU v4b: RST 20h hook)
 env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN)
 env_isr_sp:         dw 0        ; SP when env_isr came in
 env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
@@ -271,20 +273,22 @@ env_cur_id_impl:
 ; function says so. BC, DE and HL are not kept; IX, IY and the alternate
 ; registers are. The user's interrupt state is kept (no DI, no EI).
 ;
-; The way back arms the exit (OUT (F1h),A, which also holds the interrupts;
-; before MMU v4a, OUT (F0h),A with bit 0 = 0) and the MMU leaves on the M1 of the final RET, whose
-; return address is read from the user's stack with the user's map.
+; MMU v4b (hww, 26-12-2026): every entry from the user adds 1 to the
+; supervisor's INT_OFF depth, so the interrupts stay masked until the kernel
+; is on its own stack and does OUT (E9h),A. The way back does OUT (E8h),A
+; (masked again), arms the exit (OUT (F1h),A with bit 3 = 0) and the MMU
+; leaves on the M1 of the final RET, whose return address is read from the
+; user's stack with the user's map; that RET takes the 1 off again.
 ; -------------------------------------------------------------------
 env_syscall_impl:
-    ld (env_usp), sp            ; supervisor already, interrupts held
+    ld (env_usp), sp            ; supervisor already, interrupts masked (depth 1)
     ld sp, env_kstack_top
     ld (env_fn), a
     xor a
     ld (env_ctx), a             ; for the ISR: in the kernel now
     in a, (PORT_WIN)
     ld (env_sv_bank), a
-    ld a, SYS_MODE_SUPER
-    out (PORT_SYS_MODE), a      ; hold off: interrupts as the user had them
+    out (PORT_INT_ON), a        ; depth 0: interrupts as the user had them
     push ix
     push iy
     push hl
@@ -301,8 +305,10 @@ env_syscall_impl:
     push af
     ld a, (env_sv_bank)
     out (PORT_WIN), a
-    out (PORT_EXIT), a          ; arm the exit and hold the interrupts (any A)
-    ld a, 1
+    out (PORT_INT_OFF), a       ; masked until the RET
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    inc a
     ld (env_ctx), a
     pop af
     ld sp, (env_usp)
@@ -327,7 +333,7 @@ env_enter_user_impl:
     push hl                     ; the entry point
     call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
     pop de                      ; DE = entry point
-    jr c, @eu_err
+    jp c, @eu_err
     ld a, i                     ; P/V = IFF
     di
     push af
@@ -372,11 +378,21 @@ env_enter_user_impl:
     ld (env_sys_isr), hl
     ld hl, env_isr
     ld (0x0039), hl
+    ld hl, (0x0020)             ; MMU v4b: RST 20h from the user lands here too
+    ld (env_sys_rst), hl
+    ld a, (0x0022)
+    ld (env_sys_rst + 2), a
+    ld a, 0xC3                  ; JP env_rst_hook
+    ld (0x0020), a
+    ld hl, env_rst_hook
+    ld (0x0021), hl
     call apply_cur_env_hw_map   ; the user's set
+    out (PORT_INT_OFF), a       ; masked until the RET (which takes it off)
     ld sp, (env_usp)
-    out (PORT_EXIT), a          ; arm the exit and hold the interrupts (any A)
-    ld a, SYS_MODE_USER         ; then traps on, keeping the hold (v4a: the
-    out (PORT_SYS_MODE), a      ; arming is F1h, so F0h no longer sets them)
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    ld a, SYS_MODE_USER         ; and the traps on
+    out (PORT_SYS_MODE), a
     ld a, 1
     ld (env_ctx), a
     bit 2, (ix + ENV_OFF_IFF)
@@ -405,6 +421,10 @@ env_return_to_parent:
     out (PORT_GATE_HI), a
     ld hl, (env_sys_isr)
     ld (0x0039), hl
+    ld hl, (env_sys_rst)
+    ld (0x0020), hl
+    ld a, (env_sys_rst + 2)
+    ld (0x0022), a
     ld l, (ix + ENV_OFF_PSP)
     ld h, (ix + ENV_OFF_PSP + 1)
     ld sp, hl
@@ -425,6 +445,8 @@ env_return_to_parent:
 ; enter_user). From user mode the SP is the user's, which means nothing in
 ; our map: switch first, then look. From the kernel (a syscall with
 ; interrupts on, or a nested one in here) the stack is ours already.
+; MMU v4b: an interrupt from the user adds 1 to the INT_OFF depth; it comes
+; off (OUT (E9h),A) once on our stack, before the system's handler.
 ; -------------------------------------------------------------------
 env_isr:
     ld (env_isr_sp), sp
@@ -441,6 +463,7 @@ env_isr:
     ld (env_ctx), a
     pop af
     ld sp, env_istack_top
+    out (PORT_INT_ON), a        ; depth 0 (any A)
     push hl
     ld hl, (env_isr_sp)         ; a nested interrupt may reuse env_isr_sp
     ld (env_isr_usp), hl
@@ -450,12 +473,32 @@ env_isr:
     pop hl
     call env_isr_sys            ; EI + RETI back here
     push af
-    out (PORT_EXIT), a          ; arm the exit and hold the interrupts (any A)
-    ld a, 1
+    out (PORT_INT_OFF), a       ; masked until the RET
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    inc a
     ld (env_ctx), a
     pop af
     ld sp, (env_isr_usp)
     ret                         ; back to the user, interrupts on
+; -------------------------------------------------------------------
+; MMU v4b: RST 20h (RST_USER_HOOK) in user mode traps into the supervisor at
+; 0020h (enter_user puts a JP here), with the interrupts masked (depth 1)
+; and the user's SP. RST_SRC (E0h-E1h) has the return address, which is
+; also on the user's stack. No service is defined yet, so it goes straight
+; back: RST 20h is a no-op for the user (registers and flags kept). The
+; interrupts stay masked all the way; the RET takes the depth back to 0.
+; -------------------------------------------------------------------
+env_rst_hook:
+    ld (env_usp), sp
+    ld sp, env_kstack_top
+    push af
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    pop af
+    ld sp, (env_usp)
+    ret                         ; -> user mode, after the RST
+
 env_isr_sys:                    ; jumps to the system's handler
     push hl
     ld hl, (env_sys_isr)
