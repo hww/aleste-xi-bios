@@ -5,7 +5,7 @@
 
 module audio_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 ; -----------------------------------------------------------------------------
 ; ПОЛИМОРФНАЯ VTABLE АУДИО

@@ -5,7 +5,7 @@
 
 module audio_ay8910
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 ; -----------------------------------------------------------------------------
 ; ВСЕ defc КОНСТАНТЫ ЭТОГО ДРАЙВЕРА

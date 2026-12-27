@@ -46,12 +46,12 @@ GPU_ASM_BIN  = $(GPU_DEPS_DIR)/build/asm
 # ------------------------------------------------------------------------------
 # BIOS ROM Sources (Order matters: sections first, then crt0)
 # ------------------------------------------------------------------------------
-SECTIONS = asm/sections.asm
-CRT      = asm/crt0_aleste.asm
+SECTIONS = rom/sections.asm
+CRT      = rom/crt0.asm
 FONTS    = fonts/font_win1252.asm
 
 DRIVERS = \
-	bios/errors.asm bios/undefined_method.asm \
+	rom/errors.asm rom/undefined_method.asm \
 	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \
@@ -63,7 +63,7 @@ DRIVERS = \
 	drivers/gpu/gpu.asm drivers/display/display.asm drivers/screen/screen.asm \
 	drivers/kbd/kbd.asm drivers/kbd/kbd_lx.asm \
 	drivers/snd/snd.asm drivers/snd/snd_ms2.asm \
-	bios/irqsave.asm bios/boot.asm bios/dosgate.asm \
+	rom/irqsave.asm rom/boot.asm rom/dosgate.asm \
 	drivers/fdc/fdc.asm drivers/fdc/fdc_765.asm \
 	src/drivers/mmu.c src/drivers/mmu_mem.c src/drivers/env.c \
 	src/drivers/crtc.c src/drivers/palette.c src/drivers/audio.c \
@@ -71,7 +71,7 @@ DRIVERS = \
 	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
 	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c src/drivers/font.c
 
-SOURCES = src/gfx2d.c src/console.c src/tune.c src/mod.c src/fat.c main.c
+SOURCES = src/gfx2d.c src/console.c src/tune.c src/mod.c src/fat.c rom/main.c
 HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 
 # ------------------------------------------------------------------------------
@@ -199,7 +199,7 @@ $(EMU_BIN): $(EMU_SRC) $(GPU_BOOT_HEX)
 
 preprocess:
 	mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -E -o $(BUILD_DIR)/main.i main.c --list
+	$(CC) $(CFLAGS) -E -o $(BUILD_DIR)/main.i rom/main.c --list
 
 
 clean:

@@ -5,7 +5,7 @@
 
 module palette_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 ; -----------------------------------------------------------------------------
 ; ВСЕ defc константы драйвера (только здесь!)

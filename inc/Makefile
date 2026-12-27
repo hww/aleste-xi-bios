@@ -3,7 +3,7 @@ GENINC     = ../tools/geninc
 INC2H_SRC  = ../tools/inc2h.c
 INC2H      = ../tools/inc2h
 DRV_DIR    = ../drivers
-BIOS_DIR   = ../bios
+BIOS_DIR   = ../rom
 OUT_DIR   ?= ../build/inc
 H_OUT_DIR ?= ../build/include
 
@@ -15,7 +15,7 @@ INC_FILES = \
 	$(OUT_DIR)/drivers/mmu.inc \
 	$(OUT_DIR)/drivers/palette.inc \
 	$(OUT_DIR)/drivers/screen.inc \
-	$(OUT_DIR)/bios/undefined_method.inc
+	$(OUT_DIR)/rom/undefined_method.inc
 
 H_FILES = \
 	$(H_OUT_DIR)/hardware/memmap.h \
@@ -55,7 +55,7 @@ $(OUT_DIR)/drivers/palette.inc: $(DRV_DIR)/palette/palette.asm $(DRV_DIR)/palett
 	@mkdir -p $(dir $@)
 	$(GENINC) -o $@ $(filter %.asm,$^)
 
-$(OUT_DIR)/bios/undefined_method.inc: $(BIOS_DIR)/undefined_method.asm $(GENINC)
+$(OUT_DIR)/rom/undefined_method.inc: $(BIOS_DIR)/undefined_method.asm $(GENINC)
 	@mkdir -p $(dir $@)
 	$(GENINC) -o $@ $(filter %.asm,$^)
 

@@ -18,7 +18,7 @@
 
 module timer_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 SECTION DRV_VTABLE
 ALIGN 32
