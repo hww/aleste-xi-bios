@@ -42,9 +42,6 @@ $(OUT_DIR)/drivers/palette.inc: $(DRV_DIR)/palette/palette.asm $(DRV_DIR)/palett
 	@mkdir -p $(dir $@)
 	$(GENINC) -o $@ $(filter %.asm,$^)
 
-$(OUT_DIR)/drivers/vbuf.inc: $(DRV_DIR)/vbuf/vbuf.asm $(DRV_DIR)/vbuf/vbuf_16k1b.asm $(DRV_DIR)/vbuf/vbuf_64k8b.asm $(GENINC)
-	@mkdir -p $(dir $@)
-	$(GENINC) -o $@ $(filter %.asm,$^)
 
 $(OUT_DIR)/bios/undefined_method.inc: $(BIOS_DIR)/undefined_method.asm $(GENINC)
 	@mkdir -p $(dir $@)

@@ -98,7 +98,7 @@ EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists
 # ------------------------------------------------------------------------------
 # Primary Phony Targets
 # ------------------------------------------------------------------------------
-.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess debug_vbuf p3pack
+.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess p3pack
 
 all: rom dos
 
@@ -201,10 +201,6 @@ preprocess:
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -E -o $(BUILD_DIR)/main.i main.c --list
 
-debug_vbuf:
-	mkdir -p $(BUILD_DIR)
-	$(CC) +z80 -vn -Iinclude -I$(BUILD_DIR) -I. -clib=sdcc_iy -E src/drivers/vbuf.c -o $(BUILD_DIR)/vbuf.i
-	@echo "Preprocessed file: $(BUILD_DIR)/vbuf.i"
 
 clean:
 	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) $(EMU_DIR)/build $(GPU_BOOT_HEX)
