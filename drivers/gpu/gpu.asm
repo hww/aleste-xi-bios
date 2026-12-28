@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; GPU.ASM - LX GPU Packet-Transport Driver (Singleton, Resident + OVL_GPU_P1)
 ; =============================================================================
@@ -64,17 +65,17 @@ PUBLIC __gpu_detect, __gpu_init, __gpu_deinit, __gpu_get_info, __gpu_command
 PUBLIC __gpu_start, __gpu_poll, __gpu_call, __gpu_load, __gpu_wait, __gpu_status
 
 __gpu_vtable:
-__gpu_detect:       jp gpu_stub_detect      ; +0  mandatory
-__gpu_init:         jp gpu_stub_init        ; +3  mandatory
-__gpu_deinit:       jp gpu_stub_deinit      ; +6  mandatory
-__gpu_get_info:     jp gpu_stub_get_info    ; +9  mandatory
-__gpu_command:      jp gpu_stub_command     ; +12 mandatory
-__gpu_start:        jp gpu_start_impl       ; +15 optional: E:HL = packet
-__gpu_poll:         jp gpu_poll_impl        ; +18 optional: -> CF=0, B=status или ERR_BUSY
-__gpu_call:         jp gpu_call_impl        ; +21 optional: A=entry, HL=payload, C=words
-__gpu_load:         jp gpu_stub_load        ; +24 optional: E:HL = image packet (blocking)
-__gpu_wait:         jp gpu_wait_impl        ; +27 optional: DE = timeout ticks
-__gpu_status:       jp gpu_status_impl      ; +30 optional: -> A=flags, B=last_status
+__gpu_detect:       VHOOK_OVL OVL_ID_GPU, 0, gpu_detect_ovl         ; +0  (5 bytes)
+__gpu_init:         VHOOK_OVL OVL_ID_GPU, 0, gpu_init_ovl           ; +5  (5 bytes)
+__gpu_deinit:       VHOOK_OVL OVL_ID_GPU, 0, gpu_deinit_ovl         ; +10 (5 bytes)
+__gpu_get_info:     VHOOK_OVL OVL_ID_GPU, 0, gpu_get_info_ovl       ; +15 (5 bytes)
+__gpu_command:      VHOOK_OVL OVL_ID_GPU, 0, gpu_command_ovl        ; +20 (5 bytes)
+__gpu_start:        VHOOK_DIRECT gpu_start_impl                     ; +25 (5 bytes)
+__gpu_poll:         VHOOK_DIRECT gpu_poll_impl                      ; +30 (5 bytes)
+__gpu_call:         VHOOK_DIRECT gpu_call_impl                      ; +35 (5 bytes)
+__gpu_load:         VHOOK_OVL OVL_ID_GPU, 0, gpu_load_ovl           ; +40 (5 bytes)
+__gpu_wait:         VHOOK_DIRECT gpu_wait_impl                      ; +45 (5 bytes)
+__gpu_status:       VHOOK_DIRECT gpu_status_impl                    ; +50 (5 bytes)
 
 ; =============================================================================
 ; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA — только горячее состояние)
@@ -126,41 +127,6 @@ endif
 ; РЕЗИДЕНТНЫЙ КОД + РАБОЧИЙ БУФЕР (DRV_CODE)
 ; =============================================================================
 SECTION DRV_CODE
-
-gpu_stub_detect:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_detect_ovl
-
-gpu_stub_init:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_init_ovl
-
-gpu_stub_deinit:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_deinit_ovl
-
-gpu_stub_get_info:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_get_info_ovl
-
-gpu_stub_command:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_command_ovl
-
-gpu_stub_load:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_load_ovl
-
-gpu_stub_wait:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw gpu_wait_ovl
 
 ; ---- gpu_status(): -> A = flags (BUSY|DONE|ERROR), B = last_status
 gpu_status_impl:
@@ -699,11 +665,17 @@ gpu_command_ovl:
 @cmd_load_fw:
     jp gpu_load_fw_desc
 @cmd_set_hook:
+    ld a, i
+    push af
     di
     ld (gpu_hook), hl
+    pop af
+    jp po, @hook_no_ei
     ei
+@hook_no_ei:
     xor a
     ret
+
 @cmd_set_limit:
     ld (gpu_wait_limit), de
     xor a

@@ -15,6 +15,8 @@
 #include "drivers/kbd.h"
 #include "drivers/snd.h"
 #include "drivers/fdc.h"
+#include "drivers/display.h"
+#include "drivers/screen.h"
 #include "console.h"
 #include "fat.h"
 #include "bdos.h"
@@ -27,24 +29,7 @@
 
 #define drive dos_drive         /* unidad actual (bdos.c) */
 static char line[80];
-
-/* ---- Console focus */
-/* ---- Console focus */
-static void con_focus(void) __naked {
-    __asm
-        EXTERN __crtc_set_mode, __display_pal_set
-        ld a, 3
-        call __crtc_set_mode
-        xor a
-        ld hl, 0x0000
-        call __display_pal_set
-        ld a, 1
-        ld hl, 0x0FFF
-        jp __display_pal_set
-    __endasm;
-}
-
-
+static uint8_t con_scr = 0xFF;
 
 /* ---- vuelta a la ROM (monitor) */
 static void to_rom(void) __naked {
@@ -284,10 +269,10 @@ static void run_line(char* line) {
         uint8_t r;
         word(name, line, sizeof(name), 0);
         r = dos_run(name, arg);
+        if (con_scr != 0xFF) scr_activate(con_scr);
         if (r == DOS_RUN_NOTFOUND) con_puts("Bad command or file name\n");
         else if (r == DOS_RUN_TOOBIG) con_puts("Program too big\n");
         else if (r == DOS_RUN_DISK) disk_error(FAT_ERR_DISK);
-        else con_focus();
     }
 }
 
@@ -317,12 +302,17 @@ void main(void) {
     /* los drivers siguen instalados; se reinstalan los que tenian rutinas de
        la ROM (interrupciones) y los que dependen de ellas */
     int_install();
+    { extern uint8_t ovl_call[]; *(uint8_t *)0x0028 = 0xC3; *(uint16_t *)0x0029 = (uint16_t)ovl_call; }
     timer_install();                /* la linea 6 y su rutina, para el reloj */
     kbd_install();
     snd_install();
     dma_install();
 
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
     con_init();
+
     con_puts("LX-DOS " LXDOS_VERSION " - Aleste LX");
     dma_fill(VRAM_PHYS + 11 * VRAM_STRIDE, 0xFF, VRAM_STRIDE);
     con_set_window(2, CON_ROWS - 1);
@@ -332,7 +322,7 @@ void main(void) {
 
     autoexec();
     while (1) {
-        char prompt[4];
+        static char prompt[4];
         prompt[0] = 'A' + drive; prompt[1] = '>'; prompt[2] = ' '; prompt[3] = 0;
         le_gets(prompt, line, sizeof(line));
         run_line(line);

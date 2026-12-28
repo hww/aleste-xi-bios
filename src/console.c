@@ -1,43 +1,75 @@
-/**
- * @file console.c
- * @brief Consola de texto de 80x25 (ver console.h)
- * Shaeon (Carlos Palmero).
- */
 #include "console.h"
-#include "hardware/memmap.h"
-#include "drivers/dma.h"
+#include "gfx2d.h"
+#include "drivers/display.h"
+#include "drivers/font.h"
 #include "drivers/kbd.h"
+#include "drivers/screen.h"
+#include "hardware/memmap.h"
 
-#define VRAM_PHYS   MM_TEXT_PHYS      /* 16k1b: lineal, 80 bytes por linea */
-#define LINE_BYTES  80
-#define ROW_BYTES   (LINE_BYTES * 8)
-
+static surface_t con_surf;
 static uint8_t cx, cy, win_top, win_bot = CON_ROWS - 1;
+static uint8_t con_ready;
 
-/* La fuente (FONT_DATA, ventana 3) empieza en el caracter 20h, 8 bytes por
-   caracter; cada uno se copia con la DMA a sus 8 lineas de video: la consola
-   no mapea la memoria de video en ninguna ventana. */
-extern uint8_t _scr_font_data[];
-static uint32_t font_phys;
+static uint8_t con_poll_char(void) {
+    uint8_t sid = scr_active_id();
+    if (sid != 0xFF) {
+        key_event_t ev;
+        while (scr_key_get(sid, &ev)) {
+            if (ev.flags & KEY_EV_DOWN) {
+                uint8_t c = key_to_char(ev.code, ev.flags, scr_key_locks());
+                if (c) return c;
+            }
+        }
+        return 0;
+    }
+    return kbd_hit() ? kbd_getc() : 0;
+}
+
+static void ensure_surface(void) {
+    if (con_ready) return;
+    if (display_surface(DISPLAY_FRONT, &con_surf) != 0) {
+        /* Fallback уровня L0 на случай раннего старта до display_init() */
+        con_surf.phys   = MM_TEXT_PHYS;
+        con_surf.width  = 640;
+        con_surf.height = 200;
+        con_surf.pitch  = 80;
+        con_surf.bpp    = 1;
+        con_surf.caps   = SURF_CPU | SURF_DMA;
+    }
+    con_ready = 1;
+}
+
+static void bind_console(void) {
+    ensure_surface();
+    gfx2d_begin(&con_surf);
+    gfx2d_set_font(font_default());
+    gfx2d_set_colors(1, 0);
+}
 
 static void draw(char c, uint8_t x, uint8_t y) {
     uint8_t ch = (uint8_t)c;
-    uint32_t dst = VRAM_PHYS + (uint16_t)y * ROW_BYTES + x;
-    if (!font_phys) font_phys = dma_phys(_scr_font_data);
     if (ch < 0x20) ch = 0x20;
-    dma_rect(font_phys + (uint16_t)(ch - 0x20) * 8, dst, 1, 8, 1, LINE_BYTES, DMA_MODE_COPY, 0);
+    bind_console();
+    gfx2d_glyph((int16_t)x * 8, (int16_t)y * 8, ch);
 }
 
 static void clear_rows(uint8_t from, uint8_t to) {
-    dma_fill(VRAM_PHYS + (uint32_t)from * ROW_BYTES, 0x00, (uint16_t)(to - from + 1) * ROW_BYTES);
+    bind_console();
+    gfx2d_fill(0, (int16_t)from * 8, (int16_t)con_surf.width, (int16_t)(to - from + 1) * 8, 0);
 }
 
 static void scroll(void) {
-    if (win_bot > win_top)
-        dma_copy(VRAM_PHYS + (uint32_t)(win_top + 1) * ROW_BYTES,
-                 VRAM_PHYS + (uint32_t)win_top * ROW_BYTES,
-                 (uint16_t)(win_bot - win_top) * ROW_BYTES);
-    clear_rows(win_bot, win_bot);
+    bind_console();
+    if (win_top == 0 && win_bot == CON_ROWS - 1) {
+        gfx2d_scroll(8, 0);
+    } else {
+        if (win_bot > win_top) {
+            gfx2d_copy(0, (int16_t)(win_top + 1) * 8,
+                       0, (int16_t)win_top * 8,
+                       (int16_t)con_surf.width, (int16_t)(win_bot - win_top) * 8);
+        }
+        clear_rows(win_bot, win_bot);
+    }
 }
 
 void con_set_window(uint8_t top, uint8_t bottom) {
@@ -53,6 +85,7 @@ void con_clear(void) {
 }
 
 void con_init(void) {
+    con_ready = 0;
     win_top = 0; win_bot = CON_ROWS - 1;
     con_clear();
 }

@@ -187,11 +187,11 @@ static int real_main(void)
                 uint8_t ch = kbd_getc();
                 if (ch == KBD_ESC || ch == 'q' || ch == 'Q') break;
             }
-            if (kbd_key_state(KEY_ESC) || kbd_key_state(KEY_Q)) break;
-            if (kbd_key_state(KEY_LEFT)  || kbd_key_state(KEY_A)) player_x -= 3;
-            if (kbd_key_state(KEY_RIGHT) || kbd_key_state(KEY_D)) player_x += 3;
-            if (kbd_key_state(KEY_UP)    || kbd_key_state(KEY_W)) player_y -= 3;
-            if (kbd_key_state(KEY_DOWN)  || kbd_key_state(KEY_S)) player_y += 3;
+            if (kbd_is_down(KEY_ESC) || kbd_is_down(KEY_Q)) break;
+            if (kbd_is_down(KEY_LEFT)  || kbd_is_down(KEY_A)) player_x -= 3;
+            if (kbd_is_down(KEY_RIGHT) || kbd_is_down(KEY_D)) player_x += 3;
+            if (kbd_is_down(KEY_UP)    || kbd_is_down(KEY_W)) player_y -= 3;
+            if (kbd_is_down(KEY_DOWN)  || kbd_is_down(KEY_S)) player_y += 3;
 
             time_start();
             cam_y -= 2;

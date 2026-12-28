@@ -42,14 +42,14 @@ typedef struct {
 } Section;
 
 static Section SECTIONS[] = {
-    { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0x0000, 0x0200  },
-    { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0x0200, 0xC000  },
-    { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0xC000, 0xE900  },
-    { "FONT_DATA",  "FONT_DATA",      "_FONT_DATA.bin",      0xE900, 0xF000  },
-    { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0xF000, 0xFC00  },
-    { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0xFC00, 0xFF40  },
-    { "DRV_KSTACK", "DRV_KSTACK",     "_DRV_KSTACK.bin",     0xFF40, 0xFFFD  },
-    { "DRV_GATE",   "DRV_GATE",       "_DRV_GATE.bin",       0xFFFD, 0x10000 },
+    { "CRT_START",  "code_crt_start", "_code_crt_start.bin", 0, 0 },
+    { "BIOS_CODE",  "code_compiler",  "_code_compiler.bin",  0, 0 },
+    { "DOS_TOP",    "DOS_TOP",        "_DOS_TOP.bin",        0, 0 },
+    { "DRV_CODE",   "DRV_CODE",       "_DRV_CODE.bin",       0, 0 },
+    { "DRV_DATA",   "DRV_DATA",       "_DRV_DATA.bin",       0, 0 },
+    { "DRV_VTABLE", "DRV_VTABLE",     "_DRV_VTABLE.bin",     0, 0 },
+    { "DRV_KSTACK", "DRV_KSTACK",     "_DRV_KSTACK.bin",     0, 0 },
+    { "DRV_GATE",   "DRV_GATE",       "_DRV_GATE.bin",       0, 0 },
 };
 
 #define NUM_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))
@@ -85,6 +85,39 @@ static int cmp_sec_start(const void *a, const void *b) {
     if (sa->start < sb->start) return -1;
     if (sa->start > sb->start) return 1;
     return 0;
+}
+
+/* Записать файл только если содержимое отличается от существующего.
+ * Возвращает 1 если файл обновлён, 0 если не тронут, -1 при ошибке. */
+static int write_if_changed(const char *path, const void *data, size_t len) {
+    /* Прочитать существующий файл и сравнить */
+    FILE *old = fopen(path, "rb");
+    if (old) {
+        fseek(old, 0, SEEK_END);
+        long old_len = ftell(old);
+        fseek(old, 0, SEEK_SET);
+        if (old_len == (long)len) {
+            unsigned char *buf = (unsigned char *)malloc(len ? len : 1);
+            if (buf) {
+                size_t n = fread(buf, 1, len, old);
+                int same = (n == len) && (len == 0 || memcmp(buf, data, len) == 0);
+                free(buf);
+                fclose(old);
+                if (same) return 0;   /* идентично — не трогаем */
+            } else {
+                fclose(old);
+            }
+        } else {
+            fclose(old);
+        }
+    }
+
+    /* Записать новый */
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return -1; }
+    if (len && fwrite(data, 1, len, f) != len) { fclose(f); return -1; }
+    fclose(f);
+    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -165,6 +198,14 @@ int main(int argc, char **argv) {
                     abi_cap *= 2;
                     abi_buf = realloc(abi_buf, abi_cap);
                     if (!abi_buf) return 1;
+                }
+                if (strcmp(tok[8], "DRV_VTABLE") == 0) {
+                    unsigned int off = (addr & 0xFFFF) - 0xFAC0;
+                    if (off % 5 != 0) {
+                        fprintf(stderr, "[BUILD FAILED] DRV_VTABLE alignment error: %s at 0x%04X (offset %u, mod 5 = %u)\n",
+                                sym, addr & 0xFFFF, off, off % 5);
+                        has_error = 1;
+                    }
                 }
                 abi_len += (size_t)snprintf(abi_buf + abi_len, abi_cap - abi_len,
                                             "PUBLIC %s\ndefc %s = 0x%04X\n", sym, sym, addr & 0xFFFF);
@@ -316,23 +357,31 @@ int main(int argc, char **argv) {
     rom[abi_at] = (uint8_t)(abi_id & 0xFF);
     rom[abi_at + 1] = (uint8_t)((abi_id >> 8) & 0xFF);
     // 5. Запись всех выходных файлов на диск
-    FILE *f_abi = fopen(abi_path, "wb");
-    if (!f_abi)
-    {
-        fprintf(stderr, "Error: cannot write '%s'\n", abi_path);
-        return 1;
-    }
-    fwrite(abi_buf, 1, abi_len, f_abi);
-    fclose(f_abi);
+       // 5. Запись всех выходных файлов на диск
+    int abi_changed = write_if_changed(abi_path, abi_buf, abi_len);
+    if (abi_changed < 0) { free(abi_buf); return 1; }
     free(abi_buf);
-    FILE *f_id = fopen(abiid_path, "w");
-    if (!f_id)
+
+    char id_buf[64];
+    int id_len = snprintf(id_buf, sizeof(id_buf), "defc ABI_ID = 0x%04X\n", abi_id);
+    int id_changed = write_if_changed(abiid_path, id_buf, (size_t)id_len);
+    if (id_changed < 0) return 1;
+
+    // Генерация 1 КБ пользовательского трамплина (0xFAC0..0xFFFF -> 1120 байт)
     {
-        fprintf(stderr, "Error: cannot write '%s'\n", abiid_path);
-        return 1;
+        uint8_t utr[0x10000 - 0xFAC0];
+        memset(utr, 0x00, sizeof(utr));
+        for (size_t off = 0; off < (0xFF40 - 0xFAC0); off += 5) {
+            utr[off] = 0xE7; utr[off + 1] = 0xC9; // RST 20h + RET (VHOOK_USER)
+        }
+        char utr_path[512];
+        snprintf(utr_path, sizeof(utr_path), "%s", abi_path);
+        char *slash = strrchr(utr_path, '/');
+        if (slash) snprintf(slash + 1, sizeof(utr_path) - (size_t)(slash + 1 - utr_path), "user_vtable.bin");
+        else snprintf(utr_path, sizeof(utr_path), "user_vtable.bin");
+        write_if_changed(utr_path, utr, sizeof(utr));
     }
-    fprintf(f_id, "defc ABI_ID = 0x%04X\n", abi_id);
-    fclose(f_id);
+
     FILE *f_rom = fopen(rom_path, "wb");
     if (!f_rom)
     {
@@ -341,8 +390,10 @@ int main(int argc, char **argv) {
     }
     fwrite(rom, 1, IMAGE_SIZE, f_rom);
     fclose(f_rom);
-    printf(" ABI Symbols : %d exported -> %s\n", sym_count, abi_path);
-    printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s\n", abi_id, abi_at, abiid_path);
+    printf(" ABI Symbols : %d exported -> %s%s\n", sym_count, abi_path,
+           abi_changed ? "" : " (unchanged)");
+    printf(" ABI ID      : 0x%04X (patched at 0x%04X) -> %s%s\n", abi_id, abi_at, abiid_path,
+           id_changed ? "" : " (unchanged)");
     printf(" Output ROM  : %s (128 KB: the BIOS, then %d overlay(s))\n\n", rom_path, novl);
     return 0;
 }

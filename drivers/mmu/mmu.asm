@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; MMU HAL DRIVER (Aleste LX) - VTable Spec Compliant (with Tag-based Lazy Context)
 ; ==============================================================================
@@ -37,22 +38,22 @@ SECTION DRV_VTABLE
 align 32
 
 __mmu_vtable:
-__mmu_detect:        jp mmu_detect_impl        ; +0  mandatory
-__mmu_install:       jp mmu_init_impl          ; +3  mandatory
-__mmu_get_info:      jp mmu_get_info_impl      ; +6  mandatory
-__mmu_command:       jp mmu_command_impl       ; +9  mandatory
-__mmu_uninstall:     jp mmu_deinit_impl        ; +12 mandatory
-__mmu_set_context:   jp mmu_set_ctx_impl       ; +15 optional: HL -> mmu_ctx_t
-__mmu_get_context:   jp mmu_get_ctx_impl       ; +18 optional: DE -> mmu_ctx_t
-__mmu_map_page:      jp mmu_map_page_impl      ; +21 optional: A = win, B = bank
-__mmu_lock:          jp mmu_lock_impl          ; +24 optional
-__mmu_unlock:        jp mmu_unlock_impl        ; +27 optional
-__mmu_set_page:      jp mmu_set_page_impl      ; +30 optional: A = win, B = bank -> A = old
-__mmu_get_page:      jp mmu_get_page_impl      ; +33 optional: A = win -> A = bank
-__mmu_sbank_of:      jp mmu_sbank_of_impl      ; +36 optional: A = seg -> A = 0..3
-__mmu_seg_to_phys:   jp mmu_seg_to_phys_impl   ; +39 optional: A = seg, HL = off -> DEHL
-__mmu_is_ctx_active: jp mmu_is_ctx_active_impl ; +42 optional: HL -> mmu_ctx_t -> A = 1/0
-__mmu_get_sys_ctx:   jp mmu_get_sys_ctx_impl   ; +45 optional: -> HL = &mmu_sys_ctx
+__mmu_detect:        VHOOK_DIRECT mmu_detect_impl        ; +0  mandatory
+__mmu_install:       VHOOK_DIRECT mmu_init_impl          ; +3  mandatory
+__mmu_get_info:      VHOOK_DIRECT mmu_get_info_impl      ; +6  mandatory
+__mmu_command:       VHOOK_DIRECT mmu_command_impl       ; +9  mandatory
+__mmu_uninstall:     VHOOK_DIRECT mmu_deinit_impl        ; +12 mandatory
+__mmu_set_context:   VHOOK_DIRECT mmu_set_ctx_impl       ; +15 optional: HL -> mmu_ctx_t
+__mmu_get_context:   VHOOK_DIRECT mmu_get_ctx_impl       ; +18 optional: DE -> mmu_ctx_t
+__mmu_map_page:      VHOOK_DIRECT mmu_map_page_impl      ; +21 optional: A = win, B = bank
+__mmu_lock:          VHOOK_DIRECT mmu_lock_impl          ; +24 optional
+__mmu_unlock:        VHOOK_DIRECT mmu_unlock_impl        ; +27 optional
+__mmu_set_page:      VHOOK_DIRECT mmu_set_page_impl      ; +30 optional: A = win, B = bank -> A = old
+__mmu_get_page:      VHOOK_DIRECT mmu_get_page_impl      ; +33 optional: A = win -> A = bank
+__mmu_sbank_of:      VHOOK_DIRECT mmu_sbank_of_impl      ; +36 optional: A = seg -> A = 0..3
+__mmu_seg_to_phys:   VHOOK_DIRECT mmu_seg_to_phys_impl   ; +39 optional: A = seg, HL = off -> DEHL
+__mmu_is_ctx_active: VHOOK_DIRECT mmu_is_ctx_active_impl ; +42 optional: HL -> mmu_ctx_t -> A = 1/0
+__mmu_get_sys_ctx:   VHOOK_DIRECT mmu_get_sys_ctx_impl   ; +45 optional: -> HL = &mmu_sys_ctx
 __mmu_vtable_end:
 
 ; -----------------------------------------------------------------------------

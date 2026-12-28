@@ -1,10 +1,12 @@
 ; Global memory layout (Aleste LX BIOS, fixed for linking)
 ; Старший байт 24-битного ORG = номер 64К-блока (0x00..0xFF = 16 МБ)
+include "../inc/hardware/memmap.inc"
+
 SECTION code_crt_start
-org 0xC00000
+org MM_ROM_START
 
 SECTION code_compiler
-org 0xC00200
+org MM_ROM_CODE
 
 ; Library code and data follow code_compiler (no org: chained)
 SECTION CODE
@@ -26,14 +28,14 @@ SECTION bss_compiler
 SECTION bss_user
 SECTION BSS_END
 
-SECTION DRV_CODE
-org 0xC0C000        ; 10.25 КБ (0xC0C000..0xC0E87F)
+SECTION DOS_TOP
+org 0xC00000 + MM_DOS_TOP       ; stacks of LX-DOS and its programs, CP/M entry points
 
-SECTION FONT_DATA
-org 0xC0E880        ; 1.75 КБ (0xC0E880..0xC0EF7F)
+SECTION DRV_CODE
+org MM_DRV_CODE
 
 SECTION DRV_DATA
-org 0xC0EF80        ; 3.08 КБ (0xC0EF80..0xC0FBCF)
+org MM_DRV_DATA
 
 ; Overlays: 16К-сегменты в окне P1 (0x4000..0x7FFF), складываются mkrom с 0xEC0000
 PUBLIC OVL_ID_VBUF
@@ -52,10 +54,10 @@ SECTION OVL_SCR_P1
 org 0xB24000
 
 SECTION DRV_KSTACK
-org 0xC0FF40
+org MM_DRV_KSTACK
 
 SECTION DRV_GATE
-org 0xC0FFFD
+org MM_DRV_GATE
 
 SECTION DRV_VTABLE
-org 0xC0FBD0
+org MM_DRV_VTABLE

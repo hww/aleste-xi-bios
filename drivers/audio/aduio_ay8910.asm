@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; AUDIO_AY8910@ASM - AY-3-8910 Specific Driver
 ; Конкретная реализация семантического API
@@ -5,7 +6,7 @@
 
 module audio_ay8910
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 ; -----------------------------------------------------------------------------
 ; ВСЕ defc КОНСТАНТЫ ЭТОГО ДРАЙВЕРА
@@ -64,23 +65,23 @@ ALIGN 32
 PUBLIC __audio_ay8910_vtable
 
 __audio_ay8910_vtable:
-    jp _audio_ay8910_detect           ; 0
-    jp _audio_ay8910_install          ; 3
-    jp _audio_ay8910_command          ; 6
-    jp _audio_ay8910_uninstall        ; 9
-    jp _audio_ay8910_play_note        ; 12
-    jp _audio_ay8910_stop             ; 15
-    jp _audio_ay8910_set_volume       ; 18
-    jp _audio_ay8910_set_noise_type   ; 21
-    jp _audio_ay8910_set_noise_custom ; 24
-    jp _audio_ay8910_enable_noise     ; 27
-    jp _audio_ay8910_set_envelope     ; 30
-    jp _audio_ay8910_enable_envelope  ; 33
-    jp _audio_ay8910_enable_tone      ; 36
-    jp _audio_ay8910_read_register    ; 39
-    jp _audio_ay8910_write_register   ; 42
-    jp _audio_ay8910_play_chord       ; 45
-    jp _audio_ay8910_beep             ; 48
+    VHOOK_DIRECT _audio_ay8910_detect           ; 0
+    VHOOK_DIRECT _audio_ay8910_install          ; 3
+    VHOOK_DIRECT _audio_ay8910_command          ; 6
+    VHOOK_DIRECT _audio_ay8910_uninstall        ; 9
+    VHOOK_DIRECT _audio_ay8910_play_note        ; 12
+    VHOOK_DIRECT _audio_ay8910_stop             ; 15
+    VHOOK_DIRECT _audio_ay8910_set_volume       ; 18
+    VHOOK_DIRECT _audio_ay8910_set_noise_type   ; 21
+    VHOOK_DIRECT _audio_ay8910_set_noise_custom ; 24
+    VHOOK_DIRECT _audio_ay8910_enable_noise     ; 27
+    VHOOK_DIRECT _audio_ay8910_set_envelope     ; 30
+    VHOOK_DIRECT _audio_ay8910_enable_envelope  ; 33
+    VHOOK_DIRECT _audio_ay8910_enable_tone      ; 36
+    VHOOK_DIRECT _audio_ay8910_read_register    ; 39
+    VHOOK_DIRECT _audio_ay8910_write_register   ; 42
+    VHOOK_DIRECT _audio_ay8910_play_chord       ; 45
+    VHOOK_DIRECT _audio_ay8910_beep             ; 48
 
 ; -----------------------------------------------------------------------------
 ; ДАННЫЕ ДРАЙВЕРА

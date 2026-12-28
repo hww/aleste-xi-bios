@@ -128,34 +128,27 @@ uint8_t fat_find(const char* name, fat_entry_t* e) {
     return find_ok ? FAT_OK : FAT_ERR_NOFILE;
 }
 
-/* Bufer de pista: la DMA lo lleva luego a su sitio */
-static uint8_t trk[9 * 512];
-
 /* Lee n sectores desde lba (pueden cruzar pistas) y los deja en phys */
+/* Lee n sectores desde lba y los deja en phys */
 static uint8_t read_run(uint16_t lba, uint16_t n, uint32_t phys, uint32_t* left) {
-    if (cache_flush()) return FAT_ERR_DISK;           /* lo que se lee, al dia */
+    if (cache_flush()) return FAT_ERR_DISK;
+    sec_lba = 0xFFFF;
     while (n && *left) {
-        uint8_t track = lba / (FDC_SPT * FDC_HEADS);
-        uint8_t rest  = lba % (FDC_SPT * FDC_HEADS);
-        uint8_t head  = rest >= FDC_SPT;
-        uint8_t sidx  = head ? rest - FDC_SPT : rest;
-        uint8_t cnt   = FDC_SPT - sidx;                  /* hasta el final de la pista */
         uint8_t r, tries;
-        uint16_t bytes;
-        if (cnt > n) cnt = n;
+        uint16_t bytes = 512;
         for (tries = 0; tries < 3; tries++) {
-            r = fdc_read_multi(drv, track, head, sidx + 1, cnt, trk);
+            r = fdc_read_lba(drv, lba, sec);
             if (!r) break;
         }
         if (r) return FAT_ERR_DISK;
-        bytes = (uint16_t)cnt * 512;
         if (bytes > *left) bytes = (uint16_t)*left;
-        dma_copy(dma_phys(trk), phys, bytes);
+        dma_copy(dma_phys(sec), phys, bytes);
         phys += bytes; *left -= bytes;
-        lba += cnt; n -= cnt;
+        lba++; n--;
     }
     return FAT_OK;
 }
+
 
 uint8_t fat_load(const fat_entry_t* e, uint32_t phys, void (*progress)(uint16_t kb)) {
     uint16_t cl = e->cluster;

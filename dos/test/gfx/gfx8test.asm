@@ -7,7 +7,7 @@
 ; R21 = 02h, R12/R13 = 0), espera una tecla y lo deja todo como estaba.
 ; pasmo gfx8test.asm GFX8TEST.COM
 BDOS    equ 5
-MMIO    equ 0F1h
+MMIO    equ 0EAh             ; MMU v4a: pagina MMIO del supervisor
         org 100h
         ld a, 2
         out (MMIO), a

@@ -2,39 +2,13 @@
 #define PORTS_CPC_H
 
 #include <stdint.h>
-
-// ==============================================================================
-// PORTS_CPC.H - Порты ввода-вывода Amstrad CPC (для C программ)
-// ==============================================================================
+#include "hardware/ports_cpc_defs.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// ==============================================================================
-// БАЗОВЫЕ АДРЕСА ПОРТОВ
-// ==============================================================================
-
-#define GA_PORT_BASE          0x7F00U    // Gate Array
-#define CRTC_INDEX_PORT_BASE  0xBC00U    // CRTC Index Register
-#define CRTC_DATA_OUT_BASE    0xBD00U    // CRTC Data Write
-#define CRTC_STATUS_BASE      0xBE00U    // CRTC Status Read
-#define CRTC_DATA_IN_BASE     0xBF00U    // CRTC Data Read
-#define UPPER_ROM_PORT_BASE   0xDF00U    // Upper ROM Bank Select
-#define PRINTER_PORT_BASE     0xEF00U    // Printer Port
-#define PPI_PORTA_BASE        0xF400U    // PPI Port A (PSG Data)
-#define PPI_PORTB_BASE        0xF500U    // PPI Port B (Status)
-#define PPI_PORTC_BASE        0xF600U    // PPI Port C (Control)
-#define PPI_CTRL_BASE         0xF700U    // PPI Control Register
-#define FDC_MOTOR_BASE        0xFA7EU    // Floppy Motor Control
-#define FDC_STATUS_BASE       0xFB7EU    // FDC Status Register
-#define FDC_DATA_BASE         0xFB7FU    // FDC Data Register
-
-// ==============================================================================
-// МАКРОСЫ ДЛЯ ГЕНЕРАЦИИ ПОРТОВ
-// ==============================================================================
-
-// Любое значение XX (0x00-0xFF) работает для декодируемых портов
+// Макросы генерации декодируемых портов
 #define GA_PORT(xx)          (GA_PORT_BASE | (xx))
 #define CRTC_INDEX_PORT(xx)  (CRTC_INDEX_PORT_BASE | (xx))
 #define CRTC_DATA_OUT(xx)    (CRTC_DATA_OUT_BASE | (xx))
@@ -46,38 +20,6 @@ extern "C" {
 #define PPI_PORTB(xx)        (PPI_PORTB_BASE | (xx))
 #define PPI_PORTC(xx)        (PPI_PORTC_BASE | (xx))
 #define PPI_CTRL(xx)         (PPI_CTRL_BASE | (xx))
-
-// Дисковод использует фиксированные адреса
-#define FDC_MOTOR_CONTROL    FDC_MOTOR_BASE
-#define FDC_STATUS_REG       FDC_STATUS_BASE
-#define FDC_DATA_REG         FDC_DATA_BASE
-
-// ==============================================================================
-// БИТОВЫЕ МАСКИ
-// ==============================================================================
-
-// Gate Array биты
-#define GA_PENR_BIT         0x40      // Бит 6: разрешение прерываний
-
-// PPI Port B (статус, чтение)
-#define PPIB_VSYNC          (1 << 0)  // Вертикальная синхронизация
-#define PPIB_PRINT_BUSY     (1 << 1)  // Принтер занят
-#define PPIB_CASSETTE_IN    (1 << 2)  // Ввод с кассеты
-#define PPIB_EXP            (1 << 3)  // Расширение (обычно 1)
-#define PPIB_SOUND_ON       (1 << 4)  // Звук включен
-#define PPIB_PRINT_DATA     (1 << 5)  // Данные принтера
-#define PPIB_CASSETTE_OUT   (1 << 6)  // Вывод на кассету
-#define PPIB_KEYBOARD_RESET (1 << 7)  // Сброс клавиатуры
-
-// PPI Port C (управление, запись)
-#define PPIC_PSG_BDIR       (1 << 0)  // PSG BDIR (направление)
-#define PPIC_PSG_BC1        (1 << 1)  // PSG BC1 (выбор регистра)
-#define PPIC_CASSETTE_MOTOR (1 << 2)  // Мотор кассеты
-#define PPIC_KEYB_ROW0      (1 << 3)  // Строка клавиатуры 0
-#define PPIC_KEYB_ROW1      (1 << 4)  // Строка клавиатуры 1
-#define PPIC_KEYB_ROW2      (1 << 5)  // Строка клавиатуры 2
-#define PPIC_KEYB_ROW3      (1 << 6)  // Строка клавиатуры 3
-#define PPIC_KEYB_ROW4      (1 << 7)  // Строка клавиатуры 4
 
 // ==============================================================================
 ; УПРАВЛЕНИЕ PSG (AY-3-8910/8912)
@@ -237,15 +179,6 @@ typedef enum {
     FDC_CMD_SCAN_HIGH   = 0x1D    // Scan High or Equal
 } FDCCommand;
 
-// Статус FDC
-#define FDC_ST_READY       0x80   // Готовность FDC
-#define FDC_ST_NOT_READY   0x08   // Дисковод не готов
-#define FDC_ST_WRITE_PROT  0x40   // Защита от записи
-#define FDC_ST_SEEK_END    0x20   // Конец поиска
-#define FDC_ST_CRC_ERROR   0x10   // Ошибка CRC
-#define FDC_ST_TRACK_0     0x04   // Дорожка 0
-#define FDC_ST_INDEX       0x02   // Сигнал INDEX
-#define FDC_ST_BUSY        0x01   // Занят выполнением команды
 
 #ifdef __cplusplus
 }

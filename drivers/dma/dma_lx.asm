@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; DMA_LX.ASM - DMA / blitter del modo LX (pagina MMIO 6, FF0300) - Spec v1.2
 ; =============================================================================
@@ -7,7 +8,7 @@ module dma_lx
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
-defc PORT_MMIO_PAGE     = 0xF1
+defc PORT_MMIO_PAGE     = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc PORT_SUPER_SLOT    = 0xEB      ; mapper v3: SLOT_SUPER
 defc PORT_BANK_BASE     = 0xEC      ; SUPER_MAPPER_0..3 (one per page)
 EXTERN ovl_depth, ovl_p1_caller
@@ -30,15 +31,15 @@ SECTION DRV_VTABLE
 align 32
 
 __dma_lx_vtable:
-    jp dma_lx_detect        ; +0  detect
-    jp dma_lx_install       ; +3  init / install
-    jp dma_lx_get_info      ; +6  get_info (совместимость со старым dma.asm)
-    jp dma_lx_command       ; +9  command
-    jp dma_lx_uninstall     ; +12 deinit / uninstall
-    jp dma_lx_start         ; +15 start
-    jp dma_lx_wait          ; +18 wait
-    jp dma_lx_busy          ; +21 busy
-    jp dma_lx_phys          ; +24 phys
+    VHOOK_DIRECT dma_lx_detect        ; +0  detect
+    VHOOK_DIRECT dma_lx_install       ; +3  init / install
+    VHOOK_DIRECT dma_lx_get_info      ; +6  get_info (совместимость со старым dma.asm)
+    VHOOK_DIRECT dma_lx_command       ; +9  command
+    VHOOK_DIRECT dma_lx_uninstall     ; +12 deinit / uninstall
+    VHOOK_DIRECT dma_lx_start         ; +15 start
+    VHOOK_DIRECT dma_lx_wait          ; +18 wait
+    VHOOK_DIRECT dma_lx_busy          ; +21 busy
+    VHOOK_DIRECT dma_lx_phys          ; +24 phys
 
 SECTION DRV_DATA
 

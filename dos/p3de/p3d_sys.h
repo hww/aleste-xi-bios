@@ -11,7 +11,6 @@
 #include "drivers/mmu_mem.h"
 #include "drivers/kbd.h"
 #include "drivers/p3d_abi.h"
-#include "drivers/p3d_shaders.h"
 
 #define MAP_WIN_ADDR 0x8000U
 
@@ -37,9 +36,15 @@ static inline uint8_t p3d_sys_init(uint8_t *out_seg, uint8_t *out_page) {
         printf("display_init failed: 0x%02X\n", err);
         return err;
     }
+    err = display_set_mode(DISPLAY_MODE_M64_320);
+    if (err != 0) {
+        printf("display_set_mode failed: 0x%02X\n", err);
+        return err;
+    }
     *out_seg = mmu_alloc(4);
     if (*out_seg == 0xFF) {
         printf("mmu_alloc(4) failed\n");
+        display_set_mode(DISPLAY_MODE_M16_640);
         display_deinit();
         return 0xFF;
     }
@@ -51,6 +56,9 @@ static inline void p3d_sys_done(uint8_t tbl_seg) {
     if (tbl_seg != 0xFF) {
         mmu_free(tbl_seg, 4);
     }
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
     display_deinit();
 }
 
@@ -92,28 +100,30 @@ static inline uint8_t p3d_sys_call_direct(uint8_t shader_id, const void *args16)
 
 static uint8_t p3d_app_stack[512];
 static uint16_t p3d_saved_sp;
+static int (*p3d_entry_fn)(void);
 
-static uint16_t p3d_swap_sp(uint16_t new_sp) __z88dk_fastcall __naked {
-    (void)new_sp;
+static int p3d_trampoline(void) __naked {
     __asm
-        pop de
-        ld iy, 0
-        add iy, sp
-        ld sp, hl
-        push de
-        push iy
-        pop hl
+        ld (_p3d_saved_sp), sp
+        ld sp, _p3d_app_stack + 512
+        ld hl, @ret_addr
+        push hl
+        ld hl, (_p3d_entry_fn)
+        jp (hl)
+@ret_addr:
+        ld sp, (_p3d_saved_sp)
         ret
     __endasm;
 }
 
+#define P3D_RUN_MAIN__(fn) \
+    int main(void) { \
+        p3d_entry_fn = (fn); \
+        return p3d_trampoline(); \
+    }
 #define P3D_RUN_MAIN(fn) \
     int main(void) { \
-        int rc; \
-        p3d_saved_sp = p3d_swap_sp((uint16_t)(p3d_app_stack + sizeof(p3d_app_stack))); \
-        rc = fn(); \
-        p3d_swap_sp(p3d_saved_sp); \
-        return rc; \
+        return fn(); \
     }
-    
+
 #endif

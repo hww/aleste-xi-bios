@@ -315,3 +315,9 @@ MACRO DRIVER_VTABLE detect, install, get_info, command, uninstall
 _##name_str##_vtable:
     CREATE_VTABLE detect, install, get_info, command, uninstall
 ENDM
+
+; ==============================================================================
+; VTABLE HELPERS
+; ==============================================================================
+
+; Direct supervisor hook

@@ -24,6 +24,8 @@
 
 uint8_t gfx8_active(void);
 void    gfx8_mode(uint8_t on);          /* 1 = 320x200x256, 0 = texto (como estaba) */
+void    gfx8_save_console(void);       /* pantalla de la consola antes de un programa */
+void    gfx8_restore_console(void);    /* ... y otra vez igual al volver */
 void    gfx8_palette_phys(uint32_t phys, uint16_t first, uint16_t n);   /* n x 2 bytes */
 void    gfx8_clear(uint8_t color);
 void    gfx8_fill(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t color);

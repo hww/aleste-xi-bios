@@ -11,7 +11,7 @@
 ; 2 RESET), 4 STATUS (bit 7 parada, bits 6-0 codigo de error).
 ; pasmo gputest.asm GPUTEST.COM
 BDOS     equ 5
-PAGE     equ 0F1h              ; pagina MMIO
+PAGE     equ 0EAh              ; pagina MMIO del supervisor (MMU v4a; antes F1h)
 GPU      equ 3
 PKBANK   equ 50h               ; el paquete: slot 2, banco 50h = 940000h
 DSTBANK  equ 00h               ; el destino: slot 2, banco 0 = 800000h

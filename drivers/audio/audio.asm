@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; AUDIO@ASM - Polymorphic Audio Driver Structure
 ; For Aleste LX BIOS
@@ -5,7 +6,7 @@
 
 module audio_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 ; -----------------------------------------------------------------------------
 ; ПОЛИМОРФНАЯ VTABLE АУДИО
@@ -24,23 +25,23 @@ PUBLIC __audio_read_register, __audio_write_register
 PUBLIC __audio_play_chord, __audio_beep
 
 __audio_vtable:
-__audio_detect:           jp _undefined_method    ; 0
-__audio_install:          jp _undefined_method    ; 3
-__audio_command:          jp _undefined_method    ; 6
-__audio_uninstall:        jp _undefined_method    ; 9
-__audio_play_note:        jp _undefined_method    ; 12
-__audio_stop:             jp _undefined_method    ; 15
-__audio_set_volume:       jp _undefined_method    ; 18
-__audio_set_noise_type:   jp _undefined_method    ; 21
-__audio_set_noise_custom: jp _undefined_method    ; 24
-__audio_enable_noise:     jp _undefined_method    ; 27
-__audio_set_envelope:     jp _undefined_method    ; 30
-__audio_enable_envelope:  jp _undefined_method    ; 33
-__audio_enable_tone:      jp _undefined_method    ; 36
-__audio_read_register:    jp _undefined_method    ; 39
-__audio_write_register:   jp _undefined_method    ; 42
-__audio_play_chord:       jp _undefined_method    ; 45
-__audio_beep:             jp _undefined_method    ; 48
+__audio_detect:           VHOOK_DIRECT _undefined_method    ; 0
+__audio_install:          VHOOK_DIRECT _undefined_method    ; 3
+__audio_command:          VHOOK_DIRECT _undefined_method    ; 6
+__audio_uninstall:        VHOOK_DIRECT _undefined_method    ; 9
+__audio_play_note:        VHOOK_DIRECT _undefined_method    ; 12
+__audio_stop:             VHOOK_DIRECT _undefined_method    ; 15
+__audio_set_volume:       VHOOK_DIRECT _undefined_method    ; 18
+__audio_set_noise_type:   VHOOK_DIRECT _undefined_method    ; 21
+__audio_set_noise_custom: VHOOK_DIRECT _undefined_method    ; 24
+__audio_enable_noise:     VHOOK_DIRECT _undefined_method    ; 27
+__audio_set_envelope:     VHOOK_DIRECT _undefined_method    ; 30
+__audio_enable_envelope:  VHOOK_DIRECT _undefined_method    ; 33
+__audio_enable_tone:      VHOOK_DIRECT _undefined_method    ; 36
+__audio_read_register:    VHOOK_DIRECT _undefined_method    ; 39
+__audio_write_register:   VHOOK_DIRECT _undefined_method    ; 42
+__audio_play_chord:       VHOOK_DIRECT _undefined_method    ; 45
+__audio_beep:             VHOOK_DIRECT _undefined_method    ; 48
 __audio_vtable_end:
 
 ; -----------------------------------------------------------------------------

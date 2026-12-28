@@ -3,20 +3,16 @@ export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 
 HOST_CC  = cc
 Z80ASM   = $(Z88DK_PATH)/bin/z80asm
+OUT_DIR ?= ../../../build/dos/test/gpu
 GPU_ASM  = ../../../deps/lx-gpu-rtl/build/asm
 
-# Микропрограммы GPU -> .inc пакеты для Z80
 GPU_SRCS = chwrite.asm fill.asm irq.asm loop.asm outer.asm sprite.asm
-GPU_INCS = $(GPU_SRCS:.asm=.inc) packet.inc
-
-# Тестовые бинарники CP/M
-TESTS    = GPUCHW.COM GPUIRQ.COM GPULOOP.COM GPUSPR.COM GPUTEST.COM
+GPU_INCS = $(patsubst %.asm,$(OUT_DIR)/%.inc,$(GPU_SRCS)) $(OUT_DIR)/packet.inc
+TESTS    = $(OUT_DIR)/GPUCHW.COM $(OUT_DIR)/GPUIRQ.COM $(OUT_DIR)/GPULOOP.COM $(OUT_DIR)/GPUSPR.COM $(OUT_DIR)/GPUTEST.COM
 
 .PHONY: all clean
-
 all: $(TESTS)
 
-# Точные имена меток в каждом тесте
 LABEL_chwrite = pk_chw
 LABEL_fill    = pk_fill
 LABEL_irq     = pk_irq
@@ -24,37 +20,36 @@ LABEL_loop    = pk_loop
 LABEL_outer   = pk_outer
 LABEL_sprite  = pk_spr
 
-%.inc: %.asm $(GPU_ASM)
+$(OUT_DIR)/%.inc: %.asm $(GPU_ASM)
+	@mkdir -p $(OUT_DIR)
 	$(GPU_ASM) $< -z $(or $(LABEL_$*),pk_$*) > $@
 
-packet.inc: fill.asm $(GPU_ASM)
+$(OUT_DIR)/packet.inc: fill.asm $(GPU_ASM)
+	@mkdir -p $(OUT_DIR)
 	$(GPU_ASM) $< -z packet_data > $@
 
-
-TOOLS_DIR = tools
-MKSPR     = $(TOOLS_DIR)/mkspr
-
-$(MKSPR): $(TOOLS_DIR)/mkspr.c
+MKSPR = $(OUT_DIR)/mkspr
+$(MKSPR): tools/mkspr.c
+	@mkdir -p $(OUT_DIR)
 	$(HOST_CC) -O2 $< -o $@
 
-sprite_data.inc: $(MKSPR)
-	$(MKSPR) $@
+$(OUT_DIR)/sprite_data.inc: $(MKSPR)
+	$(MKSPR) $@ && touch $@ && touch $@
 
-# Сборка .COM тестов
-GPUCHW.COM: gpuchw.asm chwrite.inc gpulib.inc
-	$(Z80ASM) -b -o$@ $<
+$(OUT_DIR)/GPUCHW.COM: gpuchw.asm $(OUT_DIR)/chwrite.inc gpulib.inc
+	$(Z80ASM) -b -I. -I$(OUT_DIR) -o$@ $< && rm -f $(OUT_DIR)/*.o
 
-GPUIRQ.COM: gpuirq.asm irq.inc gpulib.inc
-	$(Z80ASM) -b -o$@ $<
+$(OUT_DIR)/GPUIRQ.COM: gpuirq.asm $(OUT_DIR)/irq.inc gpulib.inc
+	$(Z80ASM) -b -I. -I$(OUT_DIR) -o$@ $< && rm -f $(OUT_DIR)/*.o
 
-GPULOOP.COM: gpuloop.asm loop.inc outer.inc gpulib.inc
-	$(Z80ASM) -b -o$@ $<
+$(OUT_DIR)/GPULOOP.COM: gpuloop.asm $(OUT_DIR)/loop.inc $(OUT_DIR)/outer.inc gpulib.inc
+	$(Z80ASM) -b -I. -I$(OUT_DIR) -o$@ $< && rm -f $(OUT_DIR)/*.o
 
-GPUSPR.COM: gpuspr.asm sprite.inc sprite_data.inc gpulib.inc
-	$(Z80ASM) -b -o$@ $<
+$(OUT_DIR)/GPUSPR.COM: gpuspr.asm $(OUT_DIR)/sprite.inc $(OUT_DIR)/sprite_data.inc gpulib.inc
+	$(Z80ASM) -b -I. -I$(OUT_DIR) -o$@ $< && rm -f $(OUT_DIR)/*.o
 
-GPUTEST.COM: gputest.asm fill.inc chwexp.inc packet.inc gpulib.inc
-	$(Z80ASM) -b -o$@ $<
+$(OUT_DIR)/GPUTEST.COM: gputest.asm $(OUT_DIR)/fill.inc chwexp.inc $(OUT_DIR)/packet.inc gpulib.inc
+	$(Z80ASM) -b -I. -I$(OUT_DIR) -o$@ $< && rm -f $(OUT_DIR)/*.o
 
 clean:
-	rm -f $(TESTS) $(GPU_INCS) sprite_data.inc $(MKSPR) *.o *.def *.com
+	rm -rf $(OUT_DIR)

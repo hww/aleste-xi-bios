@@ -6,14 +6,21 @@
  * El programa va en los bancos D0h-D2h del slot 3 (fisica F40000-F4BFFF,
  * MM_TPA de hardware/memmap.h), que
  * __dos_exec (bios/dosgate.asm, en la ventana 3 de la ROM) pone en las
- * ventanas 0-2; el LX-DOS lo ve solo por la DMA (fisica = TPA_PHYS + dir).
+ * ventanas 0-2; el LX-DOS lo ve solo por la DMA (tpa_phys).
  *
- *   0000h  JP BF06h (WBOOT del BIOS)     0005h  JP BF00h (BDOS)
+ * La ventana 3 es la de la ROM tambien para el programa. Su pila y las
+ * entradas de CP/M van alli, en DOS_TOP (C000h-CA3Fh, memmap.h), porque es la
+ * unica ventana que no cambia cuando los drivers y overlays cambian la 1 y la
+ * 2. Asi, para el programa, las direcciones C000h-C59Fh (su pila: variables
+ * locales, FCB o textos en ella) son de la ROM, no de la TPA: tpa_phys().
+ *
+ *   0000h  JP C5A6h (WBOOT del BIOS)     0005h  JP C5A0h (BDOS)
  *   0038h  JP __dos_isr_gate             005Ch/006Ch  FCB 1 y 2
- *   0080h  linea de ordenes              0100h  el programa
- *   BF00h  JP __dos_bdos_gate            BF03h  tabla del BIOS de CP/M
- *   BF40h  una entrada por funcion del BIOS: LD A,n / JP __dos_bios_gate
- * La TPA llega hasta BF00h (lo que dice 0006h) y la pila empieza ahi.
+ *   0080h  linea de ordenes              0100h  el programa (hasta BFFFh)
+ *   C000h  pila del programa, de C59Fh hacia abajo
+ *   C5A0h  JP __dos_bdos_gate            C5A3h  tabla del BIOS de CP/M
+ *   C5E0h  una entrada por funcion del BIOS: LD A,n / JP __dos_bios_gate
+ * 0006h dice C5A0h (MM_TPA_TOP) y la pila empieza ahi.
  *
  * Ficheros por FCB (CP/M 2.2): abrir, cerrar, buscar, borrar, leer y
  * escribir secuencial y aleatorio, crear, renombrar, tamano. El estado del
@@ -31,20 +38,23 @@
 #include <stdint.h>
 #include "drivers/dma.h"
 #include "drivers/kbd.h"
+#include "drivers/screen.h"
 #include "console.h"
 #include "fat.h"
 #include "bdos.h"
 #include "mod.h"
 #include "gfx8.h"
+#include "drivers/display.h"
 
 static uint8_t music_play(uint16_t a);
 static uint16_t gfx_call(uint8_t fn, uint16_t de);
 static void    music_info(uint16_t a);
 
 #define TPA_PHYS  MM_TPA_PHYS
-#define TPA_TOP   0xBF00
-#define BIOS_TAB  0xBF03
-#define BIOS_STUB 0xBF40
+#define TPA_END   MM_TPA_END            /* fin de los bancos D0h-D2h */
+#define TPA_TOP   MM_TPA_TOP            /* JP BDOS, lo que dice 0006h */
+#define BIOS_TAB  (TPA_TOP + 0x03)
+#define BIOS_STUB (TPA_TOP + 0x40)
 #define BIOS_N    17
 
 /* Puertas y registros de bios/dosgate.asm (ROM, ventana 3) */
@@ -54,7 +64,7 @@ extern uint8_t  _dos_reg_hl_b[2];            /* el mismo HL, byte a byte (L, H) 
 extern uint8_t  _dos_xret, _dos_ret_a;
 extern uint16_t _dos_ret_bc, _dos_ret_de, _dos_ret_hl;
 extern uint16_t _dos_bdos_vec, _dos_bios_vec;
-extern uint8_t  _dos_bdos_gate[], _dos_bios_gate[], _dos_isr_gate[];
+extern uint8_t  _dos_bdos_gate[], _dos_bios_gate[], _dos_isr_gate[], ovl_call[];
 extern uint8_t ctrl_c_pressed;
 
 uint8_t dos_drive;                  /* 0 = A:, 1 = B: */
@@ -79,9 +89,38 @@ static uint8_t fcb[37];
 static int16_t search_idx = -1;
 static uint8_t search_pat[11], search_drv;
 
-/* ---- memoria del programa por la DMA */
-static void to_tpa(uint16_t a, const void* p, uint16_t n) { dma_copy(dma_phys(p), TPA_PHYS + a, n); }
-static void from_tpa(uint16_t a, void* p, uint16_t n)     { dma_copy(TPA_PHYS + a, dma_phys(p), n); }
+/* ---- memoria del programa por la DMA. 0000h-BFFFh son los bancos de la TPA;
+   C000h-FFFFh, la ventana 3, la de la ROM (ahi esta la pila del programa) */
+static uint32_t tpa_phys(uint16_t a) {
+    return a < TPA_END ? TPA_PHYS + a : MM_KERNEL_PHYS + a;
+}
+/* copias que pueden cruzar C000h (de la TPA a la ventana 3) */
+static void tpa_copy(uint16_t a, uint32_t p, uint16_t n, uint8_t to) {
+    uint16_t k = n;
+    if (a < TPA_END && (uint32_t)a + n > TPA_END) k = TPA_END - a;
+    if (to) dma_copy(p, tpa_phys(a), k); else dma_copy(tpa_phys(a), p, k);
+    if (k < n) {
+        if (to) dma_copy(p + k, tpa_phys(TPA_END), n - k);
+        else    dma_copy(tpa_phys(TPA_END), p + k, n - k);
+    }
+}
+static void to_tpa(uint16_t a, const void* p, uint16_t n) { tpa_copy(a, dma_phys(p), n, 1); }
+static void from_tpa(uint16_t a, void* p, uint16_t n)     { tpa_copy(a, dma_phys(p), n, 0); }
+/* fat_io y dma_fill sobre memoria del programa, partidos en C000h si la cruzan */
+static uint16_t tpa_split(uint16_t a, uint16_t n) {
+    return (a < TPA_END && (uint32_t)a + n > TPA_END) ? TPA_END - a : n;
+}
+static uint8_t tpa_io(uint16_t* cl, uint32_t off, uint16_t n, uint16_t a, uint8_t write) {
+    uint16_t k = tpa_split(a, n);
+    uint8_t r = fat_io(cl, off, k, tpa_phys(a), write);
+    if (r || k == n) return r;
+    return fat_io(cl, off + k, n - k, tpa_phys(TPA_END), write);
+}
+static void tpa_fill(uint16_t a, uint8_t v, uint16_t n) {
+    uint16_t k = tpa_split(a, n);
+    dma_fill(tpa_phys(a), v, k);
+    if (k < n) dma_fill(tpa_phys(TPA_END), v, n - k);
+}
 
 static uint32_t get32(const uint8_t* p) { return p[0] | ((uint16_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 static void put32(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -203,20 +242,19 @@ static uint8_t f_search(uint8_t first) {
 /* Lee o escribe el registro rec en el DMA: 0 bien, 1 fin, 2 lleno, FFh error */
 static uint8_t f_rw(uint32_t rec, uint8_t write) {
     uint32_t off = rec << 7, size = get32(&fcb[F_SIZE]);
-    uint32_t dst = TPA_PHYS + dma_addr;
     uint16_t cl = fcb[F_CL] | (fcb[F_CL + 1] << 8), n;
     uint8_t r;
     if (!(fcb[F_FLAGS] & FL_OPEN) || !fcb_drive()) return 0xFF;
     if (!write) {
         if (off >= size) return 1;
         n = (size - off) >= 128 ? 128 : (uint16_t)(size - off);
-        r = fat_io(&cl, off, n, dst, 0);
+        r = tpa_io(&cl, off, n, dma_addr, 0);
         if (r == FAT_ERR_EOF) return 1;
         if (r) return 0xFF;
-        if (n < 128) dma_fill(dst + n, 0x1A, 128 - n);
+        if (n < 128) tpa_fill(dma_addr + n, 0x1A, 128 - n);
         return 0;
     }
-    r = fat_io(&cl, off, 128, dst, 1);
+    r = tpa_io(&cl, off, 128, dma_addr, 1);
     if (r == FAT_ERR_FULL) return 2;
     if (r) return 0xFF;
     fcb[F_CL] = (uint8_t)cl; fcb[F_CL + 1] = cl >> 8;
@@ -258,20 +296,21 @@ static uint16_t xret(uint8_t a, uint16_t bc, uint16_t de, uint16_t hl) {
     return hl;
 }
 
-/* ---- reloj MC146818 en modo nativo: FF0060 indice, FF0061 dato */
+/* ---- reloj MC146818 en modo nativo: FF0060 indice, FF0061 dato
+   (EAh: pagina MMIO del supervisor, MMU v4a; antes F1h) */
 static uint8_t rtc_rd(uint8_t reg) __z88dk_fastcall __naked {
     reg;
     __asm
-        in a, (0xF1)
+        in a, (0xEA)
         ld h, a
         xor a
-        out (0xF1), a           ; pagina MMIO 0
+        out (0xEA), a           ; pagina MMIO 0
         ld a, l
         out (0x60), a
         in a, (0x61)
         ld l, a
         ld a, h
-        out (0xF1), a
+        out (0xEA), a
         ret
     __endasm;
 }
@@ -281,17 +320,17 @@ static void rtc_wr(uint8_t reg, uint8_t v) __naked {
     __asm
         ld hl, #2
         add hl, sp
-        in a, (0xF1)
+        in a, (0xEA)
         ld b, a
         xor a
-        out (0xF1), a
+        out (0xEA), a
         ld a, (hl)
         out (0x60), a
         inc hl
         ld a, (hl)
         out (0x61), a
         ld a, b
-        out (0xF1), a
+        out (0xEA), a
         ret
     __endasm;
 }
@@ -343,7 +382,7 @@ static uint16_t f_block(uint16_t count, uint8_t write) {
         bytes = (uint32_t)count * rs;
         while (done < count) {
             uint16_t n = bytes > 0x4000 ? 0x4000 : (uint16_t)bytes;
-            r = fat_io(&cl, off, n, TPA_PHYS + dma_addr + (uint16_t)(off - rr * rs), 1);
+            r = tpa_io(&cl, off, n, dma_addr + (uint16_t)(off - rr * rs), 1);
             if (r) break;
             off += n; bytes -= n;
             if (!bytes) done = count;
@@ -363,13 +402,13 @@ static uint16_t f_block(uint16_t count, uint8_t write) {
         uint32_t left = bytes, o = off;
         while (left) {
             uint16_t n = left > 0x4000 ? 0x4000 : (uint16_t)left;
-            r = fat_io(&cl, o, n, TPA_PHYS + dma_addr + (uint16_t)(o - off), 0);
+            r = tpa_io(&cl, o, n, dma_addr + (uint16_t)(o - off), 0);
             if (r) break;
             o += n; left -= n;
         }
     }
     done = (uint16_t)((bytes + rs - 1) / rs);
-    if (bytes % rs) dma_fill(TPA_PHYS + dma_addr + (uint16_t)bytes, 0, rs - (uint16_t)(bytes % rs));
+    if (bytes % rs) tpa_fill(dma_addr + (uint16_t)bytes, 0, rs - (uint16_t)(bytes % rs));
     put32(&fcb[F_R0], rr + done);
     return xret(done < count ? 1 : 0, 0, _dos_reg_de, done);
 }
@@ -564,7 +603,7 @@ static uint16_t bdos_c(void) {
     case 0x2E: verify_flag = e; return 0;       /* verificacion (no hace falta) */
     case 0x2F: case 0x30: {                     /* sectores absolutos: DE sector, H cuantos, L unidad */
         uint8_t d = _dos_reg_hl_b[0], n = _dos_reg_hl_b[1];
-        if (fat_use(d & 1) || fat_abs(de, n, TPA_PHYS + dma_addr, fn == 0x30)) return 0xFF;
+        if (fat_use(d & 1) || fat_abs(de, n, tpa_phys(dma_addr), fn == 0x30)) return 0xFF;
         return 0;
     }
     case 28: case 29: case 30: case 31: return 0;
@@ -669,14 +708,14 @@ static uint16_t gfx_call(uint8_t fn, uint16_t de) {
             return gfx8_view(d, n);
         }
     case 0xA3: gfx8_mode((uint8_t)de & 1); return 0;
-    case 0xA4: gfx8_palette_phys(TPA_PHYS + de, 0, 256); return 0;
+    case 0xA4: gfx8_palette_phys(tpa_phys(de), 0, 256); return 0;
     case 0xA5:
         from_tpa(de, b, 9);
         gfx8_fill(p16(b), p16(b + 2), p16(b + 4), p16(b + 6), b[8]);
         return 0;
     case 0xA6:
         from_tpa(de, b, 12);
-        gfx8_blit(TPA_PHYS + (uint16_t)p16(b + 8), (uint16_t)p16(b + 4), p16(b), p16(b + 2),
+        gfx8_blit(tpa_phys((uint16_t)p16(b + 8)), (uint16_t)p16(b + 4), p16(b), p16(b + 2),
                   p16(b + 4), p16(b + 6), b[10], b[11]);
         return 0;
     case 0xA7:
@@ -728,12 +767,13 @@ static void make_fcb(uint8_t* f, const char* s) {
 
 static uint8_t zero[256];
 static uint8_t top[BIOS_STUB - TPA_TOP + 5 * BIOS_N];
+typedef char cpm_entries_fit[(BIOS_STUB - TPA_TOP + 5 * BIOS_N <= MM_CPM_SIZE) ? 1 : -1];
 
 uint8_t dos_run(const char* name, const char* args) {
     char fname[13];
     fat_entry_t e;
-    uint8_t i, r, dot = 0;
     uint16_t a;
+    uint8_t i, r, dot = 0, prev_scr;
 
     /* NOMBRE -> NOMBRE.COM */
     for (i = 0; name[i] && i < 8 + 4; i++) { fname[i] = up(name[i]); if (name[i] == '.') dot = 1; }
@@ -745,7 +785,7 @@ uint8_t dos_run(const char* name, const char* args) {
     r = fat_mount(dos_drive);
     if (r) return DOS_RUN_DISK;
     if (fat_find(fname, &e)) return DOS_RUN_NOTFOUND;
-    if (e.size > TPA_TOP - 0x100 - 2) return DOS_RUN_TOOBIG;
+    if (e.size > TPA_END - 0x100) return DOS_RUN_TOOBIG;   /* la pila va aparte (DOS_TOP) */
     if (fat_load(&e, TPA_PHYS + 0x100, 0)) return DOS_RUN_DISK;
 
     /* pagina cero */
@@ -753,6 +793,7 @@ uint8_t dos_run(const char* name, const char* args) {
     zero[0] = 0xC3; zero[1] = (uint8_t)(BIOS_TAB + 3); zero[2] = (BIOS_TAB + 3) >> 8;
     zero[4] = dos_drive;
     zero[5] = 0xC3; zero[6] = (uint8_t)TPA_TOP; zero[7] = TPA_TOP >> 8;
+    zero[0x28] = 0xC3; zero[0x29] = (uint8_t)(uint16_t)ovl_call; zero[0x2A] = (uint16_t)ovl_call >> 8;
     zero[0x38] = 0xC3; zero[0x39] = (uint8_t)(uint16_t)_dos_isr_gate; zero[0x3A] = (uint16_t)_dos_isr_gate >> 8;
     {
         const char* a2 = args;
@@ -786,15 +827,31 @@ uint8_t dos_run(const char* name, const char* args) {
 
     _dos_bdos_vec = (uint16_t)bdos_c;
     _dos_bios_vec = (uint16_t)bios_c;
-   ctrl_c_pressed  = 0;
+    ctrl_c_pressed  = 0;
     dma_addr = 0x80;
+
+    
+    gfx8_save_console();
+    prev_scr = scr_active_id();
+    if (prev_scr != 0xFF) {
+        scr_close(prev_scr);
+    }
+    scr_deinit();
     exec_asm();
     if (ctrl_c_pressed) {                       /* cortado con Ctrl+C: la musica que */
         ctrl_c_pressed = 0;                     /* hubiera puesto (A0h) tambien se para */
         music_play(0);
     }
     gfx8_mode(0);                               /* si dejo el modo grafico, al texto */
+    display_deinit();                           /* si dejo el driver display en marcha (Ctrl+C) */
+    gfx8_restore_console();                     /* y la pantalla como antes del programa */
+    display_set_mode(DISPLAY_MODE_M16_640);
+    display_pal_set(0, 0x000);
+    display_pal_set(1, 0xFFF);
+
     fat_sync();                                 /* lo que el programa dejo a medias */
     if (con_getx()) con_putc('\n');
     return DOS_RUN_OK;
+
+
 }

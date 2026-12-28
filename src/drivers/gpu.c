@@ -1,4 +1,5 @@
 #include "drivers/gpu.h"
+#include "drivers/p3d_abi.h"
 
 uint8_t gpu_detect(void) __naked {
     __asm
@@ -94,3 +95,14 @@ uint8_t gpu_wait(uint16_t timeout_ticks, uint8_t *status_out) __naked {
     __endasm;
 }
 
+void gpu_bind_surface(GpuClientArgs *args, const surface_t *s) {
+    if (!args || !s) return;
+    args->fb_pitch = s->width;
+    switch (s->bpp) {
+        case 16: args->fb_fmt = P3D_FB_FMT_16BPP; break;
+        case 4:  args->fb_fmt = P3D_FB_FMT_4BPP;  break;
+        case 2:  args->fb_fmt = P3D_FB_FMT_2BPP;  break;
+        case 1:  args->fb_fmt = P3D_FB_FMT_1BPP;  break;
+        default: args->fb_fmt = P3D_FB_FMT_8BPP;  break;
+    }
+}

@@ -20,7 +20,7 @@
 ; pasmo mag.asm MAG.COM
 BDOS    equ 5
 TAIL    equ 80h
-PAGE    equ 0F1h
+PAGE    equ 0EAh             ; MMU v4a: pagina MMIO del supervisor (antes F1h)
 GPU     equ 3
 PKBANK  equ 50h
 NSTARS  equ 160

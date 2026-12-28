@@ -72,6 +72,9 @@ __pycache__/
 tools/mkrom
 tools/geninc
 tools/mkdos
+tools/mkdbg
+tools/inc2h
+tools/bin2font
 tools/msxdisk/make_msxdisk
 dos/test/gpu/tools/mkspr
 dos/test/mag/tools/mkpal
@@ -98,3 +101,8 @@ dos/test/mag/title.inc
 combined_code.txt
 
 tools/aleste-dap
+
+# temp file
+ttools/.dap-installed
+tools/.dap-installed
+*.sym

@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; TIMER_LX.ASM - Temporizador del sistema del modo LX (rev 6, puertos F4..F6)
 ; Shaeon (Carlos Palmero). Registros: aleste-xi-doc, 17-systime-v2.
@@ -17,7 +18,7 @@
 
 module timer_lx
 
-defc PORT_MMIO_PAGE = 0xF1
+defc PORT_MMIO_PAGE = 0xEA          ; MMU v4a: MMIO page of the supervisor (before, F1h)
 defc TMR_LO         = 0xF4          ; R: instantanea (bajo) / W: COMPARE bajo
 defc TMR_HI         = 0xF5          ; R: instantanea (alto) / W: COMPARE alto y arma
 defc TMR_CTRL       = 0xF6          ; R: FIRED DUE WINDOW ARMED ENABLE / W: ENABLE
@@ -31,15 +32,15 @@ SECTION DRV_CODE
 
 PUBLIC __timer_lx_vtable
 __timer_lx_vtable:
-    jp timer_lx_detect
-    jp timer_lx_install
-    jp timer_lx_get_info
-    jp timer_lx_command
-    jp timer_lx_uninstall
-    jp timer_lx_get_ms
-    jp timer_lx_delay_ms
-    jp timer_lx_set_periodic
-    jp timer_lx_get_count
+    VHOOK_DIRECT timer_lx_detect
+    VHOOK_DIRECT timer_lx_install
+    VHOOK_DIRECT timer_lx_get_info
+    VHOOK_DIRECT timer_lx_command
+    VHOOK_DIRECT timer_lx_uninstall
+    VHOOK_DIRECT timer_lx_get_ms
+    VHOOK_DIRECT timer_lx_delay_ms
+    VHOOK_DIRECT timer_lx_set_periodic
+    VHOOK_DIRECT timer_lx_get_count
 
 ; ---- irq_off: DI y P/V = como estaban (IFF2); uso:
 ;      call irq_off / push af ... pop af / call po_ei

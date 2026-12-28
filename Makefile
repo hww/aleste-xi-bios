@@ -26,7 +26,7 @@ export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
 
 CC     = zcc
-CFLAGS = +z80 -vn -O3 --list --c-code-in-asm --no-crt -Iinclude -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -clib=sdcc_iy
+CFLAGS = +z80 -vn -O3 --list --c-code-in-asm --no-crt -Iinclude -I$(BUILD_DIR)/include -I$(BUILD_DIR) -I$(BUILD_DIR)/inc -Ca-I$(BUILD_DIR)/inc -Ca-Iinc -I. -clib=sdcc_iy
 
 BUILD_DIR  = build
 OUTPUT_DIR = output
@@ -46,17 +46,16 @@ GPU_ASM_BIN  = $(GPU_DEPS_DIR)/build/asm
 # ------------------------------------------------------------------------------
 # BIOS ROM Sources (Order matters: sections first, then crt0)
 # ------------------------------------------------------------------------------
-SECTIONS = asm/sections.asm
-CRT      = asm/crt0_aleste.asm
+SECTIONS = rom/sections.asm
+CRT      = rom/crt0.asm
 FONTS    = fonts/font_win1252.asm
 
 DRIVERS = \
-	bios/errors.asm bios/undefined_method.asm \
+	rom/errors.asm rom/undefined_method.asm \
 	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \
 	drivers/palette/palette.asm drivers/palette/palette_12b.asm \
-	drivers/vbuf/vbuf_16k1b.asm drivers/vbuf/vbuf_64k8b.asm drivers/vbuf/vbuf.asm \
 	drivers/audio/aduio_ay8910.asm drivers/audio/audio.asm \
 	drivers/int/int.asm drivers/int/int_lx.asm \
 	drivers/timer/timer.asm drivers/timer/timer_lx.asm \
@@ -64,16 +63,15 @@ DRIVERS = \
 	drivers/gpu/gpu.asm drivers/display/display.asm drivers/screen/screen.asm \
 	drivers/kbd/kbd.asm drivers/kbd/kbd_lx.asm \
 	drivers/snd/snd.asm drivers/snd/snd_ms2.asm \
-	bios/irqsave.asm bios/boot.asm bios/dosgate.asm \
+	rom/irqsave.asm rom/boot.asm rom/dosgate.asm \
 	drivers/fdc/fdc.asm drivers/fdc/fdc_765.asm \
 	src/drivers/mmu.c src/drivers/mmu_mem.c src/drivers/env.c \
-	src/drivers/crtc.c src/drivers/palette.c src/drivers/vbuf8.c \
-	src/drivers/vbuf.c src/drivers/audio.c \
+	src/drivers/crtc.c src/drivers/palette.c src/drivers/audio.c \
 	src/drivers/int.c src/drivers/timer.c src/drivers/dma.c \
 	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
-	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c
+	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c src/drivers/font.c
 
-SOURCES = src/console.c src/tune.c src/mod.c src/fat.c main.c
+SOURCES = src/gfx2d.c src/console.c src/tune.c src/mod.c src/fat.c rom/main.c
 HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 
 # ------------------------------------------------------------------------------
@@ -100,7 +98,7 @@ EMU_SRC = $(wildcard $(EMU_DIR)/lx/*.cpp $(EMU_DIR)/lx/*.h $(EMU_DIR)/CMakeLists
 # ------------------------------------------------------------------------------
 # Primary Phony Targets
 # ------------------------------------------------------------------------------
-.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess debug_vbuf p3pack
+.PHONY: all rom dos disk songs tests demo p3de emu run clean tools inc preprocess p3pack
 
 all: rom dos
 
@@ -109,8 +107,23 @@ rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(ABI) $(ABI_ID)
 	$(MAKE) -C dos dos
 
+DBG_MAPS = $(BUILD_DIR)/aleste.map $(BUILD_DIR)/dos/lxdos.map \
+           $(BUILD_DIR)/dos/test/sys/SCRTEST.map \
+           $(BUILD_DIR)/dos/p3de/P3LINES.map \
+           $(BUILD_DIR)/dos/p3de/P3GAME.map
+
+$(BUILD_DIR)/dbg.json: $(DBG_MAPS)
+	$(MAKE) -C tools mkdbg
+	./tools/mkdbg -o $@ \
+		--mod $(BUILD_DIR)/aleste.map $(BUILD_DIR) 0x000000 \
+		--mod $(BUILD_DIR)/dos/lxdos.map $(BUILD_DIR)/dos 0xF00000 \
+		--mod $(BUILD_DIR)/dos/test/sys/SCRTEST.map $(BUILD_DIR)/dos/test/sys/scrtest.c.lis 0xF40000 \
+		--mod $(BUILD_DIR)/dos/p3de/P3LINES.map $(BUILD_DIR)/dos/p3de/p3lines.c.lis 0xF40000 \
+		--mod $(BUILD_DIR)/dos/p3de/P3GAME.map $(BUILD_DIR)/dos/p3de/p3game.c.lis 0xF40000
+
 disk: rom $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H)
 	$(MAKE) -C dos disk
+	$(MAKE) $(BUILD_DIR)/dbg.json
 
 songs:
 	$(MAKE) -C dos songs
@@ -153,16 +166,24 @@ $(GPU_BOOT_HEX): $(wildcard $(GPU_DEPS_DIR)/boot/*.asm) $(GPU_ASM_BIN)
 ALL_SRC = $(SECTIONS) $(CRT) $(FONTS) $(DRIVERS) $(SOURCES)
 OBJS    = $(patsubst %.c,$(BUILD_DIR)/%.o,$(patsubst %.asm,$(BUILD_DIR)/%.o,$(ALL_SRC)))
 
-$(BUILD_DIR)/%.o: %.asm $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC) | inc
+$(BUILD_DIR)/%.o: %.asm | inc
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 	@mv -f $(<).lis $(@:.o=.asm.lis)
 
-$(BUILD_DIR)/%.o: %.c $(HEADERS) $(GPU_VEC_H) | inc
+$(BUILD_DIR)/%.o: %.c $(HEADERS) | inc
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 	sed -i '1,3d' $(<).lis
 	mv -f $(<).lis $(@:.o=.c.lis)
+
+GPU_USERS = \
+	$(BUILD_DIR)/drivers/gpu/gpu.o \
+	$(BUILD_DIR)/src/drivers/gpu.o \
+	$(BUILD_DIR)/src/drivers/display.o \
+	$(BUILD_DIR)/src/drivers/screen.o
+
+$(GPU_USERS): $(GPU_FW_INC) $(GPU_VEC_H) $(GPU_VEC_INC)
 
 $(ROM): $(OBJS)
 	$(MAKE) -C tools
@@ -188,12 +209,8 @@ $(EMU_BIN): $(EMU_SRC) $(GPU_BOOT_HEX)
 
 preprocess:
 	mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -E -o $(BUILD_DIR)/main.i main.c --list
+	$(CC) $(CFLAGS) -E -o $(BUILD_DIR)/main.i rom/main.c --list
 
-debug_vbuf:
-	mkdir -p $(BUILD_DIR)
-	$(CC) +z80 -vn -Iinclude -I$(BUILD_DIR) -I. -clib=sdcc_iy -E src/drivers/vbuf.c -o $(BUILD_DIR)/vbuf.i
-	@echo "Preprocessed file: $(BUILD_DIR)/vbuf.i"
 
 clean:
 	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) $(EMU_DIR)/build $(GPU_BOOT_HEX)

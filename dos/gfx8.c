@@ -7,7 +7,7 @@
 
 /* Puertos: pagina MMIO 2 = paleta (00-06) y CRTC (20/21). Las interrupciones
    guardan y restauran la pagina, asi que basta con elegirla antes. */
-__sfr __at 0xF1 io_page;
+__sfr __at 0xEA io_page;            /* MMU v4a: MMIO page of the supervisor (before, F1h) */
 __sfr __at 0x00 io_pal_idx;
 __sfr __at 0x01 io_pal_lo;
 __sfr __at 0x02 io_pal_hi;
@@ -23,6 +23,30 @@ static const uint8_t mode_regs[] = { 12, 0, 13, 0, 0x13, MM_GFX8_PAGE0, 0x14, 0x
 extern uint8_t _scr_font_data[];
 
 uint8_t gfx8_active(void) { return on; }
+
+/* Pantalla de la consola antes de un programa .COM, para dejarla igual al
+   volver aunque el programa la cambie por su cuenta (driver display, CRTC o
+   paleta directamente): CRTC R0-R21, colores 0 y 1, control de la paleta */
+static uint8_t con_crtc[22], con_pal[4], con_pal_ctrl;
+
+void gfx8_save_console(void) {
+    uint8_t i;
+    io_page = 2;
+    for (i = 0; i < 22; i++) { io_crtc_idx = i; con_crtc[i] = io_crtc_dat; }
+    con_pal_ctrl = io_pal_ctrl;
+    io_pal_idx = 0; con_pal[0] = io_pal_lo; con_pal[1] = io_pal_hi;
+    io_pal_idx = 1; con_pal[2] = io_pal_lo; con_pal[3] = io_pal_hi;
+}
+
+void gfx8_restore_console(void) {
+    uint8_t i;
+    io_page = 2;
+    for (i = 0; i < 22; i++) { io_crtc_idx = i; io_crtc_dat = con_crtc[i]; }
+    io_pal_ctrl = 0;
+    io_pal_idx = 0; io_pal_lo = con_pal[0]; io_pal_hi = con_pal[1];
+    io_pal_idx = 1; io_pal_lo = con_pal[2]; io_pal_hi = con_pal[3];
+    io_pal_ctrl = con_pal_ctrl;
+}
 
 void gfx8_mode(uint8_t m) {
     uint8_t i;
@@ -103,7 +127,7 @@ void gfx8_scroll(int16_t lines, uint8_t fill) {
 
 void gfx8_text(int16_t x, int16_t y, const char* s, uint8_t fg, uint16_t bg) {
     static uint8_t glyph[8], cell[64];
-    uint32_t font_base = MM_KERNEL_PHYS + (uint16_t)_scr_font_data;
+    uint32_t font_base = 0xEC0000UL;
     uint8_t t = (bg == GFX8_TRANSPARENT);
     uint8_t key = t ? (uint8_t)(fg ^ 0xFF) : 0;          /* un color distinto de fg */
     for (; *s; s++, x += 8) {

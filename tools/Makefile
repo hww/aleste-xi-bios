@@ -1,21 +1,22 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-TOOLS      = mkrom mkdos geninc aleste-dap
-SUBDIRS    = msxdisk
-SUBDIR_BINS = msxdisk/make_msxdisk
+TOOLS       = mkrom mkdos geninc aleste-dap mkdbg bin2font inc2h
+DAP_SRC     = $(abspath ../.vscode/aleste-dap)
+WSL_EXT     = $(HOME)/.vscode-server/extensions/local.aleste-dap-0.1.0
+DAP_STAMP   = .dap-installed
 
-DAP_SRC    = $(abspath ../.vscode/aleste-dap)
-WSL_EXT    = $(HOME)/.vscode-server/extensions/local.aleste-dap-0.1.0
+.PHONY: all clean install-dap
 
-.PHONY: all clean install-dap $(SUBDIRS)
-
-all: $(TOOLS) $(SUBDIRS) install-dap
+all: $(TOOLS) msxdisk/make_msxdisk $(DAP_STAMP)
 
 %: %.c
 	$(CC) $(CFLAGS) $< -o $@
 
-install-dap: aleste-dap
+msxdisk/make_msxdisk: $(wildcard msxdisk/*.c msxdisk/*.h msxdisk/Makefile)
+	$(MAKE) -C msxdisk
+
+$(DAP_STAMP): aleste-dap
 	@if [ -d "$(HOME)/.vscode-server/extensions" ]; then \
 		ln -sfn "$(DAP_SRC)" "$(WSL_EXT)"; \
 	fi
@@ -26,10 +27,10 @@ install-dap: aleste-dap
 			cp -r "$(DAP_SRC)" "$$WIN_HOME/.vscode/extensions/local.aleste-dap-0.1.0"; \
 		fi; \
 	fi
+	@touch $@
 
-$(SUBDIRS):
-	$(MAKE) -C $@
+install-dap: $(DAP_STAMP)
 
 clean:
-	rm -f $(TOOLS)
-	for d in $(SUBDIRS); do $(MAKE) -C $$d clean; done
+	rm -f $(TOOLS) $(DAP_STAMP)
+	$(MAKE) -C msxdisk clean

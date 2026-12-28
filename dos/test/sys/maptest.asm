@@ -56,10 +56,13 @@ sv_lp:  in a, (c)
         ld d, 0
         ld hl, T + 3           ; return address for RET
         push hl
-        ld a, 06h              ; native + traps; bit 0 = 0: exit on RET
+        ld a, 06h              ; native + traps
+        out (0F0h), a          ; MMU v4a: the configuration first; 7F10h only arms
+        out (0E8h), a          ; MMU v4b: INT_OFF, masked until the RET
         jp T
 
 back:   ld sp, (ksp)           ; back in supervisor
+        out (0E9h), a          ; MMU v4b: INT_ON (the OUT (F2h),A added 1)
         ld (rb), bc
         ld a, d
         ld (rd), a
@@ -111,7 +114,7 @@ ci_ok:
         ld c, 9
         jp BDOS
 
-scode:  out (0F0h), a          ; 7F10h
+scode:  out (0F1h), a          ; 7F10h (MMU v4a: arms the exit)
         ret                    ; 7F12h: exit happens here
         ld b, 1                ; 7F13h
         ld c, 1                ; 7F15h

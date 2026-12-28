@@ -2,6 +2,7 @@
 #define DRIVERS_GPU_H
 
 #include <stdint.h>
+#include "gfx2d.h"
 
 /* Состояния драйвера GPU */
 #define GPU_STATE_ABSENT   0

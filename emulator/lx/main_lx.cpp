@@ -542,27 +542,44 @@ POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) 
                     } else if (down) m.reset();
                     continue;
                 }
-                if ((SDL_GetModState() & KMOD_CTRL) && e.key.keysym.scancode == SDL_SCANCODE_F5) {
+                // Эмуляторные хоткеи перенесены на Ctrl+Alt+F1..F5, чтобы Ctrl+F1..F8 уходили в Aleste LX
+                bool ctrl_alt = (SDL_GetModState() & KMOD_CTRL) && (SDL_GetModState() & KMOD_SHIFT);
+                if (ctrl_alt && e.key.keysym.scancode == SDL_SCANCODE_F5) {
                     if (down) set_grab(!mouse_grab);
                     continue;
                 }
-                if ((SDL_GetModState() & KMOD_CTRL) && e.key.keysym.scancode == SDL_SCANCODE_F3) {
+                if (ctrl_alt && e.key.keysym.scancode == SDL_SCANCODE_F3) {
                     if (down) {
                         if (SDL_GetModState() & KMOD_SHIFT) { m.tape.eject(); printf("Tape removed\n"); set_title(); }
                         else insert_tape(choose_file("Tape (CDT / TZX)", true));
                     }
                     continue;
                 }
-                if ((SDL_GetModState() & KMOD_CTRL) && e.key.keysym.scancode == SDL_SCANCODE_F4) {
+                if (ctrl_alt && e.key.keysym.scancode == SDL_SCANCODE_F4) {
                     if (down) { m.tape.rewind(); printf("Tape rewound\n"); set_title(); }
                     continue;
                 }
-                if ((SDL_GetModState() & KMOD_CTRL) &&
+                if (ctrl_alt &&
                     (e.key.keysym.scancode == SDL_SCANCODE_F1 || e.key.keysym.scancode == SDL_SCANCODE_F2)) {
                     int d = e.key.keysym.scancode == SDL_SCANCODE_F2;
                     if (down) {
                         if (SDL_GetModState() & KMOD_SHIFT) { m.fdc.eject(d); printf("Drive %c: empty\n", 'A' + d); set_title(); }
                         else insert_disk(d, choose_disk(d ? "Disk for drive B:" : "Disk for drive A:"));
+                    }
+                    continue;
+                }
+                // Alt+1..8 синтезирует Ctrl+F1..F8 для переключения экранов Screen Manager без перехвата ОС
+                if ((SDL_GetModState() & KMOD_ALT) && !(SDL_GetModState() & KMOD_CTRL) &&
+                    e.key.keysym.scancode >= SDL_SCANCODE_1 && e.key.keysym.scancode <= SDL_SCANCODE_8) {
+                    static const uint8_t f_codes[8] = {0x05, 0x06, 0x04, 0x0C, 0x03, 0x0B, 0x83, 0x0A};
+                    uint8_t fc = f_codes[e.key.keysym.scancode - SDL_SCANCODE_1];
+                    if (e.key.repeat) continue;
+                    if (down) {
+                        m.key_event(0x14, true, false);
+                        m.key_event(fc, true, false);
+                    } else {
+                        m.key_event(fc, false, false);
+                        m.key_event(0x14, false, false);
                     }
                     continue;
                 }

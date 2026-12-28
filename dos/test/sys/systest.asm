@@ -44,8 +44,11 @@
 ; se activa tambien la del VBlank (2), para que lleguen a menudo.
 ; pasmo systest.asm SYSTEST.COM systest.sym
 BDOS     equ 5
-CTRL_USR equ 06h               ; nativo, trampas 0038h/0066h; bit 0 = 0: salir
-CTRL_SUP equ 07h               ; lo mismo en supervisor; bit 3 = 0: sin bloqueo
+CTRL_USR equ 06h               ; nativo, trampas 0038h/0066h (MMU v4a: la salida se arma con OUT (F1h),A)
+; MMU v4b: cada entrada desde el usuario suma 1 al contador INT_OFF del
+; supervisor (interrupciones tapadas); el nucleo lo quita con OUT (E9h),A ya en
+; su pila, y antes de volver hace OUT (E8h),A y arma con OUT (F1h),A (bit 3 a
+; 0). El RET de la salida resta 1.
 UBANK0   equ 40h               ; bancos del usuario en el slot 2
 UBANK1   equ 41h
 NCALLS   equ 20000             ; llamadas nulas del bucle (para medir)
@@ -63,9 +66,9 @@ start:  ld de, m_banner
         ; ---- lo que se toca, para dejarlo igual
         in a, (0EDh)           ; la pagina 1 del nucleo (la ventana)
         ld (sv_ed), a
-        in a, (0E8h)           ; GATE
+        in a, (0E2h)           ; GATE
         ld (sv_gate), a
-        in a, (0E9h)
+        in a, (0E3h)
         ld (sv_gate + 1), a
         ld hl, sv_umap         ; el juego del usuario: FBh-FFh
         ld c, 0FBh
@@ -135,14 +138,14 @@ sv_lp:  in a, (c)
         in a, (0EFh)
         out (0FFh), a
         ld a, WRAP % 256       ; GATE = WRAP
-        out (0E8h), a
+        out (0E2h), a
         ld a, WRAP / 256
-        out (0E9h), a
+        out (0E3h), a
         ; ---- interrupciones durante la prueba
-        in a, (0F1h)
+        in a, (0EAh)
         ld (sv_page), a
         xor a
-        out (0F1h), a
+        out (0EAh), a
         in a, (09h)            ; PIC v2: ENABLE_L
         ld (sv_mask), a
         if VBLANK
@@ -150,11 +153,14 @@ sv_lp:  in a, (c)
         out (00h), a
         endif
         ld a, (sv_page)
-        out (0F1h), a
+        out (0EAh), a
         ; ---- al usuario: RET de su pila (0100h)
         ld (ksp), sp
-        ld a, CTRL_USR
-        out (0F0h), a          ; arma la salida (y bloquea)
+        out (0E8h), a          ; MMU v4b: INT_OFF (tapadas hasta el RET)
+        xor a
+        out (0F1h), a          ; arma la salida (bit 3 a 0)
+        ld a, CTRL_USR         ; trampas
+        out (0F0h), a
         ld a, 1
         ld (ctx_user), a
         ld sp, USTACK - 2
@@ -162,7 +168,7 @@ sv_lp:  in a, (c)
         ret                    ; sale aqui: la vuelta, de la pila del usuario
 
 ; ---------------------------------------------------------------- llamadas
-; Desde WRAP (OUT (F2h),A) y el JP de 7F02h: supervisor, con el bloqueo;
+; Desde WRAP (OUT (F2h),A) y el JP de 7F02h: supervisor, tapadas (contador 1);
 ; A = funcion; la vuelta, en la pila del usuario.
 k_entry:
         ld (fn_s), a
@@ -170,8 +176,8 @@ k_entry:
         ld (ctx_user), a
         ld (KSP_SAVE), sp      ; pila propia (W1)
         ld sp, KSP_SAVE
-        ld a, CTRL_SUP         ; quita el bloqueo: interrupciones durante la
-        out (0F0h), a          ; llamada (si el usuario las tenia)
+        out (0E9h), a          ; MMU v4b: INT_ON: interrupciones durante la
+                               ; llamada (si el usuario las tenia)
         ld (a_hl), hl
         ld hl, (nsys)
         inc hl
@@ -191,13 +197,14 @@ hcall:  call 0                 ; HL, A y F de vuelta (acarreo = error)
 k_bad:  ld hl, (a_hl)
         scf
 k_ret:  push af                ; el resultado, en la pila del nucleo
-        ld a, CTRL_USR
-        out (0F0h), a          ; arma la salida y bloquea
-        ld a, 1
+        out (0E8h), a          ; INT_OFF (tapadas hasta el RET)
+        xor a
+        out (0F1h), a          ; arma la salida (bit 3 a 0)
+        inc a
         ld (ctx_user), a
         pop af                 ; todavia en supervisor
         ld sp, (KSP_SAVE)
-        ret                    ; sale aqui (y quita el bloqueo): la vuelta, de
+        ret                    ; sale aqui (y resta 1 al contador): la vuelta, de
                                ; la pila del usuario
 
 f_exit: ld sp, (ksp)           ; al nucleo, como si volviera del arranque
@@ -224,6 +231,7 @@ isr_wrap:
         jr z, isr_k
         ld (isr_usp), sp       ; desde el usuario: pila propia
         ld sp, ISTACK
+        out (0E9h), a          ; MMU v4b: la entrada sumo 1
         ex af, af'
         push af
         push hl
@@ -236,9 +244,10 @@ isr_wrap:
         pop af
         call orig_isr          ; acaba en EI; RETI
         push af
-        ld a, CTRL_USR
-        out (0F0h), a          ; arma la salida y bloquea
-        ld a, 1
+        out (0E8h), a          ; INT_OFF (tapadas hasta el RET)
+        xor a
+        out (0F1h), a          ; arma la salida (bit 3 a 0)
+        inc a
         ld (ctx_user), a
         pop af
         ld sp, (isr_usp)
@@ -259,11 +268,11 @@ rs_lp:  ld a, (hl)
         inc c
         jr nz, rs_lp
         ld a, (sv_gate)
-        out (0E8h), a
+        out (0E2h), a
         ld a, (sv_gate + 1)
-        out (0E9h), a
+        out (0E3h), a
         xor a                  ; la linea 2 del PIC como estaba
-        out (0F1h), a
+        out (0EAh), a
         if VBLANK
         ld a, (sv_mask)
         and 04h
@@ -273,7 +282,7 @@ rs_lp:  ld a, (hl)
 fin_vb:
         endif
         ld a, (sv_page)
-        out (0F1h), a
+        out (0EAh), a
         ld a, (4000h)          ; el 4000h del nucleo: debe seguir a 0
         ld (k4000), a
         ld a, UBANK1           ; el 4000h del usuario: 5Ah

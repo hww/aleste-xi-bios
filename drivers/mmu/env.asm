@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; ENVIRONMENT & SYSCALL DRIVER (Aleste LX) - Spec Compliant
 ; ==============================================================================
@@ -5,6 +6,7 @@
 module env_mgr
 
 include "../../inc/hardware/ports_aleste.inc"
+include "../../inc/hardware/memmap.inc"
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
@@ -15,16 +17,19 @@ include "../../inc/bios/errors.inc"
 defc ENV_ENABLE_PLANNED = 0
 
 defc PORT_SYS_MODE          = 0xF0
+defc PORT_EXIT              = 0xF1   ; MMU v4a: OUT (F1h),A arms the exit (v4b: with bit 3 = 0)
 defc PORT_SYSCALL           = 0xF2
+defc PORT_INT_OFF           = 0xE8   ; MMU v4b: supervisor INT_OFF (depth + 1)
+defc PORT_INT_ON            = 0xE9   ; MMU v4b: supervisor INT_ON (depth - 1)
 
-defc SYS_MODE_USER_RET      = 0x06   ; native, traps; bit 0 = 0: arm the exit (and hold)
-defc SYS_MODE_SUPER         = 0x07   ; the same in supervisor; bit 3 = 0: no hold
+defc SYS_MODE_USER          = 0x06   ; native, traps, ports unlocked (bits 0 and 3 are read-only)
+                                     ; (the first enter_user turns the traps on: 13h after reset)
 defc USER_SLOT_ALL_S3       = 0xFF
 ; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
 defc PORT_WIN               = 0xED   ; SUPER_MAPPER_1: the kernel's window onto user memory
 defc PORT_UBANK0            = 0xFC   ; USER_MAPPER_0..3
-defc PORT_GATE_LO           = 0xE8
-defc PORT_GATE_HI           = 0xE9
+defc PORT_GATE_LO           = 0xE2   ; MMU v4a (v3: E8h-E9h)
+defc PORT_GATE_HI           = 0xE3
 defc ENV_GATE               = 0xFFFB ; in user memory: OUT (F2h),A (2 bytes, by enter_user);
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
@@ -93,17 +98,17 @@ SECTION DRV_VTABLE
 align 32
 
 __env_vtable:
-__env_detect:         jp env_detect_impl      ; +0  detect
-__env_install:        jp env_install_impl     ; +3  install
-__env_get_info:       jp env_get_info_impl    ; +6  get_info
-__env_command:        jp env_command_impl     ; +9  command
-__env_uninstall:      jp env_uninstall_impl   ; +12 uninstall
-__env_syscall:        jp env_syscall_impl     ; +15 syscall F2h
-__env_enter_user:     jp env_enter_user_impl  ; +18 enter_user
-__env_create_sys:     jp env_create_sys_impl  ; +21 create_sys
-__env_handle_to_phys: jp env_h2p_impl         ; +24 handle_to_phys
-__env_cur_id:         jp env_cur_id_impl      ; +27 cur_id
-__env_seg_copy:       jp env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
+__env_detect:         VHOOK_DIRECT env_detect_impl      ; +0  detect
+__env_install:        VHOOK_DIRECT env_install_impl     ; +3  install
+__env_get_info:       VHOOK_DIRECT env_get_info_impl    ; +6  get_info
+__env_command:        VHOOK_DIRECT env_command_impl     ; +9  command
+__env_uninstall:      VHOOK_DIRECT env_uninstall_impl   ; +12 uninstall
+__env_syscall:        VHOOK_DIRECT env_syscall_impl     ; +15 syscall F2h
+__env_enter_user:     VHOOK_DIRECT env_enter_user_impl  ; +18 enter_user
+__env_create_sys:     VHOOK_DIRECT env_create_sys_impl  ; +21 create_sys
+__env_handle_to_phys: VHOOK_DIRECT env_h2p_impl         ; +24 handle_to_phys
+__env_cur_id:         VHOOK_DIRECT env_cur_id_impl      ; +27 cur_id
+__env_seg_copy:       VHOOK_DIRECT env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
 __env_vtable_end:
 
 ; -----------------------------------------------------------------------------
@@ -124,6 +129,9 @@ env_ctx:            db 0        ; 1 = the CPU is in user mode (for the ISR)
 env_fn:             db 0        ; the function number during a syscall
 __env_uirq:         dw 0        ; interrupts taken in user mode (statistics)
 env_sys_isr:        dw 0        ; the caller's interrupt handler (its 0038h)
+env_sys_rst:        ds 3
+env_rst_slot:       dw 0
+env_rst_b0:         db 0        ; the caller's 0020h-0022h (MMU v4b: RST 20h hook)
 env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN)
 env_isr_sp:         dw 0        ; SP when env_isr came in
 env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
@@ -269,20 +277,22 @@ env_cur_id_impl:
 ; function says so. BC, DE and HL are not kept; IX, IY and the alternate
 ; registers are. The user's interrupt state is kept (no DI, no EI).
 ;
-; The way back arms the exit (OUT (F0h),A with bit 0 = 0, which also holds
-; the interrupts) and the MMU leaves on the M1 of the final RET, whose
-; return address is read from the user's stack with the user's map.
+; MMU v4b (hww, 26-12-2026): every entry from the user adds 1 to the
+; supervisor's INT_OFF depth, so the interrupts stay masked until the kernel
+; is on its own stack and does OUT (E9h),A. The way back does OUT (E8h),A
+; (masked again), arms the exit (OUT (F1h),A with bit 3 = 0) and the MMU
+; leaves on the M1 of the final RET, whose return address is read from the
+; user's stack with the user's map; that RET takes the 1 off again.
 ; -------------------------------------------------------------------
 env_syscall_impl:
-    ld (env_usp), sp            ; supervisor already, interrupts held
+    ld (env_usp), sp            ; supervisor already, interrupts masked (depth 1)
     ld sp, env_kstack_top
     ld (env_fn), a
     xor a
     ld (env_ctx), a             ; for the ISR: in the kernel now
     in a, (PORT_WIN)
     ld (env_sv_bank), a
-    ld a, SYS_MODE_SUPER
-    out (PORT_SYS_MODE), a      ; hold off: interrupts as the user had them
+    out (PORT_INT_ON), a        ; depth 0: interrupts as the user had them
     push ix
     push iy
     push hl
@@ -299,9 +309,10 @@ env_syscall_impl:
     push af
     ld a, (env_sv_bank)
     out (PORT_WIN), a
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
-    ld a, 1
+    out (PORT_INT_OFF), a       ; masked until the RET
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    inc a
     ld (env_ctx), a
     pop af
     ld sp, (env_usp)
@@ -326,7 +337,7 @@ env_enter_user_impl:
     push hl                     ; the entry point
     call get_cur_env_ptr        ; IX = env (clobbers DE, HL)
     pop de                      ; DE = entry point
-    jr c, @eu_err
+    jp c, @eu_err
     ld a, i                     ; P/V = IFF
     di
     push af
@@ -371,10 +382,21 @@ env_enter_user_impl:
     ld (env_sys_isr), hl
     ld hl, env_isr
     ld (0x0039), hl
+    ld hl, (0x0020)             ; MMU v4b: RST 20h from the user lands here too
+    ld (env_sys_rst), hl
+    ld a, (0x0022)
+    ld (env_sys_rst + 2), a
+    ld a, 0xC3                  ; JP env_rst_hook
+    ld (0x0020), a
+    ld hl, env_rst_hook
+    ld (0x0021), hl
     call apply_cur_env_hw_map   ; the user's set
+    out (PORT_INT_OFF), a       ; masked until the RET (which takes it off)
     ld sp, (env_usp)
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    ld a, SYS_MODE_USER         ; and the traps on
+    out (PORT_SYS_MODE), a
     ld a, 1
     ld (env_ctx), a
     bit 2, (ix + ENV_OFF_IFF)
@@ -403,6 +425,10 @@ env_return_to_parent:
     out (PORT_GATE_HI), a
     ld hl, (env_sys_isr)
     ld (0x0039), hl
+    ld hl, (env_sys_rst)
+    ld (0x0020), hl
+    ld a, (env_sys_rst + 2)
+    ld (0x0022), a
     ld l, (ix + ENV_OFF_PSP)
     ld h, (ix + ENV_OFF_PSP + 1)
     ld sp, hl
@@ -423,6 +449,8 @@ env_return_to_parent:
 ; enter_user). From user mode the SP is the user's, which means nothing in
 ; our map: switch first, then look. From the kernel (a syscall with
 ; interrupts on, or a nested one in here) the stack is ours already.
+; MMU v4b: an interrupt from the user adds 1 to the INT_OFF depth; it comes
+; off (OUT (E9h),A) once on our stack, before the system's handler.
 ; -------------------------------------------------------------------
 env_isr:
     ld (env_isr_sp), sp
@@ -439,6 +467,7 @@ env_isr:
     ld (env_ctx), a
     pop af
     ld sp, env_istack_top
+    out (PORT_INT_ON), a        ; depth 0 (any A)
     push hl
     ld hl, (env_isr_sp)         ; a nested interrupt may reuse env_isr_sp
     ld (env_isr_usp), hl
@@ -448,18 +477,97 @@ env_isr:
     pop hl
     call env_isr_sys            ; EI + RETI back here
     push af
-    ld a, SYS_MODE_USER_RET
-    out (PORT_SYS_MODE), a      ; arm the exit and hold the interrupts
-    ld a, 1
+    out (PORT_INT_OFF), a       ; masked until the RET
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    inc a
     ld (env_ctx), a
     pop af
     ld sp, (env_isr_usp)
     ret                         ; back to the user, interrupts on
+; -------------------------------------------------------------------
+; MMU v4b: RST 20h (RST_USER_HOOK) in user mode traps into the supervisor at
+; 0020h (enter_user puts a JP here), with the interrupts masked (depth 1)
+; and the user's SP. RST_SRC (E0h-E1h) has the return address, which is
+; also on the user's stack. No service is defined yet, so it goes straight
+; back: RST 20h is a no-op for the user (registers and flags kept). The
+; interrupts stay masked all the way; the RET takes the depth back to 0.
+; -------------------------------------------------------------------
 env_isr_sys:                    ; jumps to the system's handler
     push hl
     ld hl, (env_sys_isr)
     ex (sp), hl
     ret
+
+env_rst_hook:
+    ld (env_usp), sp
+    ld sp, env_kstack_top
+    push hl
+    push de
+    push af
+    in a, (MMU_PORT_RST_SRC_LO)
+    ld l, a
+    in a, (MMU_PORT_RST_SRC_HI)
+    ld h, a
+    dec hl                      ; HL = адрес вызванного RST 20h (слот в VTABLE)
+    ld de, MM_DRV_VTABLE
+    or a
+    sbc hl, de
+    jr c, @rst_noop
+    ld de, MM_DRV_KSTACK - MM_DRV_VTABLE
+    or a
+    sbc hl, de
+    jr nc, @rst_noop
+    ; Внутри DRV_VTABLE: восстанавливаем адрес слота в HL и вызываем его в супервизоре
+    add hl, de
+    ld de, MM_DRV_VTABLE
+    add hl, de                  ; HL = точный 5-байтовый слот DRV_VTABLE
+    ld (env_rst_slot), hl
+    xor a
+    ld (env_ctx), a             ; в ядре (для ISR)
+    out (PORT_INT_ON), a        ; depth 0: прерывания как у пользователя
+    pop af
+    pop de
+    pop hl
+    push af
+    in a, (MMU_PORT_BANK_0)
+    ld (env_rst_b0), a
+    xor a
+    out (MMU_PORT_BANK_0), a    ; Окно 0 = ROM (0x0028: jp ovl_call)
+    pop af
+    push ix
+    push iy
+    ld ix, (env_rst_slot)
+    call @rst_call_ix
+    pop iy
+    pop ix
+    push af
+    ld a, (env_rst_b0)
+    out (MMU_PORT_BANK_0), a    ; восстанавливаем Окно 0
+    out (PORT_INT_OFF), a       ; маскируем до RET
+    xor a
+    out (PORT_EXIT), a          ; взводим выход из супервизора (bit 3 = 0)
+    inc a
+    ld (env_ctx), a
+    pop af
+    ld sp, (env_usp)
+    ret                         ; -> возврат в User-режим после CALL __drv_fn
+
+@rst_call_ix:
+    jp (ix)
+
+@rst_noop:
+    pop af
+    pop de
+    pop hl
+    push af
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    pop af
+    ld sp, (env_usp)
+    ret                         ; -> user mode, after the RST (no-op для ENVSYS)
+
+
 
 ; IX = env: its map to the user's set (FBh, FCh-FFh). Keeps BC, DE, HL.
 apply_cur_env_hw_map:
@@ -1343,6 +1451,28 @@ env_create_sys_impl:
     ld (ix + ENV_OFF_HMAP + 1), 5
     ld (ix + ENV_OFF_HMAP + 2), 6
     ld (ix + ENV_OFF_HMAP + 3), 7      ; mapper v3: all 64 KB are its own
+    ; Прошиваем 1 КБ пользовательский трамплин (0xFBA0..0xFF3F) в странице 3 (D)
+    in a, (MMU_PORT_BANK_1)
+    push af
+    ld a, d
+    out (MMU_PORT_BANK_1), a
+    ld hl, 0x4000 + (MM_DRV_VTABLE & 0x3FFF)
+    ld b, (MM_DRV_KSTACK - MM_DRV_VTABLE) / 5
+@utr_loop:
+    ld (hl), 0xE7               ; +0: VHOOK_USER: RST 20h (MMU v4b trap)
+    inc hl
+    ld (hl), 0xC9               ; +1: RET обратно в User-код
+    inc hl
+    xor a
+    ld (hl), a                  ; +2: 0
+    inc hl
+    ld (hl), a                  ; +3: 0
+    inc hl
+    ld (hl), a                  ; +4: 0 (итого ровно 5 байт!)
+    inc hl
+    djnz @utr_loop
+    pop af
+    out (MMU_PORT_BANK_1), a
     pop bc
     ld a, c
     and a

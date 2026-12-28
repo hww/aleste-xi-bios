@@ -34,6 +34,7 @@ extern void _mmu_mgr_install;
 extern void _mmu_mgr_stats;
 extern void _mmu_set_page;
 extern uint16_t _env_uirq;
+extern void _display_mode_count;
 extern uint8_t upay[], upay_end[];
 
 #define A_INSTALL   ((uint16_t)&_env_install)
@@ -53,7 +54,7 @@ extern uint8_t upay[], upay_end[];
 #define ERR_NOT_OWNER     0x18
 #define CMD_SELECT        0x64
 #define EXIT_CODE         0x5A
-#define NLOG              20
+#define NLOG              23
 #define WIN1 ((volatile uint8_t *)0x4000)
 
 static uint16_t free_segs(void) { abi_call(A_STATS); return r_hl(); }
@@ -80,6 +81,8 @@ static uint8_t minfo[10];
 static uint8_t id, seg[4], ex_a, ex_cy, bank0[4], bank1[4], iff1, mmio, vbl;
 static uint16_t gate0, gate1, vec0, vec1;
 static uint16_t free0, free1, irq0, irq1, plen;
+static uint16_t rst0, rst1, rst_src;                /* MMU v4b */
+static uint8_t depth_s, depth_u, xstat;
 
 #define CF(n) (lg[n].f & 1)
 
@@ -105,26 +108,32 @@ static void t_run(void) {
     memset((void *)0x7800, 0xEE, 10);
     set_page(1, prev);
     for (i = 0; i < 4; i++) bank0[i] = inp(0xEC + i);
-    gate0 = inp(0xE8) | (inp(0xE9) << 8);
+    gate0 = inp(0xE2) | (inp(0xE3) << 8);
     vec0 = *(volatile uint16_t *)0x0039;
+    rst0 = *(volatile uint16_t *)0x0021;
     irq0 = _env_uirq;
     /* the VBlank line of the PIC on, so that interrupts come often (as
        SYSTEST with VBLANK = 1); LX-DOS only has the keyboard line on */
-    mmio = inp(0xF1);
-    outp(0xF1, 0);
+    mmio = inp(0xEA);
+    outp(0xEA, 0);
     vbl = inp(0x09) & 0x04;
     outp(0x00, 0x22);
-    outp(0xF1, mmio);
+    outp(0xEA, mmio);
     r_h = 0x01; r_l = 0x00;
     ex_cy = abi_call(A_ENTER);
     ex_a = r_a;
-    outp(0xF1, 0);
+    outp(0xEA, 0);
     if (!vbl) outp(0x00, 0x32);
-    outp(0xF1, mmio);
+    outp(0xEA, mmio);
     iff1 = iff_on();
     for (i = 0; i < 4; i++) bank1[i] = inp(0xEC + i);
-    gate1 = inp(0xE8) | (inp(0xE9) << 8);
+    gate1 = inp(0xE2) | (inp(0xE3) << 8);
     vec1 = *(volatile uint16_t *)0x0039;
+    rst1 = *(volatile uint16_t *)0x0021;
+    rst_src = inp(0xE0) | (inp(0xE1) << 8);
+    depth_s = inp(0xE8);
+    depth_u = inp(0xF8);
+    xstat = inp(0xF1);
     irq1 = _env_uirq;
     free1 = free_segs();
     check(!ex_cy && ex_a == EXIT_CODE, "exit code 5Ah, CF = 0");
@@ -132,6 +141,9 @@ static void t_run(void) {
     check(bank1[0] == bank0[0] && bank1[1] == bank0[1] && bank1[2] == bank0[2] &&
           bank1[3] == bank0[3], "our map untouched");
     check(gate1 == gate0 && vec1 == vec0, "GATE and our 0038h back");
+    check(rst1 == rst0, "our 0020h back (RST 20h hook)");
+    check(depth_s == 0 && depth_u == 0, "MMU v4b: INT_OFF depths back to 0");
+    check(!(xstat & 0x08), "MMU v4b: no depth_error");
     check(iff1, "our interrupts on again");
     check_eq(free1, free0, "all its memory released");
     /* the log and MEM_INFO's buffer, from its page 0 (released, not reused) */
@@ -174,7 +186,12 @@ static void t_log(void) {
     check_eq(lg[18].a, 0, "calls that failed");
     check_eq(((uint16_t)lg[18].h << 8) | lg[18].l, 0xA55A, "IY kept");
     check(lg[18].d & 0x04, "interrupts still on in user mode");
-    check(lg[19].a == 0xEE && lg[19].f == 0xEE, "ENV_EXIT did not come back");
+    check(lg[19].a == 0x3C && (lg[19].f & 1) && lg[19].b == 0x12 && lg[19].c == 0x34 &&
+          lg[19].d == 0x56 && lg[19].e == 0x78 && lg[19].h == 0x9A && lg[19].l == 0xBC,
+          "19 RST 20h: back, registers kept");
+    check_eq(rst_src, (uint16_t)&_display_mode_count + 1, "RST_SRC = user trampoline slot + 1");
+    check(!CF(21) && lg[21].a == 9, "21 user trampoline: __display_mode_count == 9");
+    check(lg[22].a == 0xEE && lg[22].f == 0xEE, "ENV_EXIT did not come back");
     check(irq1 != irq0, "interrupts taken in user mode");
     printf("  interrupts in user mode: %u\n", irq1 - irq0);
     group_end();

@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; INT.ASM - Driver polimorfico de interrupciones (Aleste LX BIOS)
 ; Shaeon (Carlos Palmero), para el modo LX del core aleste520ex.
@@ -22,7 +23,7 @@
 
 module int_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 SECTION DRV_VTABLE
 ALIGN 32
@@ -32,15 +33,15 @@ PUBLIC __int_detect, __int_install, __int_get_info, __int_command, __int_uninsta
 PUBLIC __int_set_handler, __int_enable, __int_disable, __int_isr
 
 __int_vtable:
-__int_detect:      jp _undefined_method
-__int_install:     jp _undefined_method
-__int_get_info:    jp _undefined_method
-__int_command:     jp _undefined_method
-__int_uninstall:   jp _undefined_method
-__int_set_handler: jp _undefined_method
-__int_enable:      jp _undefined_method
-__int_disable:     jp _undefined_method
-__int_isr:         jp int_null_isr       ; sin driver: vuelve sin hacer nada
+__int_detect:      VHOOK_DIRECT _undefined_method
+__int_install:     VHOOK_DIRECT _undefined_method
+__int_get_info:    VHOOK_DIRECT _undefined_method
+__int_command:     VHOOK_DIRECT _undefined_method
+__int_uninstall:   VHOOK_DIRECT _undefined_method
+__int_set_handler: VHOOK_DIRECT _undefined_method
+__int_enable:      VHOOK_DIRECT _undefined_method
+__int_disable:     VHOOK_DIRECT _undefined_method
+__int_isr:         VHOOK_DIRECT int_null_isr       ; sin driver: vuelve sin hacer nada
 __int_vtable_end:
 
 SECTION DRV_CODE

@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; SND.ASM - Driver polimorfico de sonido por muestras (Aleste LX BIOS)
 ; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer.
@@ -31,7 +32,7 @@
 
 module snd_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 SECTION DRV_VTABLE
 
@@ -41,18 +42,18 @@ PUBLIC __snd_play, __snd_stop, __snd_set_volume, __snd_set_step, __snd_master
 PUBLIC __snd_status, __snd_set_timer
 
 __snd_vtable:
-__snd_detect:     jp _undefined_method
-__snd_install:    jp _undefined_method
-__snd_get_info:   jp _undefined_method
-__snd_command:    jp _undefined_method
-__snd_uninstall:  jp _undefined_method
-__snd_play:       jp _undefined_method
-__snd_stop:       jp _undefined_method
-__snd_set_volume: jp _undefined_method
-__snd_set_step:   jp _undefined_method
-__snd_master:     jp _undefined_method
-__snd_status:     jp _undefined_method
-__snd_set_timer:  jp _undefined_method
+__snd_detect:     VHOOK_DIRECT _undefined_method
+__snd_install:    VHOOK_DIRECT _undefined_method
+__snd_get_info:   VHOOK_DIRECT _undefined_method
+__snd_command:    VHOOK_DIRECT _undefined_method
+__snd_uninstall:  VHOOK_DIRECT _undefined_method
+__snd_play:       VHOOK_DIRECT _undefined_method
+__snd_stop:       VHOOK_DIRECT _undefined_method
+__snd_set_volume: VHOOK_DIRECT _undefined_method
+__snd_set_step:   VHOOK_DIRECT _undefined_method
+__snd_master:     VHOOK_DIRECT _undefined_method
+__snd_status:     VHOOK_DIRECT _undefined_method
+__snd_set_timer:  VHOOK_DIRECT _undefined_method
 __snd_vtable_end:
 
 SECTION DRV_CODE

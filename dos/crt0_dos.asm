@@ -2,12 +2,17 @@
 ; Shaeon (Carlos Palmero). La ROM lo carga en los bancos 20h-21h y salta a
 ; 0000h con los bancos 20h-22h en las ventanas 0-2 y las interrupciones
 ; cerradas. La pila va arriba de la ventana 2; la 3 son los drivers residentes.
+
+
 EXTERN _main
 EXTERN __int_isr
+
+include "../../inc/hardware/memmap.inc"
 INCLUDE "abi_id.inc"
+
 SECTION code_crt_start
     di
-    ld sp, 0xC000
+    ld sp, MM_STACK_TOP
     jp start
     defm "LXDS"                 ; 0007h: cabecera que comprueba la ROM
     defw ABI_ID                 ; 000Bh: huella de la ABI de la ROM (build.sh)

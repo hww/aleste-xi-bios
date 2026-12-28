@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; TIMER.ASM - Driver polimorfico del temporizador (Aleste LX BIOS)
 ; Shaeon (Carlos Palmero), para el modo LX del core aleste520ex.
@@ -18,7 +19,7 @@
 
 module timer_driver
 
-include "bios/undefined_method.inc"
+include "rom/undefined_method.inc"
 
 SECTION DRV_VTABLE
 ALIGN 32
@@ -28,15 +29,15 @@ PUBLIC __timer_detect, __timer_install, __timer_get_info, __timer_command, __tim
 PUBLIC __timer_get_ms, __timer_delay_ms, __timer_set_periodic, __timer_get_count
 
 __timer_vtable:
-__timer_detect:       jp _undefined_method
-__timer_install:      jp _undefined_method
-__timer_get_info:     jp _undefined_method
-__timer_command:      jp _undefined_method
-__timer_uninstall:    jp _undefined_method
-__timer_get_ms:       jp _undefined_method
-__timer_delay_ms:     jp _undefined_method
-__timer_set_periodic: jp _undefined_method
-__timer_get_count:    jp _undefined_method
+__timer_detect:       VHOOK_DIRECT _undefined_method
+__timer_install:      VHOOK_DIRECT _undefined_method
+__timer_get_info:     VHOOK_DIRECT _undefined_method
+__timer_command:      VHOOK_DIRECT _undefined_method
+__timer_uninstall:    VHOOK_DIRECT _undefined_method
+__timer_get_ms:       VHOOK_DIRECT _undefined_method
+__timer_delay_ms:     VHOOK_DIRECT _undefined_method
+__timer_set_periodic: VHOOK_DIRECT _undefined_method
+__timer_get_count:    VHOOK_DIRECT _undefined_method
 __timer_vtable_end:
 
 SECTION DRV_CODE
