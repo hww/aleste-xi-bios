@@ -41,6 +41,10 @@ module ovl
 include "../../inc/hardware/ports_aleste.inc"
 
 PUBLIC ovl_call, _ovl_call, ovl_seg_table, ovl_depth, ovl_p1_caller
+PUBLIC drv_origin, _drv_origin, drv_from_caller, _drv_from_caller
+PUBLIC drv_to_caller, _drv_to_caller, drv_call_local, _drv_call_local
+defc ORIGIN_SUPERVISOR = 0
+defc ORIGIN_USER       = 1
 PUBLIC _ovl_seg_table
 
 defc OVL_PORT       = MMU_PORT_BANK_1   ; the supervisor's page 1
@@ -58,6 +62,8 @@ _ovl_seg_table:
 ovl_seg_table:  ds 4            ; id -> segment (mkrom)
 ovl_depth:      db 0            ; overlay calls in progress
 ovl_p1_caller:  db 0            ; the page-1 bank of the outermost caller
+_drv_origin:
+drv_origin:     db 0            ; 0 = ORIGIN_SUPERVISOR, 1 = ORIGIN_USER
 ovl_a:          db 0
 ovl_idf:        dw 0            ; id, flags of the call being set up
 ovl_tgt:        dw 0
@@ -205,3 +211,207 @@ ovl_call:
     pop af
     ld hl, (ovl_res_hl)
     ret
+
+; =============================================================================
+; ПРИМИТИВЫ ДОСТУПА К ПАМЯТИ ВЫЗЫВАЮЩЕГО (drv_from_caller / drv_to_caller)
+; =============================================================================
+
+; Внутренний помощник: по логическому адресу в HL (0000h..FFFFh) возвращает
+; в A физический 16 КБ сегмент вызывающего (с учётом drv_origin и ovl_p1_caller).
+; Портит только A, B, C.
+ovl_resolve_caller_seg:
+    ld a, h
+    rlca
+    rlca
+    and 0x03                    ; A = окно 0..3
+    ld b, a
+    ld a, (drv_origin)
+    or a
+    jr nz, @rcs_user
+    ; --- ORIGIN_SUPERVISOR ---
+    ld a, b
+    cp 1
+    jr nz, @rcs_sup_port
+    ld a, (ovl_depth)
+    or a
+    jr z, @rcs_sup_port
+    ld a, (ovl_p1_caller)       ; окно 1 занято оверлеем -> берём сохранённый банк вызывающего
+    ret
+@rcs_sup_port:
+    ld a, MMU_PORT_BANK_0
+    add a, b
+    ld c, a
+    in a, (c)
+    ret
+@rcs_user:
+    ; --- ORIGIN_USER ---
+    ld a, MMU_PORT_USER_BANK_0
+    add a, b
+    ld c, a
+    in a, (c)
+    ret
+
+; Вычислить в BC число байт до конца текущей 16 КБ страницы адреса HL:
+; chunk = min(rem_len, 0x4000 - (HL & 0x3FFF)).
+; Вход: HL = логический адрес, DE = оставшаяся длина (rem_len > 0).
+; Выход: BC = размер куска, DE = остаток после куска.
+ovl_calc_chunk:
+    push hl
+    ld a, h
+    and 0x3F
+    ld h, a                     ; HL = offset в 16 КБ странице (0..0x3FFF)
+    ld bc, 0x4000
+    ex de, hl                   ; HL = rem_len, DE = offset
+    push hl                     ; [rem_len]
+    ld hl, 0x4000
+    or a
+    sbc hl, de                  ; HL = bytes_to_page_end (1..0x4000)
+    ld b, h
+    ld c, l                     ; BC = bytes_to_page_end
+    pop hl                      ; HL = rem_len
+    or a
+    sbc hl, bc                  ; rem_len - bytes_to_page_end
+    jr nc, @cc_use_end
+    ; rem_len < bytes_to_page_end: берём весь rem_len, остаток = 0
+    add hl, bc
+    ld b, h
+    ld c, l
+    ld de, 0
+    pop hl
+    ret
+@cc_use_end:
+    ex de, hl                   ; DE = новый rem_len
+    pop hl
+    ret
+
+; ---- drv_from_caller: копировать BC байт из памяти вызывающего (HL) в буфер (DE)
+; Вход:  HL = caller_addr, DE = own_buf, BC = len
+; Выход: CF = 0, A = 0; HL и DE продвинуты на len, BC = 0
+_drv_from_caller:
+drv_from_caller:
+    ld a, b
+    or c
+    jr z, @fc_ok
+    in a, (MMU_PORT_BANK_2)
+    push af                     ; сохраняем текущий банк Окна 2
+    push de                     ; [own_buf]
+    ld d, b
+    ld e, c                     ; DE = rem_len
+@fc_loop:
+    ld a, d
+    or e
+    jr z, @fc_done
+    call ovl_resolve_caller_seg
+    out (MMU_PORT_BANK_2), a    ; мапим сегмент вызывающего в Окно 2 (0x8000..0xBFFF)
+    call ovl_calc_chunk            ; BC = chunk, DE = new rem_len
+    pop ix                      ; IX = own_buf
+    push de                     ; [new rem_len]
+    push hl                     ; [caller_addr]
+    push bc                     ; [chunk]
+    ld a, h
+    and 0x3F
+    or 0x80
+    ld h, a                     ; HL = 0x8000 + (caller_addr & 0x3FFF)
+    push ix
+    pop de                      ; DE = own_buf
+    ldir                        ; копируем chunk байт; DE = новый own_buf
+    pop bc                      ; BC = chunk
+    pop hl                      ; HL = caller_addr
+    add hl, bc                  ; caller_addr += chunk
+    pop bc                      ; BC = new rem_len
+    push de                     ; [новый own_buf]
+    ld d, b
+    ld e, c                     ; DE = new rem_len
+    jr @fc_loop
+@fc_done:
+    pop de                      ; DE = конечный own_buf
+    pop af
+    out (MMU_PORT_BANK_2), a    ; восстанавливаем Окно 2
+    ld bc, 0
+@fc_ok:
+    xor a                       ; CF = 0, A = 0
+    ret
+
+; ---- drv_to_caller: копировать BC байт из буфера (HL) в память вызывающего (DE)
+; Вход:  HL = own_buf, DE = caller_addr, BC = len
+; Выход: CF = 0, A = 0; HL и DE продвинуты на len, BC = 0
+_drv_to_caller:
+drv_to_caller:
+    ld a, b
+    or c
+    jr z, @tc_ok
+    in a, (MMU_PORT_BANK_2)
+    push af                     ; сохраняем текущий банк Окна 2
+    push hl                     ; [own_buf]
+    ex de, hl                   ; HL = caller_addr
+    ld d, b
+    ld e, c                     ; DE = rem_len
+@tc_loop:
+    ld a, d
+    or e
+    jr z, @tc_done
+    call ovl_resolve_caller_seg
+    out (MMU_PORT_BANK_2), a    ; мапим сегмент вызывающего в Окно 2 (0x8000..0xBFFF)
+    call ovl_calc_chunk            ; BC = chunk, DE = new rem_len
+    pop ix                      ; IX = own_buf
+    push de                     ; [new rem_len]
+    push hl                     ; [caller_addr]
+    push bc                     ; [chunk]
+    ld a, h
+    and 0x3F
+    or 0x80
+    ld d, a
+    ld e, l                     ; DE = 0x8000 + (caller_addr & 0x3FFF)
+    push ix
+    pop hl                      ; HL = own_buf
+    ldir                        ; копируем chunk байт; HL = новый own_buf
+    pop bc                      ; BC = chunk
+    ex (sp), hl                 ; [новый own_buf], HL = caller_addr
+    add hl, bc                  ; caller_addr += chunk
+    pop ix                      ; IX = новый own_buf
+    pop bc                      ; BC = new rem_len
+    push ix                     ; [новый own_buf]
+    ld d, b
+    ld e, c                     ; DE = new rem_len
+    jr @tc_loop
+@tc_done:
+    ex de, hl                   ; DE = конечный caller_addr
+    pop hl                      ; HL = конечный own_buf
+    pop af
+    out (MMU_PORT_BANK_2), a    ; восстанавливаем Окно 2
+    ld bc, 0
+@tc_ok:
+    xor a                       ; CF = 0, A = 0
+    ret
+
+; ---- drv_call_local: вызов слота с origin = ORIGIN_SUPERVISOR (для локальных буферов драйвера)
+; Использование: call drv_call_local; dw slot_addr
+_drv_call_local:
+drv_call_local:
+    ex (sp), hl                 ; HL -> dw slot_addr, (SP) = caller HL
+    push de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    inc hl
+    ld (ovl_tgt), de            ; временно используем ovl_tgt для адреса слота
+    pop de
+    ex (sp), hl                 ; (SP) = return addr, HL = caller HL
+    push af
+    ld a, (drv_origin)
+    ld (@dcl_save), a
+    xor a
+    ld (drv_origin), a          ; ORIGIN_SUPERVISOR
+    pop af
+    call @dcl_tramp
+    push af
+    ld a, (@dcl_save)
+    ld (drv_origin), a
+    pop af
+    ret
+@dcl_tramp:
+    push hl
+    ld hl, (ovl_tgt)
+    ex (sp), hl
+    ret
+@dcl_save: db 0

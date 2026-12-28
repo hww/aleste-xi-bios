@@ -34,7 +34,7 @@ extern void _mmu_mgr_install;
 extern void _mmu_mgr_stats;
 extern void _mmu_set_page;
 extern uint16_t _env_uirq;
-extern void _display_mode_count;
+extern void _display_mode_info;
 extern uint8_t upay[], upay_end[];
 
 #define A_INSTALL   ((uint16_t)&_env_install)
@@ -54,7 +54,7 @@ extern uint8_t upay[], upay_end[];
 #define ERR_NOT_OWNER     0x18
 #define CMD_SELECT        0x64
 #define EXIT_CODE         0x5A
-#define NLOG              23
+#define NLOG              24
 #define WIN1 ((volatile uint8_t *)0x4000)
 
 static uint16_t free_segs(void) { abi_call(A_STATS); return r_hl(); }
@@ -78,6 +78,7 @@ static uint8_t h2seg(uint8_t h) {
 typedef struct { uint8_t a, f, b, c, d, e, h, l; } logent_t;
 static logent_t lg[NLOG + 1];
 static uint8_t minfo[10];
+static uint8_t dinfo[6];
 static uint8_t id, seg[4], ex_a, ex_cy, bank0[4], bank1[4], iff1, mmio, vbl;
 static uint16_t gate0, gate1, vec0, vec1;
 static uint16_t free0, free1, irq0, irq1, plen;
@@ -150,6 +151,7 @@ static void t_run(void) {
     prev = set_page(1, seg[0]);
     memcpy(lg, (void *)0x7000, sizeof(lg));
     memcpy(minfo, (void *)0x7800, 10);
+    memcpy(dinfo, (void *)0x7810, 6);
     set_page(1, prev);
     /* the record is free: the same id comes back */
     check(abi_call(A_CREATE) == 0 && r_a == id, "its record is free again");
@@ -189,9 +191,12 @@ static void t_log(void) {
     check(lg[19].a == 0x3C && (lg[19].f & 1) && lg[19].b == 0x12 && lg[19].c == 0x34 &&
           lg[19].d == 0x56 && lg[19].e == 0x78 && lg[19].h == 0x9A && lg[19].l == 0xBC,
           "19 RST 20h: back, registers kept");
-    check_eq(rst_src, (uint16_t)&_display_mode_count + 1, "RST_SRC = user trampoline slot + 1");
+    check_eq(rst_src, (uint16_t)&_display_mode_info + 1, "RST_SRC = user trampoline slot + 1");
     check(!CF(21) && lg[21].a == 9, "21 user trampoline: __display_mode_count == 9");
-    check(lg[22].a == 0xEE && lg[22].f == 0xEE, "ENV_EXIT did not come back");
+    check(!CF(22) && (dinfo[0] | (dinfo[1] << 8)) == 320 && (dinfo[2] | (dinfo[3] << 8)) == 200 && dinfo[4] == 2,
+          "22 user OVL + drv_to_caller: mode 0 = 320x200x2");
+    printf("  mode0: cf=%u a=%u w=%u h=%u bpp=%u\n", CF(22), lg[22].a, dinfo[0]|(dinfo[1]<<8), dinfo[2]|(dinfo[3]<<8), dinfo[4]);
+    check(lg[23].a == 0xEE && lg[23].f == 0xEE, "ENV_EXIT did not come back");
     check(irq1 != irq0, "interrupts taken in user mode");
     printf("  interrupts in user mode: %u\n", irq1 - irq0);
     group_end();

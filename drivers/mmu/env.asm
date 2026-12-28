@@ -1,3 +1,4 @@
+EXTERN drv_origin
 include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; ENVIRONMENT & SYSCALL DRIVER (Aleste LX) - Spec Compliant
@@ -537,8 +538,14 @@ env_rst_hook:
     pop af
     push ix
     push iy
+    ld a, 1
+    ld (drv_origin), a          ; ORIGIN_USER на время вызова из 1 КБ трамплина
     ld ix, (env_rst_slot)
     call @rst_call_ix
+    push af
+    xor a
+    ld (drv_origin), a          ; восстанавливаем ORIGIN_SUPERVISOR
+    pop af
     pop iy
     pop ix
     push af

@@ -176,14 +176,19 @@ rst_ret:
     xor a
     call log
     ; 21: Direct driver call from user mode via 1KB user trampoline (RST 20h -> VTABLE)
-    EXTERN __display_mode_count
+    EXTERN __display_mode_count, __display_mode_info
     call __display_mode_count
     call log
-    ; 22: ENV_EXIT 5Ah: does not come back
+    ; 22: Overlay driver call + drv_to_caller from user mode (__display_mode_info(0, 0x3810))
+    xor a
+    ld hl, 0x3810
+    call __display_mode_info
+    call log
+    ; 23: ENV_EXIT 5Ah: does not come back
     ld c, 0x5A
     ld a, 0x31
     call __env_syscall
-    ; 23: if it did
+    ; 24: if it did
     call log
     halt
 

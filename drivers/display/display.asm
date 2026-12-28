@@ -12,7 +12,7 @@ include "inc/bios/vhook.inc"
 
 EXTERN __crtc_set_mode
 EXTERN __int_set_handler, __int_enable, __int_disable
-EXTERN ovl_call, OVL_ID_GPU
+EXTERN ovl_call, OVL_ID_GPU, drv_from_caller, drv_to_caller
 
 ; ---- Флаги и команды ----
 defc API_HAS_IRQ_BIT        = 1 << 0
@@ -93,6 +93,7 @@ __display_surface:      VHOOK_OVL OVL_ID_GPU, 0, disp_surface_ovl       ; +75 (5
 ; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA)
 ; =============================================================================
 SECTION DRV_DATA
+disp_xfer_buf: ds 32
 
 disp_front:         db MM_TEXT_PAGE
 disp_back:          db MM_TEXT_PAGE
@@ -303,23 +304,29 @@ disp_mode_info_ovl:
     call disp_get_mode_rec
     pop de
     jr c, @mi_err
+    push de                     ; [caller out_buf]
+    ld hl, disp_xfer_buf
     ld a, (ix + 0)
-    ld (de), a
-    inc de
+    ld (hl), a
+    inc hl
     ld a, (ix + 1)
-    ld (de), a
-    inc de
+    ld (hl), a
+    inc hl
     ld a, (ix + 2)
-    ld (de), a
-    inc de
+    ld (hl), a
+    inc hl
     ld a, (ix + 3)
-    ld (de), a
-    inc de
+    ld (hl), a
+    inc hl
     ld a, (ix + 6)
-    ld (de), a
-    inc de
+    ld (hl), a
+    inc hl
     ld a, (ix + 7)
-    ld (de), a
+    ld (hl), a
+    ld hl, disp_xfer_buf
+    pop de                      ; DE = caller out_buf
+    ld bc, 6
+    call drv_to_caller
     pop ix
     xor a
     ret
@@ -411,7 +418,8 @@ disp_surface_ovl:
 @front:
     ld a, (disp_front)
 @got_page:
-    ; phys = page << 16 (32-bit little-endian: 00, 00, page, 00)
+    push hl                     ; [caller out_buf]
+    ld hl, disp_xfer_buf
     ld (hl), 0
     inc hl
     ld (hl), 0
@@ -420,7 +428,6 @@ disp_surface_ovl:
     inc hl
     ld (hl), 0
     inc hl
-    ; width (2), height (2), pitch (2)
     ld a, (ix + 0)
     ld (hl), a
     inc hl
@@ -439,12 +446,15 @@ disp_surface_ovl:
     ld a, (ix + 5)
     ld (hl), a
     inc hl
-    ; bpp (1), caps (1)
     ld a, (ix + 6)
     ld (hl), a
     inc hl
     ld a, (ix + 8)
     ld (hl), a
+    ld hl, disp_xfer_buf
+    pop de                      ; DE = caller out_buf
+    ld bc, 12
+    call drv_to_caller
     pop ix
     xor a
     ret
@@ -552,14 +562,39 @@ disp_wait_vblank_ovl:
     push bc
     push de
     push hl
-    ld e, a
-    ld b, c
+    ld e, a                     ; E = first palette index
+    ld a, c
+    or a
+    jr z, @pal_done_all
+    ld b, a                     ; B = remaining colors
+@pal_chunk:
+    ld a, b
+    cp 16
+    jr c, @pal_cnt_ok
+    ld a, 16
+@pal_cnt_ok:
+    ld c, a                     ; C = chunk colors (1..16)
+    ld a, b
+    sub c
+    ld b, a                     ; B = remaining after chunk
+    push bc                     ; [rem_colors, chunk_colors]
+    push de                     ; [E = cur_idx]
+    ld a, c
+    add a, a
+    ld c, a
+    ld b, 0                     ; BC = chunk_colors * 2 bytes
+    ld de, disp_xfer_buf
+    call drv_from_caller        ; HL advances automatically
+    pop de                      ; E = cur_idx
+    pop bc                      ; C = chunk_colors, B = rem_colors
+    push hl                     ; [updated caller HL]
     in a, (MMU_PORT_MMIO_PAGE)
     push af
     ld a, MMIO_PAGE_PALETTE
     out (MMU_PORT_MMIO_PAGE), a
     ld a, PALETTE_CTRL_MODE_12BIT
     out (PALETTE_REG_CTRL), a
+    ld hl, disp_xfer_buf
 @pal_loop:
     ld a, e
     out (PALETTE_REG_INDEX), a
@@ -571,9 +606,15 @@ disp_wait_vblank_ovl:
     and 0x0F
     out (PALETTE_REG_DATA_HI), a
     inc e
-    djnz @pal_loop
+    dec c
+    jr nz, @pal_loop
     pop af
     out (MMU_PORT_MMIO_PAGE), a
+    pop hl                      ; HL = updated caller HL
+    ld a, b
+    or a
+    jr nz, @pal_chunk
+@pal_done_all:
     pop hl
     pop de
     pop bc

@@ -27,3 +27,9 @@ MACRO VHOOK_USER
     nop                 ; 1 байт
     nop                 ; 1 байт
 ENDM
+
+; Макрос 4: вызов другого драйвера с локальным буфером (устанавливает ORIGIN_SUPERVISOR)
+MACRO DRV_CALL_LOCAL slot_addr
+    call drv_call_local
+    defw slot_addr
+ENDM
