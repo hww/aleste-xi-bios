@@ -48,7 +48,6 @@ DEPENDS_ON:
     db 0
 
 SECTION DRV_VTABLE
-align 32
 
 __mmu_mgr_vtable:
 __mmu_mgr_detect:       VHOOK_DIRECT mgr_detect_impl      ; +0

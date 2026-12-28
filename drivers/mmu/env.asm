@@ -84,7 +84,7 @@ EXTERN __mmu_lock, __mmu_unlock
 EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg, __mmu_seg_range_copy
-EXTERN __dmaq_submit, __dmaq_wait
+EXTERN __dmaq_submit, __dmaq_wait, ovl_call, OVL_ID_VBUF
 
 DEPENDS_ON:
     db "MMU", 0
@@ -97,12 +97,11 @@ PUBLIC __env_syscall, __env_enter_user, __env_create_sys
 PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy, __env_uirq
 
 SECTION DRV_VTABLE
-align 32
 
 __env_vtable:
 __env_detect:         VHOOK_DIRECT env_detect_impl      ; +0  detect
 __env_install:        VHOOK_DIRECT env_install_impl     ; +3  install
-__env_get_info:       VHOOK_DIRECT env_get_info_impl    ; +6  get_info
+__env_get_info:       VHOOK_OVL OVL_ID_VBUF, 0, env_get_info_ovl  ; +6  get_info
 __env_command:        VHOOK_DIRECT env_command_impl     ; +9  command
 __env_uninstall:      VHOOK_DIRECT env_uninstall_impl   ; +12 uninstall
 __env_syscall:        VHOOK_DIRECT env_syscall_impl     ; +15 syscall F2h
@@ -214,11 +213,13 @@ env_uninstall_impl:
     ld (env_current_id), a
     ret
 
-env_get_info_impl:
+section OVL_VBUF_P1
+env_get_info_ovl:
     ld hl, env_info_block
     xor a
     ret
 
+section DRV_CODE
 env_command_impl:
     cp CMD_RESET
     jp z, env_install_impl
