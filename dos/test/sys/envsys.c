@@ -54,7 +54,7 @@ extern uint8_t upay[], upay_end[];
 #define ERR_NOT_OWNER     0x18
 #define CMD_SELECT        0x64
 #define EXIT_CODE         0x5A
-#define NLOG              24
+#define NLOG              25
 #define WIN1 ((volatile uint8_t *)0x4000)
 
 static uint16_t free_segs(void) { abi_call(A_STATS); return r_hl(); }
@@ -196,7 +196,9 @@ static void t_log(void) {
     check(!CF(22) && (dinfo[0] | (dinfo[1] << 8)) == 320 && (dinfo[2] | (dinfo[3] << 8)) == 200 && dinfo[4] == 2,
           "22 user OVL + drv_to_caller: mode 0 = 320x200x2");
     printf("  mode0: cf=%u a=%u w=%u h=%u bpp=%u\n", CF(22), lg[22].a, dinfo[0]|(dinfo[1]<<8), dinfo[2]|(dinfo[3]<<8), dinfo[4]);
-    check(lg[23].a == 0xEE && lg[23].f == 0xEE, "ENV_EXIT did not come back");
+    check(lg[23].a == 0xB5, "23 MMU v4c: RST 20h with F0h bit 5 = 0 runs our own 0020h");
+    check((lg[23].c & 0x21) == 0, "23 F0h: bit 5 off, still in user mode");
+    check(lg[24].a == 0xEE && lg[24].f == 0xEE, "ENV_EXIT did not come back");
     check(irq1 != irq0, "interrupts taken in user mode");
     printf("  interrupts in user mode: %u\n", irq1 - irq0);
     group_end();

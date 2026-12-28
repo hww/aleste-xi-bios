@@ -23,8 +23,9 @@ defc PORT_SYSCALL           = 0xF2
 defc PORT_INT_OFF           = 0xE8   ; MMU v4b: supervisor INT_OFF (depth + 1)
 defc PORT_INT_ON            = 0xE9   ; MMU v4b: supervisor INT_ON (depth - 1)
 
-defc SYS_MODE_USER          = 0x06   ; native, traps, ports unlocked (bits 0 and 3 are read-only)
-                                     ; (the first enter_user turns the traps on: 13h after reset)
+defc SYS_MODE_USER          = 0x26   ; native, traps, RST 20h trap (bit 5, MMU v4c), ports unlocked
+                                     ; (bits 0 and 3 are read-only; the first enter_user turns the
+                                     ; traps on: 33h after reset)
 defc USER_SLOT_ALL_S3       = 0xFF
 ; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
 defc PORT_WIN               = 0xED   ; SUPER_MAPPER_1: the kernel's window onto user memory

@@ -62,6 +62,8 @@ MMU_CTRL_NATIVE_BIT     equ 0x02    ; Бит 1: нативный режим (1=�
 MMU_CTRL_TRAP_BIT       equ 0x04    ; Бит 2: захват прерываний (1=вкл)
 MMU_CTRL_INT_MASKED_BIT equ 0x08    ; Bit 3 (v4b, read-only): interrupts masked by INT_OFF depth
 MMU_CTRL_USER_LOCK_BIT  equ 0x10    ; Бит 4: блокировка MMIO в User режиме
+MMU_CTRL_RST20_TRAP_BIT equ 0x20    ; Bit 5 (v4c, 1 after reset): RST 20h from the user traps into the
+                                    ; supervisor; 0 = it goes to 0020h in the user's own map
 
 ; Предустановленные режимы MMU
 MMU_CTRL_DEFAULT        equ MMU_CTRL_SUPERVISOR_BIT | MMU_CTRL_NATIVE_BIT

@@ -109,7 +109,7 @@ public:
 
 private:
     // ---- MMU nativa
-    uint8_t mmu_control = 0x13, mmu_clock = 2;
+    uint8_t mmu_control = 0x33, mmu_clock = 2;
     // MMU v4a (hww, 23-12-2026), como mmu_native.sv: una pagina MMIO por modo
     // (EAh supervisor, FAh usuario), GATE en E2h-E3h, MMU_VERSION en E7h,
     // F1h = EXIT_STATUS (escribir arma la salida; leer: supervisor, salida
