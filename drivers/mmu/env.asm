@@ -31,7 +31,8 @@ defc PORT_WIN               = 0xED   ; SUPER_MAPPER_1: the kernel's window onto 
 defc PORT_UBANK0            = 0xFC   ; USER_MAPPER_0..3
 defc PORT_GATE_LO           = 0xE2   ; MMU v4a (v3: E8h-E9h)
 defc PORT_GATE_HI           = 0xE3
-defc ENV_GATE               = 0xFFFB ; in user memory: OUT (F2h),A (2 bytes, by enter_user);
+defc ENV_GATE               = 0xFFFB
+defc ENV_USER_STACK_TOP     = 0x4000 ; top of pinned Window 0 (0x0000..0x3FFF), isolated from Window 3 trampoline
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
 defc MAX_ENVS               = 8
@@ -1432,8 +1433,8 @@ env_create_sys_impl:
     dec d
     ld (ix + ENV_OFF_PINMASK), 0x09    ; pages 0 (code) and 3 (gate and stack)
     ld (ix + ENV_OFF_SYSBLK), 4
-    ld (ix + ENV_OFF_SP), ENV_GATE % 256   ; under the gate (FFFBh)
-    ld (ix + ENV_OFF_SP + 1), ENV_GATE / 256
+    ld (ix + ENV_OFF_SP), ENV_USER_STACK_TOP % 256   ; separate user stack in Window 2 (0xC000)
+    ld (ix + ENV_OFF_SP + 1), ENV_USER_STACK_TOP / 256
     push bc
     ld a, 4
     ld e, d
