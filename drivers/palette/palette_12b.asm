@@ -6,7 +6,7 @@ include "inc/bios/vhook.inc"
 
 module palette_12b
 
-EXTERN ovl_call, OVL_ID_VBUF
+EXTERN ovl_call, OVL_ID_VBUF, drv_from_caller
 
 ; Регистры палитры в MMIO (страница 2)
 defc PAL_REG_INDEX     = 0x00
@@ -64,6 +64,7 @@ __palette_12b_vtable:
 ; -----------------------------------------------------------------------------
 
 SECTION DRV_DATA
+pal12b_xfer_buf: ds 32
 
 _palette_12b_info:
     dw @name
@@ -268,43 +269,69 @@ _palette_12b_set_border_ovl:
     ret
 
 _palette_12b_load_ovl:
-    call _select_mmio_page
-    ld a, c
-    out (PAL_REG_INDEX), a
     ld a, b
     or a
-    jr nz, @start_loop
-    ld b, 0
-@start_loop:
+    jr z, @done
+    ld e, c                     ; E = current index
+@p12_chunk:
+    ld a, b
+    cp 16
+    jr c, @p12_cnt_ok
+    ld a, 16
+@p12_cnt_ok:
+    ld c, a                     ; C = chunk colors (1..16)
+    ld a, b
+    sub c
+    ld b, a                     ; B = remaining colors
+    push bc                     ; [rem, chunk]
+    push de                     ; [E = index]
+    ld a, c
+    add a, a
+    ld c, a
+    ld b, 0                     ; BC = chunk * 2 bytes
+    ld de, pal12b_xfer_buf
+    call drv_from_caller        ; HL advances automatically
+    pop de                      ; E = index
+    pop bc                      ; C = chunk, B = rem
+    push hl                     ; [updated caller HL]
+    push bc
+    call _select_mmio_page
+    ld a, e
+    out (PAL_REG_INDEX), a
+    ld hl, pal12b_xfer_buf
     ld a, (_current_autoinc)
     or a
     jr nz, @loop_autoinc
 @loop_manual:
-    push bc
-    ld c, (hl)
+    ld a, (hl)
     inc hl
-    ld b, (hl)
-    inc hl
-    ld a, c
     out (PAL_REG_DATA_LO), a
-    ld a, b
+    ld a, (hl)
+    inc hl
     out (PAL_REG_DATA_HI), a
     in a, (PAL_REG_INDEX)
     inc a
     out (PAL_REG_INDEX), a
-    pop bc
-    djnz @loop_manual
-    jr @done
+    inc e
+    dec c
+    jr nz, @loop_manual
+    jr @chunk_next
 @loop_autoinc:
-    ld c, (hl)
+    ld a, (hl)
     inc hl
-    ld b, (hl)
-    inc hl
-    ld a, c
     out (PAL_REG_DATA_LO), a
-    ld a, b
+    ld a, (hl)
+    inc hl
     out (PAL_REG_DATA_HI), a
-    djnz @loop_autoinc
+    inc e
+    dec c
+    jr nz, @loop_autoinc
+@chunk_next:
+    pop bc
+    pop hl                      ; HL = updated caller HL
+    ld a, b
+    or a
+    jr nz, @p12_chunk
 @done:
     xor a
     ret

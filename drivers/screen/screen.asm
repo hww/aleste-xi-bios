@@ -17,7 +17,7 @@ EXTERN __display_wait_vblank, __display_command
 EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg, __mmu_set_page
 EXTERN __env_cur_id, __env_handle_to_phys
 EXTERN __kbd_get_event, __kbd_locks
-EXTERN ovl_call, ovl_depth, OVL_ID_SCR
+EXTERN ovl_call, ovl_depth, OVL_ID_SCR, drv_to_caller
 
 ; ---- Константы драйвера и команд ----
 defc API_STATIC_BIT         = 1 << 1
@@ -1126,12 +1126,16 @@ scr_key_get_ovl:
     ld c, (hl)
     inc hl
     ld b, (hl)
-    pop hl
-    ld (hl), c                  ; ev->code
-    inc hl
-    ld (hl), b                  ; ev->flags
+    pop de                      ; DE = caller key_event_t *
     pop ix
     call scr_unmap_buf
+    ld hl, scr_ev_tmp
+    ld (hl), c
+    inc hl
+    ld (hl), b
+    ld hl, scr_ev_tmp
+    ld bc, 2
+    call drv_to_caller
     ld a, 1
     ret
 @kg_none:
