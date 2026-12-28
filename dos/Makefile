@@ -42,7 +42,7 @@ GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
 SYS_COMS = \
 $(SYS_DIR)/ENVTEST.COM $(SYS_DIR)/MMUTEST.COM $(SYS_DIR)/MEMTEST.COM \
 $(SYS_DIR)/SEGCOPY.COM $(SYS_DIR)/ENVSYS.COM $(SYS_DIR)/DMAQTEST.COM \
-$(SYS_DIR)/MAPTEST.COM $(SYS_DIR)/MAPTEST2.COM $(SYS_DIR)/SCRTEST.COM
+$(SYS_DIR)/MAPTEST.COM $(SYS_DIR)/MAPTEST2.COM $(SYS_DIR)/SCRTEST.COM $(SYS_DIR)/SCHEDTEST.COM
 
 PREBUILT_COMS = \
 test/FILETEST.COM test/HELLO.COM test/MODPLAY.COM test/MSXTEST.COM \
@@ -192,3 +192,6 @@ clean:
 	$(MAKE) -C test/gpu clean OUT_DIR=../../../build/dos/test/gpu
 	$(MAKE) -C test/mag clean OUT_DIR=../../../build/dos/test/mag
 	$(MAKE) -C p3de clean OUT_DIR=../../build/dos/p3de
+
+$(SYS_DIR)/SCHEDTEST.COM: test/sys/schedtest.c $(ABI)
+	$(call BUILD_SYS_COM,schedtest.c,SCHEDTEST.COM)

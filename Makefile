@@ -52,7 +52,7 @@ FONTS    = fonts/font_win1252.asm
 
 DRIVERS = \
 	rom/errors.asm rom/undefined_method.asm \
-	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
+	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm drivers/sched/sched.asm \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \
 	drivers/palette/palette.asm drivers/palette/palette_12b.asm \

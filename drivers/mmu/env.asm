@@ -35,7 +35,7 @@ defc ENV_GATE               = 0xFFFB
 defc ENV_USER_STACK_TOP     = 0x4000 ; top of pinned Window 0 (0x0000..0x3FFF), isolated from Window 3 trampoline
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
-defc MAX_ENVS               = 8
+defc MAX_ENVS               = 4
 defc ENV_ID_BASE            = 2
 defc ENV_CMD_SELECT         = CMD_MMU_BASE + 4   ; 0x64: select current env (L = id)
 defc MAX_HANDLES            = 32
