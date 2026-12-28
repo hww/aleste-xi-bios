@@ -11,7 +11,7 @@ include "inc/bios/drivers.inc"
 include "inc/bios/errors.inc"
 include "inc/bios/vhook.inc"
 
-EXTERN __mmu_mgr_alloc_seg, ovl_call, OVL_ID_GPU
+EXTERN __mmu_mgr_alloc_seg, ovl_call, OVL_ID_GPU, __timer_lx_vtable, __timer_activate_driver, __timer_install, __timer_set_periodic, __int_install, __int_activate_driver, __int_lx_vtable
 
 defc MAXTASK        = 4
 defc T_SIZE         = 32        ; MAXTASK * T_SIZE = 256 bytes (at 0x8000 in sched_seg)
@@ -45,7 +45,9 @@ defc PORT_UBANK0    = 0xFC
 defc SCHED_CMD_EXIT      = 0x70
 defc SCHED_CMD_SCHEDULE  = 0x71
 defc SCHED_CMD_ALLOC_TCB = 0x72
-defc SCHED_CMD_SET_PRIO  = 0x73
+defc SCHED_CMD_SET_PRIO      = 0x73
+defc SCHED_CMD_START_PREEMPT = 0x74
+defc SCHED_CMD_STOP_PREEMPT  = 0x75
 
 ; Layout inside sched_seg (mapped at 0x8000..0xBFFF):
 ;   0x8000..0x80FF : sched_tcb (8 * 32 = 256 B)
@@ -57,9 +59,10 @@ defc SEG_EVQ        = 0x8100
 defc SEG_EVOWN      = 0x8180
 defc SEG_KSTK       = 0x8200
 
-PUBLIC __sched_vtable
+PUBLIC __sched_vtable, __sched_vtable_end
 PUBLIC __sched_detect, __sched_install, __sched_deinit, __sched_get_info, __sched_command
 PUBLIC __sched_create, __sched_yield, __sched_wait, __sched_send
+PUBLIC sched_need_resched, sched_isr_preempt
 
 section DRV_VTABLE
 __sched_vtable:
@@ -160,6 +163,12 @@ sched_install_ovl:
     ld (sched_cur_quant), a
     ld a, 1
     ld (sched_active), a
+    ld hl, __int_lx_vtable
+    call __int_activate_driver
+    call __int_install          ; install PIC & hook __int_lx_dispatch
+    ld hl, __timer_lx_vtable
+    call __timer_activate_driver
+    call __timer_install        ; arm timer_lx IRQ line 6
 
     pop bc
     pop de
@@ -194,6 +203,10 @@ sched_command_ovl:
     jr z, @cmd_alloc_tcb
     cp SCHED_CMD_SET_PRIO
     jr z, @cmd_set_prio
+    cp SCHED_CMD_START_PREEMPT
+    jp z, @cmd_start_preempt
+    cp SCHED_CMD_STOP_PREEMPT
+    jp z, @cmd_stop_preempt
     ld a, ERR_NOT_SUPPORTED
     scf
     ret
@@ -272,6 +285,19 @@ sched_command_ovl:
     ld a, ERR_INVALID_PARAM
     scf
     ret
+@cmd_start_preempt:
+    ld h, d
+    ld l, e                     ; HL = period_us (e.g. 5000)
+    ld de, sched_isr_tick
+    call __timer_set_periodic
+    xor a
+    ret
+@cmd_stop_preempt:
+    ld hl, 0
+    ld de, 0
+    call __timer_set_periodic
+    xor a
+    ret
 
 section OVL_GPU_P1
 sched_create_ovl:
@@ -316,6 +342,38 @@ sched_create_ovl:
     ret
 
 section DRV_CODE
+sched_isr_tick:
+    ld a, (sched_active)
+    or a
+    ret z
+    ld hl, sched_cur_quant
+    dec (hl)
+    ret nz
+    ld (hl), QUANTUM
+    ld a, 1
+    ld (sched_need_resched), a
+    ret
+
+sched_isr_preempt:
+    push af
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+    in a, (MMU_PORT_BANK_2)
+    push af
+    call sched_schedule_impl
+    pop af
+    out (MMU_PORT_BANK_2), a
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    pop af
+    ret
+
 sched_yield_impl:
     in a, (MMU_PORT_BANK_2)
     push af
@@ -393,11 +451,26 @@ sched_schedule_impl:
     ld (sched_need_resched), a
     ld a, QUANTUM
     ld (sched_cur_quant), a
-    ld ix, SEG_TCB
+    ld ix, (sched_cur)
+    ld a, ixh
+    or ixl
+    jr nz, @sc_have_cur
+    ld ix, SEG_TCB - T_SIZE
+@sc_have_cur:
     ld b, MAXTASK
     ld c, 0
     ld hl, 0
 @sc_loop:
+    ld de, T_SIZE
+    add ix, de
+    ld a, ixh
+    cp (SEG_TCB + MAXTASK * T_SIZE) >> 8
+    jr c, @sc_wrap_ok
+    ld a, ixl
+    cp (SEG_TCB + MAXTASK * T_SIZE) & 0xFF
+    jr c, @sc_wrap_ok
+    ld ix, SEG_TCB
+@sc_wrap_ok:
     ld a, (ix + T_STATE)
     cp ST_READY
     jr nz, @sc_skip
@@ -409,8 +482,6 @@ sched_schedule_impl:
     push ix
     pop hl
 @sc_skip:
-    ld de, T_SIZE
-    add ix, de
     djnz @sc_loop
     ld a, h
     or l

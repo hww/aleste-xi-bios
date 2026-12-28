@@ -52,7 +52,7 @@ FONTS    = fonts/font_win1252.asm
 
 DRIVERS = \
 	rom/errors.asm rom/undefined_method.asm \
-	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm drivers/sched/sched.asm \
+	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \
 	drivers/palette/palette.asm drivers/palette/palette_12b.asm \
@@ -60,7 +60,7 @@ DRIVERS = \
 	drivers/int/int.asm drivers/int/int_lx.asm \
 	drivers/timer/timer.asm drivers/timer/timer_lx.asm \
 	drivers/dma/dma.asm drivers/dma/dma_lx.asm drivers/dma/dma_queue.asm \
-	drivers/gpu/gpu.asm drivers/display/display.asm drivers/screen/screen.asm \
+	drivers/gpu/gpu.asm drivers/display/display.asm drivers/screen/screen.asm drivers/sched/sched.asm \
 	drivers/kbd/kbd.asm drivers/kbd/kbd_lx.asm \
 	drivers/snd/snd.asm drivers/snd/snd_ms2.asm \
 	rom/irqsave.asm rom/boot.asm rom/dosgate.asm \

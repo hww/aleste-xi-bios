@@ -42,7 +42,7 @@ defc TPA_BANK0  = MM_TPA_SEG
 defc TPA_BANK1  = MM_TPA_SEG + 1
 defc TPA_BANK2  = MM_TPA_SEG + 2
 
-EXTERN __int_lx_dispatch
+EXTERN __int_lx_dispatch, sched_need_resched, sched_isr_preempt
 EXTERN _ctrl_c_pressed
 
 PUBLIC __dos_exec, __dos_bdos_gate, __dos_bios_gate, __dos_isr_gate, __dos_wboot_gate
@@ -209,10 +209,18 @@ __dos_isr_gate:
     out (0xED), a
     pop af
     out (0xEC), a
+    ld a, (sched_need_resched)
+    or a
+    jr nz, @gate_preempt
     pop af
     ld sp, (isr_sp)
     ei
-    reti
+    ret
+@gate_preempt:
+    pop af
+    ld sp, (isr_sp)
+    ei
+    jp sched_isr_preempt
 
 jp_hl:
     jp (hl)

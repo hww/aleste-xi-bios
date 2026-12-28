@@ -7,12 +7,15 @@
 #define SCHED_CMD_EXIT      0x70
 #define SCHED_CMD_SCHEDULE  0x71
 #define SCHED_CMD_ALLOC_TCB 0x72
-#define SCHED_CMD_SET_PRIO  0x73
+#define SCHED_CMD_SET_PRIO      0x73
+#define SCHED_CMD_START_PREEMPT 0x74
+#define SCHED_CMD_STOP_PREEMPT  0x75
 
 static uint8_t *tcb0;
 static uint8_t *tcb1;
 static uint8_t task1_stk[256];
 static volatile uint8_t trace_step = 0;
+static volatile uint16_t preempt_hits = 0;
 static volatile uint16_t got_arg = 0;
 static volatile uint8_t got_mask = 0;
 static volatile uint8_t arg_a, arg_d, arg_e, res_a;
@@ -129,6 +132,15 @@ static uint8_t call_sched_send(uint8_t dst, uint8_t ev, uint16_t arg) {
     return res_a;
 }
 
+static uint16_t call_timer_count(void) {
+    __asm
+        EXTERN __timer_get_count
+        call __timer_get_count
+        ld (_res_hl), hl
+    __endasm;
+    return res_hl;
+}
+
 static void task1_entry(void) {
     __asm
         ld sp, _task1_stk + 256
@@ -141,7 +153,7 @@ static void task1_entry(void) {
     trace_step = 3;
     call_sched_send(0, EV_MSG, 0x1234);
     for (;;) {
-        call_sched_yield();
+        preempt_hits++;
     }
 }
 
@@ -178,6 +190,23 @@ int main(void) {
         check(trace_step == 3, "sched_wait blocked task 0 and resumed task 1");
         check(got_mask == (1 << EV_MSG) && got_arg == 0x1234, "received event EV_MSG with arg 0x1234");
     }
+
+    /* Test timer-driven preemption: both tasks prio 2, task 1 spins without yield! */
+    call_sched_cmd_hl(SCHED_CMD_SET_PRIO, 0, 2);
+    call_sched_cmd_hl(SCHED_CMD_SET_PRIO, 1, 2);
+    preempt_hits = 0;
+    call_sched_cmd_hl(SCHED_CMD_START_PREEMPT, 0x00, 0xC8); /* DE = 5000 us (5 ms) */
+    __asm
+        ei
+    __endasm;
+    {
+        uint16_t spin;
+        for (spin = 0; spin < 60000U; spin++) {
+            if (preempt_hits > 0) break;
+        }
+    }
+    call_sched_cmd_hl(SCHED_CMD_STOP_PREEMPT, 0, 0);
+    check(preempt_hits > 0, "timer IRQ preempted spinning task 1 without explicit yield");
 
     r = call_sched_install();
     check(r == 0, "sched_install() clean teardown");

@@ -23,7 +23,7 @@ defc PORT_SYSCALL           = 0xF2
 defc PORT_INT_OFF           = 0xE8   ; MMU v4b: supervisor INT_OFF (depth + 1)
 defc PORT_INT_ON            = 0xE9   ; MMU v4b: supervisor INT_ON (depth - 1)
 
-defc SYS_MODE_USER          = 0x06   ; native, traps, ports unlocked (bits 0 and 3 are read-only)
+defc SYS_MODE_USER          = 0x26  ; bit 5 = 1 (rst20_trap_en for MMU v4c)   ; native, traps, ports unlocked (bits 0 and 3 are read-only)
                                      ; (the first enter_user turns the traps on: 13h after reset)
 defc USER_SLOT_ALL_S3       = 0xFF
 ; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
@@ -35,10 +35,15 @@ defc ENV_GATE               = 0xFFFB
 defc ENV_USER_STACK_TOP     = 0x4000 ; top of pinned Window 0 (0x0000..0x3FFF), isolated from Window 3 trampoline
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
-defc MAX_ENVS               = 4
+defc MAX_ENVS               = 8
 defc ENV_ID_BASE            = 2
+defc ENV_POL_NO_TRAMP       = 0x01 ; disable 1KB user trampoline (sandboxed)
+defc ENV_POL_NO_SYS_DRV     = 0x02 ; block MMU/ENV/DMA/SCHED slots from user
+defc ENV_POL_LOCK_PORTS     = 0x04 ; set F0h bit 4 = 1 (I/O ports locked)
+defc ENV_POL_NO_RST20_TRAP  = 0x08 ; clear F0h bit 5 = 0 (native RST 20h for legacy)
+defc ENV_CMD_SET_POLICY     = CMD_MMU_BASE + 5   ; 0x65: set policy (L = env_id, E = flags)
 defc ENV_CMD_SELECT         = CMD_MMU_BASE + 4   ; 0x64: select current env (L = id)
-defc MAX_HANDLES            = 32
+defc MAX_HANDLES            = 16
 defc HTAB_ENTRY_SIZE        = 2
 defc HTAB_BYTES             = MAX_HANDLES * HTAB_ENTRY_SIZE
 
@@ -69,7 +74,8 @@ defc ENV_OFF_HMAP           = 11
 defc ENV_OFF_PINMASK        = 15
 defc ENV_OFF_SYSBLK         = 16
 defc ENV_OFF_PSP            = 17   ; the caller of enter_user: its SP ...
-defc ENV_OFF_PGATE          = 19   ; ... and its GATE register (2 bytes; byte 21 free)
+defc ENV_OFF_PGATE          = 19   ; ... and its GATE register (2 bytes)
+defc ENV_OFF_POLICY         = 21   ; per-env policy flags (byte 21)
 defc ENV_OFF_HTAB           = 22   ; this env's handle table
 defc ENV_DESC_SIZE          = 24
 
@@ -84,7 +90,7 @@ EXTERN __mmu_lock, __mmu_unlock
 EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg, __mmu_seg_range_copy
-EXTERN __dmaq_submit, __dmaq_wait, ovl_call, OVL_ID_VBUF
+EXTERN __dmaq_submit, __dmaq_wait, __sched_vtable_end, ovl_call, OVL_ID_VBUF
 
 DEPENDS_ON:
     db "MMU", 0
@@ -100,10 +106,10 @@ SECTION DRV_VTABLE
 
 __env_vtable:
 __env_detect:         VHOOK_DIRECT env_detect_impl      ; +0  detect
-__env_install:        VHOOK_DIRECT env_install_impl     ; +3  install
+__env_install:        VHOOK_OVL OVL_ID_VBUF, 0, env_install_ovl   ; +3  install
 __env_get_info:       VHOOK_OVL OVL_ID_VBUF, 0, env_get_info_ovl  ; +6  get_info
-__env_command:        VHOOK_DIRECT env_command_impl     ; +9  command
-__env_uninstall:      VHOOK_DIRECT env_uninstall_impl   ; +12 uninstall
+__env_command:        VHOOK_OVL OVL_ID_VBUF, 0, env_command_ovl   ; +9  command
+__env_uninstall:      VHOOK_OVL OVL_ID_VBUF, 0, env_uninstall_ovl ; +12 uninstall
 __env_syscall:        VHOOK_DIRECT env_syscall_impl     ; +15 syscall F2h
 __env_enter_user:     VHOOK_DIRECT env_enter_user_impl  ; +18 enter_user
 __env_create_sys:     VHOOK_DIRECT env_create_sys_impl  ; +21 create_sys
@@ -177,12 +183,14 @@ endif
 
 SECTION DRV_CODE
 
+section DRV_CODE
 env_detect_impl:
     ld a, 1
     and a
     ret
 
-env_install_impl:
+section OVL_VBUF_P1
+env_install_ovl:
     push hl
     push de
     push bc
@@ -208,7 +216,8 @@ env_install_impl:
     xor a
     ret
 
-env_uninstall_impl:
+section OVL_VBUF_P1
+env_uninstall_ovl:
     xor a
     ld (env_current_id), a
     ret
@@ -219,10 +228,9 @@ env_get_info_ovl:
     xor a
     ret
 
-section DRV_CODE
-env_command_impl:
+env_command_ovl:
     cp CMD_RESET
-    jp z, env_install_impl
+    jp z, env_install_ovl
     cp ENV_CMD_SELECT
     jr z, @cmd_select
     ld a, ERR_NOT_SUPPORTED
@@ -287,6 +295,7 @@ env_cur_id_impl:
 ; leaves on the M1 of the final RET, whose return address is read from the
 ; user's stack with the user's map; that RET takes the 1 off again.
 ; -------------------------------------------------------------------
+section DRV_CODE
 env_syscall_impl:
     ld (env_usp), sp            ; supervisor already, interrupts masked (depth 1)
     ld sp, env_kstack_top
@@ -398,7 +407,15 @@ env_enter_user_impl:
     ld sp, (env_usp)
     xor a
     out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
-    ld a, SYS_MODE_USER         ; and the traps on
+    ld a, SYS_MODE_USER         ; default 0x26 (bit 5 = 1 for MMU v4c)
+    bit 2, (ix + ENV_OFF_POLICY) ; ENV_POL_LOCK_PORTS?
+    jr z, @eu_nop_lock
+    or 0x10                     ; bit 4 = 1 (PORT_LOCK -> 0x36)
+@eu_nop_lock:
+    bit 3, (ix + ENV_OFF_POLICY) ; ENV_POL_NO_RST20_TRAP?
+    jr z, @eu_f0_ok
+    and 0xDF                    ; clear bit 5 -> 0x06 (legacy native RST 20h)
+@eu_f0_ok:
     out (PORT_SYS_MODE), a
     ld a, 1
     ld (env_ctx), a
@@ -507,25 +524,71 @@ env_rst_hook:
     ld sp, env_kstack_top
     push hl
     push de
+    push bc
     push af
     in a, (MMU_PORT_RST_SRC_LO)
     ld l, a
     in a, (MMU_PORT_RST_SRC_HI)
     ld h, a
     dec hl                      ; HL = адрес вызванного RST 20h (слот в VTABLE)
-    ld de, MM_DRV_VTABLE
+    ld de, __sched_vtable_end
     or a
     sbc hl, de
-    jr c, @rst_noop
-    ld de, MM_DRV_KSTACK - MM_DRV_VTABLE
-    or a
-    sbc hl, de
-    jr nc, @rst_noop
-    ; Внутри DRV_VTABLE: восстанавливаем адрес слота в HL и вызываем его в супервизоре
+    jp nc, @rst_deny            ; >= конца занятой DRV_VTABLE (включая 0xFF0C undefined_method) -> deny
     add hl, de
     ld de, MM_DRV_VTABLE
+    or a
+    sbc hl, de
+    jp c, @rst_noop_bc          ; ниже 0xFAC0 -> no-op (ENVSYS step 19)
+    push hl                     ; сохраняем offset
+    ; Проверка строгой кратности 5: (offset % 5) == 0
+    ld de, 5
+@rst_mod5:
+    or a
+    sbc hl, de
+    jr nc, @rst_mod5
+    add hl, de
+    ld a, l
+    or a
+    pop hl                      ; восстанавливаем offset
+    jp nz, @rst_deny            ; вызов не по границе 5-байтового слота -> deny
+    ld de, MM_DRV_VTABLE
     add hl, de                  ; HL = точный 5-байтовый слот DRV_VTABLE
+    ; Проверка валидного опкода слота (0xC3 = JP или 0xEF = RST 28h; запрет 0xE9 = JP (HL))
+    ld a, (hl)
+    cp 0xC3
+    jr z, @rst_op_ok
+    cp 0xEF
+    jp nz, @rst_deny
+@rst_op_ok:
     ld (env_rst_slot), hl
+    ; Проверка политики текущего окружения (ENV_OFF_POLICY)
+    push ix
+    call get_cur_env_ptr
+    ld a, 0
+    jr c, @rst_pol_ok
+    ld a, (ix + ENV_OFF_POLICY)
+@rst_pol_ok:
+    pop ix
+    bit 0, a                    ; ENV_POL_NO_TRAMP?
+    jp nz, @rst_deny
+    bit 1, a                    ; ENV_POL_NO_SYS_DRV?
+    jr z, @rst_allow
+    ; Запрет системных слотов (MMU/MMU_MGR/ENV: 0xFAC0..__env_vtable_end)
+    ld hl, (env_rst_slot)
+    ld de, __env_vtable_end
+    or a
+    sbc hl, de
+    jr c, @rst_deny
+@rst_allow:
+    pop af
+    pop bc
+    pop de
+    pop hl
+    push hl
+    push de
+    push af
+    ld hl, (env_rst_slot)
     xor a
     ld (env_ctx), a             ; в ядре (для ISR)
     out (PORT_INT_ON), a        ; depth 0: прерывания как у пользователя
@@ -565,8 +628,9 @@ env_rst_hook:
 @rst_call_ix:
     jp (ix)
 
-@rst_noop:
+@rst_noop_bc:
     pop af
+    pop bc
     pop de
     pop hl
     push af
@@ -575,6 +639,18 @@ env_rst_hook:
     pop af
     ld sp, (env_usp)
     ret                         ; -> user mode, after the RST (no-op для ENVSYS)
+
+@rst_deny:
+    pop af
+    pop bc
+    pop de
+    pop hl
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    ld a, ERR_NOT_SUPPORTED
+    scf                         ; CF = 1, A = ERR_NOT_SUPPORTED
+    ld sp, (env_usp)
+    ret
 
 
 

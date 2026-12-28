@@ -120,6 +120,7 @@ static int write_if_changed(const char *path, const void *data, size_t len) {
     return 1;
 }
 
+unsigned int vtable_used_end = 0xFAC0;
 int main(int argc, char **argv) {
     if (argc != 5) {
         fprintf(stderr, "Usage: %s <build_prefix> <out.rom> <out_abi.asm> <out_abi_id.inc>\n", argv[0]);
@@ -200,7 +201,11 @@ int main(int argc, char **argv) {
                     if (!abi_buf) return 1;
                 }
                 if (strcmp(tok[8], "DRV_VTABLE") == 0) {
-                    unsigned int off = (addr & 0xFFFF) - 0xFAC0;
+                    unsigned int a16 = (addr & 0xFFFF);
+                    unsigned int off = a16 - 0xFAC0;
+                    if (strstr(sym, "undefined_method") == NULL && a16 > vtable_used_end) {
+                        vtable_used_end = a16;
+                    }
                     if (off % 5 != 0) {
                         fprintf(stderr, "[BUILD FAILED] DRV_VTABLE alignment error: %s at 0x%04X (offset %u, mod 5 = %u)\n",
                                 sym, addr & 0xFFFF, off, off % 5);
@@ -362,8 +367,10 @@ int main(int argc, char **argv) {
     if (abi_changed < 0) { free(abi_buf); return 1; }
     free(abi_buf);
 
-    char id_buf[64];
-    int id_len = snprintf(id_buf, sizeof(id_buf), "defc ABI_ID = 0x%04X\n", abi_id);
+    char id_buf[128];
+    int id_len = snprintf(id_buf, sizeof(id_buf),
+                          "defc ABI_ID = 0x%04X\ndefc DRV_VTABLE_USED_END = 0x%04X\n",
+                          abi_id, vtable_used_end);
     int id_changed = write_if_changed(abiid_path, id_buf, (size_t)id_len);
     if (id_changed < 0) return 1;
 
