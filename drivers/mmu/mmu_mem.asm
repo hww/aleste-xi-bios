@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; MEMORY ALLOCATOR DRIVER (Slot 3, 256 segments, S-banks A-D) - Spec v1.2
 ; ==============================================================================
@@ -50,19 +51,19 @@ SECTION DRV_VTABLE
 align 32
 
 __mmu_mgr_vtable:
-__mmu_mgr_detect:       jp mgr_detect_impl      ; +0
-__mmu_mgr_install:      jp mgr_init_impl        ; +3
-__mmu_mgr_get_info:     jp mgr_get_info_impl    ; +6
-__mmu_mgr_command:      jp mgr_command_impl     ; +9
-__mmu_mgr_uninstall:    jp mgr_deinit_impl      ; +12
-__mmu_mgr_alloc:        jp mgr_alloc_compat     ; +15
-__mmu_mgr_free:         jp mgr_free_compat      ; +18
-__mmu_mgr_stats:        jp mgr_stats_compat     ; +21
-__mmu_mgr_alloc_seg:    jp mgr_alloc_seg_impl   ; +24
-__mmu_mgr_alloc_block:  jp mgr_alloc_block_impl ; +27
-__mmu_mgr_retain_seg:   jp mgr_retain_seg_impl  ; +30
-__mmu_mgr_release_seg:  jp mgr_release_seg_impl ; +33
-__mmu_seg_range_copy:   jp mmu_seg_copy_impl    ; +36 HL -> descriptor with segments (mmu_copy.asm)
+__mmu_mgr_detect:       VHOOK_DIRECT mgr_detect_impl      ; +0
+__mmu_mgr_install:      VHOOK_DIRECT mgr_init_impl        ; +3
+__mmu_mgr_get_info:     VHOOK_DIRECT mgr_get_info_impl    ; +6
+__mmu_mgr_command:      VHOOK_DIRECT mgr_command_impl     ; +9
+__mmu_mgr_uninstall:    VHOOK_DIRECT mgr_deinit_impl      ; +12
+__mmu_mgr_alloc:        VHOOK_DIRECT mgr_alloc_compat     ; +15
+__mmu_mgr_free:         VHOOK_DIRECT mgr_free_compat      ; +18
+__mmu_mgr_stats:        VHOOK_DIRECT mgr_stats_compat     ; +21
+__mmu_mgr_alloc_seg:    VHOOK_DIRECT mgr_alloc_seg_impl   ; +24
+__mmu_mgr_alloc_block:  VHOOK_DIRECT mgr_alloc_block_impl ; +27
+__mmu_mgr_retain_seg:   VHOOK_DIRECT mgr_retain_seg_impl  ; +30
+__mmu_mgr_release_seg:  VHOOK_DIRECT mgr_release_seg_impl ; +33
+__mmu_seg_range_copy:   VHOOK_DIRECT mmu_seg_copy_impl    ; +36 HL -> descriptor with segments (mmu_copy.asm)
 __mmu_mgr_vtable_end:
 
 ; -----------------------------------------------------------------------------

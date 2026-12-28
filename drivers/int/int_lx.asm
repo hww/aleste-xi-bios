@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; INT_LX.ASM - Interrupciones con el PIC v2 del modo LX (pagina MMIO 0, FF0000)
 ; Shaeon (Carlos Palmero). Registros: aleste-xi-doc, 12-pic-v2.
@@ -28,15 +29,15 @@ SECTION DRV_CODE
 
 PUBLIC __int_lx_vtable
 __int_lx_vtable:
-    jp int_lx_detect
-    jp int_lx_install
-    jp int_lx_get_info
-    jp int_lx_command
-    jp int_lx_uninstall
-    jp int_lx_set_handler
-    jp int_lx_enable
-    jp int_lx_disable
-    jp int_lx_isr
+    VHOOK_DIRECT int_lx_detect
+    VHOOK_DIRECT int_lx_install
+    VHOOK_DIRECT int_lx_get_info
+    VHOOK_DIRECT int_lx_command
+    VHOOK_DIRECT int_lx_uninstall
+    VHOOK_DIRECT int_lx_set_handler
+    VHOOK_DIRECT int_lx_enable
+    VHOOK_DIRECT int_lx_disable
+    VHOOK_DIRECT int_lx_isr
 
 ; ---- detect: el registro VECTOR del PIC se lee como se escribe
 int_lx_detect:

@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; SND_MS2.ASM - Sonido con la Magic Sound 2 del Aleste LX (pagina MMIO 7)
 ; Shaeon (Carlos Palmero). Registros: doc/aleste-lx.md.
@@ -29,18 +30,18 @@ SECTION DRV_CODE
 
 PUBLIC __snd_ms2_vtable
 __snd_ms2_vtable:
-    jp ms2_detect
-    jp ms2_install
-    jp ms2_get_info
-    jp ms2_command
-    jp ms2_uninstall
-    jp ms2_play
-    jp ms2_stop
-    jp ms2_set_volume
-    jp ms2_set_step
-    jp ms2_master
-    jp ms2_status
-    jp ms2_set_timer
+    VHOOK_DIRECT ms2_detect
+    VHOOK_DIRECT ms2_install
+    VHOOK_DIRECT ms2_get_info
+    VHOOK_DIRECT ms2_command
+    VHOOK_DIRECT ms2_uninstall
+    VHOOK_DIRECT ms2_play
+    VHOOK_DIRECT ms2_stop
+    VHOOK_DIRECT ms2_set_volume
+    VHOOK_DIRECT ms2_set_step
+    VHOOK_DIRECT ms2_master
+    VHOOK_DIRECT ms2_status
+    VHOOK_DIRECT ms2_set_timer
 
 ; ---- detect: VOL_L se lee como se escribe
 ms2_detect:

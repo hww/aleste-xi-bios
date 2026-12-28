@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; FDC_765.ASM - Disquetera con el uPD765 del Aleste LX (pagina MMIO 9, FF0480)
 ; Shaeon (Carlos Palmero). 00 estado, 01 datos, 02 motor (D0).
@@ -29,15 +30,15 @@ SECTION DRV_CODE
 
 PUBLIC __fdc_765_vtable
 __fdc_765_vtable:
-    jp f765_detect
-    jp f765_install
-    jp f765_get_info
-    jp f765_command
-    jp f765_uninstall
-    jp f765_read
-    jp f765_status
-    jp f765_read_multi
-    jp f765_write_multi
+    VHOOK_DIRECT f765_detect
+    VHOOK_DIRECT f765_install
+    VHOOK_DIRECT f765_get_info
+    VHOOK_DIRECT f765_command
+    VHOOK_DIRECT f765_uninstall
+    VHOOK_DIRECT f765_read
+    VHOOK_DIRECT f765_status
+    VHOOK_DIRECT f765_read_multi
+    VHOOK_DIRECT f765_write_multi
 
 f765_status:
     ld a, FDC_PAGE

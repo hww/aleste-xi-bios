@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; FDC.ASM - Driver polimorfico de disquetera (Aleste LX BIOS)
 ; Shaeon (Carlos Palmero), para el core AlesteLX_MiSTer.
@@ -30,15 +31,15 @@ PUBLIC __fdc_detect, __fdc_install, __fdc_get_info, __fdc_command, __fdc_uninsta
 PUBLIC __fdc_read, __fdc_status, __fdc_read_multi, __fdc_write_multi
 
 __fdc_vtable:
-__fdc_detect:    jp _undefined_method
-__fdc_install:   jp _undefined_method
-__fdc_get_info:  jp _undefined_method
-__fdc_command:   jp _undefined_method
-__fdc_uninstall: jp _undefined_method
-__fdc_read:      jp _undefined_method
-__fdc_status:    jp _undefined_method
-__fdc_read_multi: jp _undefined_method
-__fdc_write_multi: jp _undefined_method
+__fdc_detect:    VHOOK_DIRECT _undefined_method
+__fdc_install:   VHOOK_DIRECT _undefined_method
+__fdc_get_info:  VHOOK_DIRECT _undefined_method
+__fdc_command:   VHOOK_DIRECT _undefined_method
+__fdc_uninstall: VHOOK_DIRECT _undefined_method
+__fdc_read:      VHOOK_DIRECT _undefined_method
+__fdc_status:    VHOOK_DIRECT _undefined_method
+__fdc_read_multi: VHOOK_DIRECT _undefined_method
+__fdc_write_multi: VHOOK_DIRECT _undefined_method
 __fdc_vtable_end:
 
 SECTION DRV_CODE

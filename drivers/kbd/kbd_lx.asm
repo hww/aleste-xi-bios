@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; KBD_LX.ASM - Клавиатура режима LX (MMIO страница 8, FF0400, MMU v4a порт EAh)
 ; Хранит 256-битное поле состояний (32 байта) и кольцевой буфер событий USB HID.
@@ -47,18 +48,18 @@ PUBLIC _ctrl_c_pressed
 PUBLIC __kbd_lx_vtable
 
 __kbd_lx_vtable:
-    jp kbd_lx_detect
-    jp kbd_lx_install
-    jp kbd_lx_get_info
-    jp kbd_lx_command
-    jp kbd_lx_uninstall
-    jp kbd_lx_hit_stub
-    jp kbd_lx_getc_stub
-    jp kbd_lx_shift_state
-    jp kbd_lx_row
-    jp kbd_lx_get_event
-    jp kbd_lx_is_down
-    jp kbd_lx_locks
+    VHOOK_DIRECT kbd_lx_detect
+    VHOOK_DIRECT kbd_lx_install
+    VHOOK_DIRECT kbd_lx_get_info
+    VHOOK_DIRECT kbd_lx_command
+    VHOOK_DIRECT kbd_lx_uninstall
+    VHOOK_DIRECT kbd_lx_hit_stub
+    VHOOK_DIRECT kbd_lx_getc_stub
+    VHOOK_DIRECT kbd_lx_shift_state
+    VHOOK_DIRECT kbd_lx_row
+    VHOOK_DIRECT kbd_lx_get_event
+    VHOOK_DIRECT kbd_lx_is_down
+    VHOOK_DIRECT kbd_lx_locks
 
 
 kbd_lx_detect:

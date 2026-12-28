@@ -8,6 +8,7 @@ module screen_manager
 include "inc/hardware/ports_aleste.inc"
 include "inc/hardware/memmap.inc"
 include "inc/bios/errors.inc"
+include "inc/bios/vhook.inc"
 include "drivers/display.inc"
 
 EXTERN __gpu_call, __gpu_poll, __gpu_wait, __gpu_command, __gpu_load
@@ -95,25 +96,25 @@ PUBLIC __scr_key_down, __scr_key_pressed, __scr_key_released
 PUBLIC scr_win2_bank
 
 __scr_vtable:
-__scr_detect:       jp scr_stub_detect          ; +0  mandatory
-__scr_init:         jp scr_stub_init            ; +3  mandatory
-__scr_deinit:       jp scr_stub_deinit          ; +6  mandatory
-__scr_get_info:     jp scr_stub_get_info        ; +9  mandatory
-__scr_command:      jp scr_stub_command         ; +12 mandatory
-__scr_open:         jp scr_stub_open            ; +15 SYS_SCR_OPEN
-__scr_close:        jp scr_stub_close           ; +18 SYS_SCR_CLOSE
-__scr_submit:       jp scr_submit_impl          ; +21 SYS_SCR_SUBMIT (hot path)
-__scr_present:      jp scr_present_impl         ; +24 SYS_SCR_PRESENT (hot path)
-__scr_wait:         jp scr_wait_impl            ; +27 SYS_SCR_WAIT
-__scr_palette:      jp scr_stub_palette         ; +30 SYS_SCR_PALETTE
-__scr_activate:     jp scr_stub_activate        ; +33 SYS_SCR_ACTIVATE
-__scr_info:         jp scr_stub_info            ; +36 SYS_SCR_INFO
-__scr_key_mode:     jp scr_stub_key_mode        ; +39
-__scr_key_get:      jp scr_stub_key_get         ; +42
-__scr_key_poll:     jp scr_stub_key_poll        ; +45
-__scr_key_down:     jp scr_stub_key_down        ; +48
-__scr_key_pressed:  jp scr_stub_key_pressed     ; +51
-__scr_key_released: jp scr_stub_key_released    ; +54
+__scr_detect:       VHOOK_OVL OVL_ID_SCR, 0, scr_detect_ovl         ; +0  (5 bytes)
+__scr_init:         VHOOK_OVL OVL_ID_SCR, 0, scr_init_ovl           ; +5  (5 bytes)
+__scr_deinit:       VHOOK_OVL OVL_ID_SCR, 0, scr_deinit_ovl         ; +10 (5 bytes)
+__scr_get_info:     VHOOK_OVL OVL_ID_SCR, 0, scr_get_info_ovl       ; +15 (5 bytes)
+__scr_command:      VHOOK_OVL OVL_ID_SCR, 0, scr_command_ovl        ; +20 (5 bytes)
+__scr_open:         VHOOK_OVL OVL_ID_SCR, 0, scr_open_ovl           ; +25 (5 bytes)
+__scr_close:        VHOOK_OVL OVL_ID_SCR, 0, scr_close_ovl          ; +30 (5 bytes)
+__scr_submit:       VHOOK_DIRECT scr_submit_impl                    ; +35 (5 bytes, hot path)
+__scr_present:      VHOOK_DIRECT scr_present_impl                   ; +40 (5 bytes, hot path)
+__scr_wait:         VHOOK_DIRECT scr_wait_impl                      ; +45 (5 bytes)
+__scr_palette:      VHOOK_OVL OVL_ID_SCR, 0, scr_palette_ovl        ; +50 (5 bytes)
+__scr_activate:     VHOOK_OVL OVL_ID_SCR, 0, scr_activate_ovl       ; +55 (5 bytes)
+__scr_info:         VHOOK_OVL OVL_ID_SCR, 0, scr_info_ovl           ; +60 (5 bytes)
+__scr_key_mode:     VHOOK_OVL OVL_ID_SCR, 0, scr_key_mode_ovl       ; +65 (5 bytes)
+__scr_key_get:      VHOOK_OVL OVL_ID_SCR, 0, scr_key_get_ovl        ; +70 (5 bytes)
+__scr_key_poll:     VHOOK_OVL OVL_ID_SCR, 0, scr_key_poll_ovl       ; +75 (5 bytes)
+__scr_key_down:     VHOOK_OVL OVL_ID_SCR, 0, scr_key_down_ovl       ; +80 (5 bytes)
+__scr_key_pressed:  VHOOK_OVL OVL_ID_SCR, 0, scr_key_pressed_ovl    ; +85 (5 bytes)
+__scr_key_released: VHOOK_OVL OVL_ID_SCR, 0, scr_key_released_ovl   ; +90 (5 bytes)
 
 ; =============================================================================
 ; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA — только 6 байт горячего состояния!)
@@ -137,56 +138,6 @@ endif
 ; =============================================================================
 SECTION DRV_CODE
 
-scr_stub_detect:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_detect_ovl
-
-scr_stub_init:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_init_ovl
-
-scr_stub_deinit:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_deinit_ovl
-
-scr_stub_get_info:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_get_info_ovl
-
-scr_stub_command:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_command_ovl
-
-scr_stub_open:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_open_ovl
-
-scr_stub_close:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_close_ovl
-
-scr_stub_palette:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_palette_ovl
-
-scr_stub_activate:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_activate_ovl
-
-scr_stub_info:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_info_ovl
-
 __scr_sys_mode:
     call ovl_call
     db OVL_ID_SCR, 0
@@ -207,36 +158,6 @@ __scr_panic:
     db OVL_ID_SCR, 0
     dw scr_panic_ovl
 
-
-scr_stub_key_mode:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_key_mode_ovl
-
-scr_stub_key_get:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_key_get_ovl
-
-scr_stub_key_poll:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_key_poll_ovl
-
-scr_stub_key_down:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_key_down_ovl
-
-scr_stub_key_pressed:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_key_pressed_ovl
-
-scr_stub_key_released:
-    call ovl_call
-    db OVL_ID_SCR, 0
-    dw scr_key_released_ovl
 
 scr_map_depth:      db 0
 

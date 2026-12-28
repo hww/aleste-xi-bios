@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; CRTC 6845 DRIVER (ALESTE LX) - SINGLETON DRIVER (Resident Stubs + OVL_VBUF_P1)
 ; ==============================================================================
@@ -38,14 +39,14 @@ SECTION DRV_VTABLE
 align 32
 
 __crtc_vtable:
-__crtc_detect:      jp crtc_detect       ; +0  - проверка наличия
-__crtc_install:     jp crtc_install      ; +3  - инициализация
-__crtc_get_info:    jp crtc_get_info     ; +6  - информация
-__crtc_command:     jp crtc_command      ; +9  - универсальные команды
-__crtc_uninstall:   jp crtc_uninstall    ; +12 - выгрузка
+__crtc_detect:      VHOOK_OVL OVL_ID_VBUF, 0, crtc_detect_ovl       ; +0  (5 bytes)
+__crtc_install:     VHOOK_OVL OVL_ID_VBUF, 0, crtc_install_ovl      ; +5  (5 bytes)
+__crtc_get_info:    VHOOK_OVL OVL_ID_VBUF, 0, crtc_get_info_ovl     ; +10 (5 bytes)
+__crtc_command:     VHOOK_OVL OVL_ID_VBUF, 0, crtc_command_ovl      ; +15 (5 bytes)
+__crtc_uninstall:   VHOOK_OVL OVL_ID_VBUF, 0, crtc_uninstall_ovl    ; +20 (5 bytes)
 ; Специфичные методы CRTC
-__crtc_set_mode:    jp crtc_set_mode     ; +15 - установка видеорежима
-__crtc_set_view:    jp crtc_set_view     ; +18 - установка адреса отображения
+__crtc_set_mode:    VHOOK_OVL OVL_ID_VBUF, 0, crtc_set_mode_ovl     ; +25 (5 bytes)
+__crtc_set_view:    VHOOK_OVL OVL_ID_VBUF, 0, crtc_set_view_ovl     ; +30 (5 bytes)
 __crtc_vtable_end:
 
 ; ===================================================================
@@ -76,43 +77,6 @@ endif
 ; ===================================================================
 ; РЕЗИДЕНТНЫЕ ПЕРЕХОДНИКИ (DRV_CODE)
 ; ===================================================================
-SECTION DRV_CODE
-
-crtc_detect:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_detect_ovl
-
-crtc_install:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_install_ovl
-
-crtc_get_info:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_get_info_ovl
-
-crtc_command:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_command_ovl
-
-crtc_uninstall:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_uninstall_ovl
-
-crtc_set_mode:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_set_mode_ovl
-
-crtc_set_view:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw crtc_set_view_ovl
-
 ; ===================================================================
 ; КОД И ТАБЛИЦЫ РЕЖИМОВ В ОВЕРЛЕЕ (OVL_VBUF_P1, сегмент B0h)
 ; ===================================================================

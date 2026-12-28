@@ -64,7 +64,7 @@ extern uint8_t  _dos_reg_hl_b[2];            /* el mismo HL, byte a byte (L, H) 
 extern uint8_t  _dos_xret, _dos_ret_a;
 extern uint16_t _dos_ret_bc, _dos_ret_de, _dos_ret_hl;
 extern uint16_t _dos_bdos_vec, _dos_bios_vec;
-extern uint8_t  _dos_bdos_gate[], _dos_bios_gate[], _dos_isr_gate[];
+extern uint8_t  _dos_bdos_gate[], _dos_bios_gate[], _dos_isr_gate[], ovl_call[];
 extern uint8_t ctrl_c_pressed;
 
 uint8_t dos_drive;                  /* 0 = A:, 1 = B: */
@@ -793,6 +793,7 @@ uint8_t dos_run(const char* name, const char* args) {
     zero[0] = 0xC3; zero[1] = (uint8_t)(BIOS_TAB + 3); zero[2] = (BIOS_TAB + 3) >> 8;
     zero[4] = dos_drive;
     zero[5] = 0xC3; zero[6] = (uint8_t)TPA_TOP; zero[7] = TPA_TOP >> 8;
+    zero[0x28] = 0xC3; zero[0x29] = (uint8_t)(uint16_t)ovl_call; zero[0x2A] = (uint16_t)ovl_call >> 8;
     zero[0x38] = 0xC3; zero[0x39] = (uint8_t)(uint16_t)_dos_isr_gate; zero[0x3A] = (uint16_t)_dos_isr_gate >> 8;
     {
         const char* a2 = args;

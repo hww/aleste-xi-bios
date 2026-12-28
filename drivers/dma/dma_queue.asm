@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; DMA_QUEUE.ASM - Драйвер очереди запросов DMA (Aleste LX)
 ; ==============================================================================
@@ -29,14 +30,14 @@ SECTION DRV_VTABLE
 align 32
 
 __dmaq_vtable:
-__dmaq_detect:      jp dmaq_detect_impl     ; +0  detect
-__dmaq_install:     jp dmaq_install_impl    ; +3  install
-__dmaq_get_info:    jp dmaq_get_info_impl   ; +6  get_info
-__dmaq_command:     jp dmaq_command_impl    ; +9  command
-__dmaq_uninstall:   jp dmaq_uninstall_impl  ; +12 uninstall
-__dmaq_submit:      jp dmaq_submit_impl     ; +15 HL = dma_req_t* -> A = ticket
-__dmaq_wait:        jp dmaq_wait_impl       ; +18 A = ticket
-__dmaq_isr:         jp dmaq_isr_impl        ; +21 обработчик INT_LINE_DMA
+__dmaq_detect:      VHOOK_DIRECT dmaq_detect_impl     ; +0  detect
+__dmaq_install:     VHOOK_DIRECT dmaq_install_impl    ; +3  install
+__dmaq_get_info:    VHOOK_DIRECT dmaq_get_info_impl   ; +6  get_info
+__dmaq_command:     VHOOK_DIRECT dmaq_command_impl    ; +9  command
+__dmaq_uninstall:   VHOOK_DIRECT dmaq_uninstall_impl  ; +12 uninstall
+__dmaq_submit:      VHOOK_DIRECT dmaq_submit_impl     ; +15 HL = dma_req_t* -> A = ticket
+__dmaq_wait:        VHOOK_DIRECT dmaq_wait_impl       ; +18 A = ticket
+__dmaq_isr:         VHOOK_DIRECT dmaq_isr_impl        ; +21 обработчик INT_LINE_DMA
 __dmaq_vtable_end:
 
 SECTION DRV_DATA

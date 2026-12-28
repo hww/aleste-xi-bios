@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; KBD.ASM - Driver polimorfico de teclado (Aleste LX BIOS)
 ; Shaeon (Carlos Palmero), para el modo LX del core aleste520ex.
@@ -29,18 +30,18 @@ PUBLIC __kbd_hit, __kbd_getc, __kbd_shift_state, __kbd_row
 PUBLIC __kbd_get_event, __kbd_is_down, __kbd_locks
 
 __kbd_vtable:
-__kbd_detect:      jp _undefined_method
-__kbd_install:     jp _undefined_method
-__kbd_get_info:    jp _undefined_method
-__kbd_command:     jp _undefined_method
-__kbd_uninstall:   jp _undefined_method
-__kbd_hit:         jp _undefined_method
-__kbd_getc:        jp _undefined_method
-__kbd_shift_state: jp _undefined_method
-__kbd_row:         jp _undefined_method
-__kbd_get_event:   jp _undefined_method
-__kbd_is_down:     jp _undefined_method
-__kbd_locks:       jp _undefined_method
+__kbd_detect:      VHOOK_DIRECT _undefined_method
+__kbd_install:     VHOOK_DIRECT _undefined_method
+__kbd_get_info:    VHOOK_DIRECT _undefined_method
+__kbd_command:     VHOOK_DIRECT _undefined_method
+__kbd_uninstall:   VHOOK_DIRECT _undefined_method
+__kbd_hit:         VHOOK_DIRECT _undefined_method
+__kbd_getc:        VHOOK_DIRECT _undefined_method
+__kbd_shift_state: VHOOK_DIRECT _undefined_method
+__kbd_row:         VHOOK_DIRECT _undefined_method
+__kbd_get_event:   VHOOK_DIRECT _undefined_method
+__kbd_is_down:     VHOOK_DIRECT _undefined_method
+__kbd_locks:       VHOOK_DIRECT _undefined_method
 __kbd_vtable_end:
 
 SECTION DRV_CODE

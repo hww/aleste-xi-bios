@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; DMA.ASM - Driver polimorfico de DMA / blitter (Aleste LX BIOS)
 ; Shaeon (Carlos Palmero), para el modo LX del core aleste520ex.
@@ -38,15 +39,15 @@ PUBLIC __dma_detect, __dma_install, __dma_get_info, __dma_command, __dma_uninsta
 PUBLIC __dma_start, __dma_wait, __dma_busy, __dma_phys
 
 __dma_vtable:
-__dma_detect:    jp _undefined_method
-__dma_install:   jp _undefined_method
-__dma_get_info:  jp _undefined_method
-__dma_command:   jp _undefined_method
-__dma_uninstall: jp _undefined_method
-__dma_start:     jp _undefined_method
-__dma_wait:      jp _undefined_method
-__dma_busy:      jp _undefined_method
-__dma_phys:      jp _undefined_method
+__dma_detect:    VHOOK_DIRECT _undefined_method
+__dma_install:   VHOOK_DIRECT _undefined_method
+__dma_get_info:  VHOOK_DIRECT _undefined_method
+__dma_command:   VHOOK_DIRECT _undefined_method
+__dma_uninstall: VHOOK_DIRECT _undefined_method
+__dma_start:     VHOOK_DIRECT _undefined_method
+__dma_wait:      VHOOK_DIRECT _undefined_method
+__dma_busy:      VHOOK_DIRECT _undefined_method
+__dma_phys:      VHOOK_DIRECT _undefined_method
 __dma_vtable_end:
 
 SECTION DRV_CODE

@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; PALETTE_12B.ASM - 12-bit RGB Palette Driver (Resident Stubs + OVL_VBUF_P1)
 ; For Aleste LX BIOS
@@ -49,14 +50,14 @@ ALIGN 32
 PUBLIC __palette_12b_vtable
 
 __palette_12b_vtable:
-    jp _palette_12b_detect
-    jp _palette_12b_install
-    jp _palette_12b_get_info
-    jp _palette_12b_command
-    jp _palette_12b_uninstall
-    jp _palette_12b_set_color
-    jp _palette_12b_set_border
-    jp _palette_12b_load
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_detect_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_install_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_get_info_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_command_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_uninstall_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_set_color_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_set_border_ovl
+    VHOOK_OVL OVL_ID_VBUF, 0, _palette_12b_load_ovl
 
 ; -----------------------------------------------------------------------------
 ; Данные драйвера (в резидентной DRV_DATA)
@@ -87,48 +88,6 @@ endif
 ; -----------------------------------------------------------------------------
 ; Резидентные переходники (DRV_CODE)
 ; -----------------------------------------------------------------------------
-
-SECTION DRV_CODE
-
-_palette_12b_detect:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_detect_ovl
-
-_palette_12b_install:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_install_ovl
-
-_palette_12b_get_info:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_get_info_ovl
-
-_palette_12b_command:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_command_ovl
-
-_palette_12b_uninstall:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_uninstall_ovl
-
-_palette_12b_set_color:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_set_color_ovl
-
-_palette_12b_set_border:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_set_border_ovl
-
-_palette_12b_load:
-    call ovl_call
-    db OVL_ID_VBUF, 0
-    dw _palette_12b_load_ovl
 
 ; -----------------------------------------------------------------------------
 ; Код в оверлее (OVL_VBUF_P1, сегмент B0h)

@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; ==============================================================================
 ; ENVIRONMENT & SYSCALL DRIVER (Aleste LX) - Spec Compliant
 ; ==============================================================================
@@ -5,6 +6,7 @@
 module env_mgr
 
 include "../../inc/hardware/ports_aleste.inc"
+include "../../inc/hardware/memmap.inc"
 include "../../inc/bios/drivers.inc"
 include "../../inc/bios/errors.inc"
 
@@ -96,17 +98,17 @@ SECTION DRV_VTABLE
 align 32
 
 __env_vtable:
-__env_detect:         jp env_detect_impl      ; +0  detect
-__env_install:        jp env_install_impl     ; +3  install
-__env_get_info:       jp env_get_info_impl    ; +6  get_info
-__env_command:        jp env_command_impl     ; +9  command
-__env_uninstall:      jp env_uninstall_impl   ; +12 uninstall
-__env_syscall:        jp env_syscall_impl     ; +15 syscall F2h
-__env_enter_user:     jp env_enter_user_impl  ; +18 enter_user
-__env_create_sys:     jp env_create_sys_impl  ; +21 create_sys
-__env_handle_to_phys: jp env_h2p_impl         ; +24 handle_to_phys
-__env_cur_id:         jp env_cur_id_impl      ; +27 cur_id
-__env_seg_copy:       jp env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
+__env_detect:         VHOOK_DIRECT env_detect_impl      ; +0  detect
+__env_install:        VHOOK_DIRECT env_install_impl     ; +3  install
+__env_get_info:       VHOOK_DIRECT env_get_info_impl    ; +6  get_info
+__env_command:        VHOOK_DIRECT env_command_impl     ; +9  command
+__env_uninstall:      VHOOK_DIRECT env_uninstall_impl   ; +12 uninstall
+__env_syscall:        VHOOK_DIRECT env_syscall_impl     ; +15 syscall F2h
+__env_enter_user:     VHOOK_DIRECT env_enter_user_impl  ; +18 enter_user
+__env_create_sys:     VHOOK_DIRECT env_create_sys_impl  ; +21 create_sys
+__env_handle_to_phys: VHOOK_DIRECT env_h2p_impl         ; +24 handle_to_phys
+__env_cur_id:         VHOOK_DIRECT env_cur_id_impl      ; +27 cur_id
+__env_seg_copy:       VHOOK_DIRECT env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
 __env_vtable_end:
 
 ; -----------------------------------------------------------------------------
@@ -127,7 +129,9 @@ env_ctx:            db 0        ; 1 = the CPU is in user mode (for the ISR)
 env_fn:             db 0        ; the function number during a syscall
 __env_uirq:         dw 0        ; interrupts taken in user mode (statistics)
 env_sys_isr:        dw 0        ; the caller's interrupt handler (its 0038h)
-env_sys_rst:        ds 3        ; the caller's 0020h-0022h (MMU v4b: RST 20h hook)
+env_sys_rst:        ds 3
+env_rst_slot:       dw 0
+env_rst_b0:         db 0        ; the caller's 0020h-0022h (MMU v4b: RST 20h hook)
 env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN)
 env_isr_sp:         dw 0        ; SP when env_isr came in
 env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
@@ -489,21 +493,81 @@ env_isr:
 ; back: RST 20h is a no-op for the user (registers and flags kept). The
 ; interrupts stay masked all the way; the RET takes the depth back to 0.
 ; -------------------------------------------------------------------
-env_rst_hook:
-    ld (env_usp), sp
-    ld sp, env_kstack_top
-    push af
-    xor a
-    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
-    pop af
-    ld sp, (env_usp)
-    ret                         ; -> user mode, after the RST
-
 env_isr_sys:                    ; jumps to the system's handler
     push hl
     ld hl, (env_sys_isr)
     ex (sp), hl
     ret
+
+env_rst_hook:
+    ld (env_usp), sp
+    ld sp, env_kstack_top
+    push hl
+    push de
+    push af
+    in a, (MMU_PORT_RST_SRC_LO)
+    ld l, a
+    in a, (MMU_PORT_RST_SRC_HI)
+    ld h, a
+    dec hl                      ; HL = адрес вызванного RST 20h (слот в VTABLE)
+    ld de, MM_DRV_VTABLE
+    or a
+    sbc hl, de
+    jr c, @rst_noop
+    ld de, MM_DRV_KSTACK - MM_DRV_VTABLE
+    or a
+    sbc hl, de
+    jr nc, @rst_noop
+    ; Внутри DRV_VTABLE: восстанавливаем адрес слота в HL и вызываем его в супервизоре
+    add hl, de
+    ld de, MM_DRV_VTABLE
+    add hl, de                  ; HL = точный 5-байтовый слот DRV_VTABLE
+    ld (env_rst_slot), hl
+    xor a
+    ld (env_ctx), a             ; в ядре (для ISR)
+    out (PORT_INT_ON), a        ; depth 0: прерывания как у пользователя
+    pop af
+    pop de
+    pop hl
+    push af
+    in a, (MMU_PORT_BANK_0)
+    ld (env_rst_b0), a
+    xor a
+    out (MMU_PORT_BANK_0), a    ; Окно 0 = ROM (0x0028: jp ovl_call)
+    pop af
+    push ix
+    push iy
+    ld ix, (env_rst_slot)
+    call @rst_call_ix
+    pop iy
+    pop ix
+    push af
+    ld a, (env_rst_b0)
+    out (MMU_PORT_BANK_0), a    ; восстанавливаем Окно 0
+    out (PORT_INT_OFF), a       ; маскируем до RET
+    xor a
+    out (PORT_EXIT), a          ; взводим выход из супервизора (bit 3 = 0)
+    inc a
+    ld (env_ctx), a
+    pop af
+    ld sp, (env_usp)
+    ret                         ; -> возврат в User-режим после CALL __drv_fn
+
+@rst_call_ix:
+    jp (ix)
+
+@rst_noop:
+    pop af
+    pop de
+    pop hl
+    push af
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    pop af
+    ld sp, (env_usp)
+    ret                         ; -> user mode, after the RST (no-op для ENVSYS)
+
+
 
 ; IX = env: its map to the user's set (FBh, FCh-FFh). Keeps BC, DE, HL.
 apply_cur_env_hw_map:
@@ -1387,6 +1451,28 @@ env_create_sys_impl:
     ld (ix + ENV_OFF_HMAP + 1), 5
     ld (ix + ENV_OFF_HMAP + 2), 6
     ld (ix + ENV_OFF_HMAP + 3), 7      ; mapper v3: all 64 KB are its own
+    ; Прошиваем 1 КБ пользовательский трамплин (0xFBA0..0xFF3F) в странице 3 (D)
+    in a, (MMU_PORT_BANK_1)
+    push af
+    ld a, d
+    out (MMU_PORT_BANK_1), a
+    ld hl, 0x4000 + (MM_DRV_VTABLE & 0x3FFF)
+    ld b, (MM_DRV_KSTACK - MM_DRV_VTABLE) / 5
+@utr_loop:
+    ld (hl), 0xE7               ; +0: VHOOK_USER: RST 20h (MMU v4b trap)
+    inc hl
+    ld (hl), 0xC9               ; +1: RET обратно в User-код
+    inc hl
+    xor a
+    ld (hl), a                  ; +2: 0
+    inc hl
+    ld (hl), a                  ; +3: 0
+    inc hl
+    ld (hl), a                  ; +4: 0 (итого ровно 5 байт!)
+    inc hl
+    djnz @utr_loop
+    pop af
+    out (MMU_PORT_BANK_1), a
     pop bc
     ld a, c
     and a

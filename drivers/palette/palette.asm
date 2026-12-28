@@ -1,3 +1,4 @@
+include "inc/bios/vhook.inc"
 ; =============================================================================
 ; PALETTE@ASM - Polymorphic Palette Driver
 ; For Aleste LX BIOS
@@ -25,14 +26,14 @@ PUBLIC __palette_command, __palette_uninstall
 PUBLIC __palette_set_color, __palette_set_border, __palette_load
 
 __palette_vtable:
-__palette_detect:    jp _undefined_method
-__palette_install:   jp _undefined_method
-__palette_get_info:  jp _undefined_method
-__palette_command:   jp _undefined_method
-__palette_uninstall: jp _undefined_method
-__palette_set_color: jp _undefined_method
-__palette_set_border:jp _undefined_method
-__palette_load:      jp _undefined_method
+__palette_detect:    VHOOK_DIRECT _undefined_method
+__palette_install:   VHOOK_DIRECT _undefined_method
+__palette_get_info:  VHOOK_DIRECT _undefined_method
+__palette_command:   VHOOK_DIRECT _undefined_method
+__palette_uninstall: VHOOK_DIRECT _undefined_method
+__palette_set_color: VHOOK_DIRECT _undefined_method
+__palette_set_border: VHOOK_DIRECT _undefined_method
+__palette_load:      VHOOK_DIRECT _undefined_method
 __palette_vtable_end:
 
 ; -----------------------------------------------------------------------------

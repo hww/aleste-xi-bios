@@ -40,7 +40,7 @@ module ovl
 
 include "../../inc/hardware/ports_aleste.inc"
 
-PUBLIC ovl_call, ovl_seg_table, ovl_depth, ovl_p1_caller
+PUBLIC ovl_call, _ovl_call, ovl_seg_table, ovl_depth, ovl_p1_caller
 PUBLIC _ovl_seg_table
 
 defc OVL_PORT       = MMU_PORT_BANK_1   ; the supervisor's page 1
@@ -75,6 +75,7 @@ endif
 
 section DRV_CODE
 
+_ovl_call:
 ovl_call:
     ld (ovl_a), a
     ex (sp), hl                 ; HL -> descriptor; (SP) = the caller's HL

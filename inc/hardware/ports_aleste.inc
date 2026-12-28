@@ -29,6 +29,8 @@ MMU_PORT_USER_INT_ON    equ 0xF9
                                     ; from the user adds 1 to the supervisor depth, the exit (RET/RETN)
                                     ; takes 1 off.
 RST_USER_HOOK           equ 0x20    ; MMU v4b: RST 20h from the user traps into the supervisor
+RST_OVL_CALL            equ 0x28    ; Supervisor overlay call (1-byte RST + db id,flags + dw fn = 5 bytes)
+RST_SYS_CALL            equ 0x30    ; Supervisor system/driver gate before RST 38h
 MMU_PORT_VERSION        equ 0xE7    ; MMU v4a: MMU_VERSION, read-only (04h)
 MMU_PORT_SYSCALL        equ 0xF2    ; Системный вызов
 MMU_PORT_CLOCK_CTRL     equ 0xF3    ; Управление частотой CPU

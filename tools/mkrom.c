@@ -199,6 +199,14 @@ int main(int argc, char **argv) {
                     abi_buf = realloc(abi_buf, abi_cap);
                     if (!abi_buf) return 1;
                 }
+                if (strcmp(tok[8], "DRV_VTABLE") == 0) {
+                    unsigned int off = (addr & 0xFFFF) - 0xFAC0;
+                    if (off % 5 != 0) {
+                        fprintf(stderr, "[BUILD FAILED] DRV_VTABLE alignment error: %s at 0x%04X (offset %u, mod 5 = %u)\n",
+                                sym, addr & 0xFFFF, off, off % 5);
+                        has_error = 1;
+                    }
+                }
                 abi_len += (size_t)snprintf(abi_buf + abi_len, abi_cap - abi_len,
                                             "PUBLIC %s\ndefc %s = 0x%04X\n", sym, sym, addr & 0xFFFF);
 
@@ -358,6 +366,21 @@ int main(int argc, char **argv) {
     int id_len = snprintf(id_buf, sizeof(id_buf), "defc ABI_ID = 0x%04X\n", abi_id);
     int id_changed = write_if_changed(abiid_path, id_buf, (size_t)id_len);
     if (id_changed < 0) return 1;
+
+    // Генерация 1 КБ пользовательского трамплина (0xFAC0..0xFFFF -> 1120 байт)
+    {
+        uint8_t utr[0x10000 - 0xFAC0];
+        memset(utr, 0x00, sizeof(utr));
+        for (size_t off = 0; off < (0xFF40 - 0xFAC0); off += 5) {
+            utr[off] = 0xE7; utr[off + 1] = 0xC9; // RST 20h + RET (VHOOK_USER)
+        }
+        char utr_path[512];
+        snprintf(utr_path, sizeof(utr_path), "%s", abi_path);
+        char *slash = strrchr(utr_path, '/');
+        if (slash) snprintf(slash + 1, sizeof(utr_path) - (size_t)(slash + 1 - utr_path), "user_vtable.bin");
+        else snprintf(utr_path, sizeof(utr_path), "user_vtable.bin");
+        write_if_changed(utr_path, utr, sizeof(utr));
+    }
 
     FILE *f_rom = fopen(rom_path, "wb");
     if (!f_rom)

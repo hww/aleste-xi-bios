@@ -175,11 +175,15 @@ rst_ret:
     ld hl, rst_ret
     xor a
     call log
-    ; 21: ENV_EXIT 5Ah: does not come back
+    ; 21: Direct driver call from user mode via 1KB user trampoline (RST 20h -> VTABLE)
+    EXTERN __display_mode_count
+    call __display_mode_count
+    call log
+    ; 22: ENV_EXIT 5Ah: does not come back
     ld c, 0x5A
     ld a, 0x31
     call __env_syscall
-    ; 22: if it did
+    ; 23: if it did
     call log
     halt
 

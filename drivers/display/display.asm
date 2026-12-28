@@ -8,6 +8,7 @@ module display_driver
 include "inc/hardware/ports_aleste.inc"
 include "inc/hardware/memmap.inc"
 include "inc/bios/errors.inc"
+include "inc/bios/vhook.inc"
 
 EXTERN __crtc_set_mode
 EXTERN __int_set_handler, __int_enable, __int_disable
@@ -71,22 +72,22 @@ PUBLIC __display_mode_count, __display_mode_info, __display_set_mode
 PUBLIC __display_get_mode, __display_surface
 
 __display_vtable:
-__display_detect:       jp disp_stub_detect         ; +0  mandatory
-__display_init:         jp disp_stub_init           ; +3  mandatory
-__display_deinit:       jp disp_stub_deinit         ; +6  mandatory
-__display_get_info:     jp disp_stub_get_info       ; +9  mandatory
-__display_command:      jp disp_stub_command        ; +12 mandatory
-__display_flip:         jp disp_flip_impl           ; +15 optional: запрос page flip на VBlank
-__display_get_back:     jp disp_get_back_impl       ; +18 optional: -> E=first_bank, B=banks
-__display_wait_vblank:  jp disp_stub_wait_vblank    ; +21 optional: DE=timeout ticks
-__display_pal_set:      jp disp_pal_set_impl        ; +24 optional: A=index, HL=12-bit RGB
-__display_pal_load:     jp disp_stub_pal_load       ; +27 optional: A=first, C=count, HL=ptr
-__display_status:       jp disp_status_impl         ; +30 optional: -> A=flags, DE=frame_cnt
-__display_mode_count:   jp disp_mode_count_impl     ; +33 -> A=9
-__display_mode_info:    jp disp_stub_mode_info      ; +36 A=id, HL=out
-__display_set_mode:     jp disp_stub_set_mode       ; +39 A=id
-__display_get_mode:     jp disp_get_mode_impl       ; +42 -> A=cur_mode
-__display_surface:      jp disp_stub_surface        ; +45 A=which, HL=out
+__display_detect:       VHOOK_OVL OVL_ID_GPU, 0, disp_detect_ovl        ; +0  (5 bytes)
+__display_init:         VHOOK_OVL OVL_ID_GPU, 0, disp_init_ovl          ; +5  (5 bytes)
+__display_deinit:       VHOOK_OVL OVL_ID_GPU, 0, disp_deinit_ovl        ; +10 (5 bytes)
+__display_get_info:     VHOOK_OVL OVL_ID_GPU, 0, disp_get_info_ovl      ; +15 (5 bytes)
+__display_command:      VHOOK_OVL OVL_ID_GPU, 0, disp_command_ovl       ; +20 (5 bytes)
+__display_flip:         VHOOK_DIRECT disp_flip_impl                     ; +25 (5 bytes)
+__display_get_back:     VHOOK_DIRECT disp_get_back_impl                 ; +30 (5 bytes)
+__display_wait_vblank:  VHOOK_OVL OVL_ID_GPU, 0, disp_wait_vblank_ovl   ; +35 (5 bytes)
+__display_pal_set:      VHOOK_DIRECT disp_pal_set_impl                  ; +40 (5 bytes)
+__display_pal_load:     VHOOK_OVL OVL_ID_GPU, 0, disp_pal_load_ovl      ; +45 (5 bytes)
+__display_status:       VHOOK_DIRECT disp_status_impl                   ; +50 (5 bytes)
+__display_mode_count:   VHOOK_DIRECT disp_mode_count_impl               ; +55 (5 bytes)
+__display_mode_info:    VHOOK_OVL OVL_ID_GPU, 0, disp_mode_info_ovl     ; +60 (5 bytes)
+__display_set_mode:     VHOOK_OVL OVL_ID_GPU, 0, disp_set_mode_ovl      ; +65 (5 bytes)
+__display_get_mode:     VHOOK_DIRECT disp_get_mode_impl                 ; +70 (5 bytes)
+__display_surface:      VHOOK_OVL OVL_ID_GPU, 0, disp_surface_ovl       ; +75 (5 bytes)
 
 ; =============================================================================
 ; РЕЗИДЕНТНЫЕ ДАННЫЕ (DRV_DATA)
@@ -108,56 +109,6 @@ endif
 ; РЕЗИДЕНТНЫЙ КОД + КОНФИГУРАЦИЯ (DRV_CODE)
 ; =============================================================================
 SECTION DRV_CODE
-
-disp_stub_detect:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_detect_ovl
-
-disp_stub_init:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_init_ovl
-
-disp_stub_deinit:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_deinit_ovl
-
-disp_stub_get_info:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_get_info_ovl
-
-disp_stub_command:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_command_ovl
-
-disp_stub_wait_vblank:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_wait_vblank_ovl
-
-disp_stub_pal_load:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_pal_load_ovl
-
-disp_stub_mode_info:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_mode_info_ovl
-
-disp_stub_set_mode:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_set_mode_ovl
-
-disp_stub_surface:
-    call ovl_call
-    db OVL_ID_GPU, 0
-    dw disp_surface_ovl
 
 disp_mode_count_impl:
     ld a, DISPLAY_MODE_COUNT

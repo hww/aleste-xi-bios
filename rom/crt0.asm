@@ -1,5 +1,6 @@
 EXTERN _main
 EXTERN __int_isr      ; despachador del driver de interrupciones (drivers/int)
+EXTERN ovl_call       ; диспетчер оверлеев супервизора (RST 28h)
 SECTION code_crt_start
 ; aleste.asm
 ; z80asm синтаксис
@@ -8,22 +9,32 @@ SECTION code_crt_start
 ; RST 00h
     di
     jp start
-    
-; Заполняем до 0x0038 (правильный синтаксис)
-    defs 0x0038 - $      ; без значения - заполнит 0x00
-    ; ИЛИ
-    ; defs 0x0038 - $, 0xFF  ; заполнит 0xFF
-    
+
+; Заполняем до 0x0028 (RST 20h перехватывается аппаратно MMU v4b в User-режиме)
+    defs 0x0028 - $
+
+; RST 28h: вызов оверлея супервизора (5-байтовый хук VHOOK_OVL)
+    jp ovl_call
+
+; Заполняем до 0x0030
+    defs 0x0030 - $
+
+; RST 30h: системный шлюз супервизора перед RST 38h
+    ret
+
+; Заполняем до 0x0038
+    defs 0x0038 - $
+
 ; IM1 прерывание (0x0038): al driver de interrupciones (sin driver, ei/reti)
     jp __int_isr
-    
+
 ; Заполняем до 0x0066
     defs 0x0066 - $
-    
+
 ; NMI (0x0066)
     retn
-    
-; Заполняем до 0x8000
+
+; Заполняем до 0x0100
     defs 0x100 - $
 
 ; =============== ОСНОВНОЙ КОД ===============
@@ -41,7 +52,7 @@ start:
     ld a, 0x03
     out (0xEF), a
 
-    
+
     ; Вызов C main()
     call _main
 

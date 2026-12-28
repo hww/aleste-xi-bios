@@ -34,6 +34,7 @@ extern void _mmu_mgr_install;
 extern void _mmu_mgr_stats;
 extern void _mmu_set_page;
 extern uint16_t _env_uirq;
+extern void _display_mode_count;
 extern uint8_t upay[], upay_end[];
 
 #define A_INSTALL   ((uint16_t)&_env_install)
@@ -53,7 +54,7 @@ extern uint8_t upay[], upay_end[];
 #define ERR_NOT_OWNER     0x18
 #define CMD_SELECT        0x64
 #define EXIT_CODE         0x5A
-#define NLOG              22
+#define NLOG              23
 #define WIN1 ((volatile uint8_t *)0x4000)
 
 static uint16_t free_segs(void) { abi_call(A_STATS); return r_hl(); }
@@ -188,8 +189,9 @@ static void t_log(void) {
     check(lg[19].a == 0x3C && (lg[19].f & 1) && lg[19].b == 0x12 && lg[19].c == 0x34 &&
           lg[19].d == 0x56 && lg[19].e == 0x78 && lg[19].h == 0x9A && lg[19].l == 0xBC,
           "19 RST 20h: back, registers kept");
-    check_eq(rst_src, ((uint16_t)lg[20].h << 8) | lg[20].l, "RST_SRC = the return address");
-    check(lg[21].a == 0xEE && lg[21].f == 0xEE, "ENV_EXIT did not come back");
+    check_eq(rst_src, (uint16_t)&_display_mode_count + 1, "RST_SRC = user trampoline slot + 1");
+    check(!CF(21) && lg[21].a == 9, "21 user trampoline: __display_mode_count == 9");
+    check(lg[22].a == 0xEE && lg[22].f == 0xEE, "ENV_EXIT did not come back");
     check(irq1 != irq0, "interrupts taken in user mode");
     printf("  interrupts in user mode: %u\n", irq1 - irq0);
     group_end();
