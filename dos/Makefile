@@ -43,7 +43,7 @@ GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
 SYS_COMS = \
 $(SYS_DIR)/ENVTEST.COM $(SYS_DIR)/MMUTEST.COM $(SYS_DIR)/MEMTEST.COM \
 $(SYS_DIR)/SEGCOPY.COM $(SYS_DIR)/ENVSYS.COM $(SYS_DIR)/DMAQTEST.COM \
-$(SYS_DIR)/MAPTEST.COM $(SYS_DIR)/MAPTEST2.COM $(SYS_DIR)/SCRTEST.COM $(SYS_DIR)/SCHDTST.COM
+$(SYS_DIR)/MAPTEST.COM $(SYS_DIR)/MAPTEST2.COM $(SYS_DIR)/SCRTEST.COM $(SYS_DIR)/SCHDTST.COM $(SYS_DIR)/MULTITSK.COM
 
 PREBUILT_COMS = \
 test/FILETEST.COM test/HELLO.COM test/MODPLAY.COM test/MSXTEST.COM \
@@ -160,6 +160,18 @@ $(SYS_DIR)/MEMTEST.COM: test/sys/memtest.c test/sys/tlib.h $(ABI) $(MKDBG)
 
 $(SYS_DIR)/DMAQTEST.COM: test/sys/dmaqtest.c $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,dmaqtest.c,DMAQTEST.COM)
+
+$(SYS_DIR)/multitsk_u.bin: test/sys/multitsk_u.asm $(ABI)
+	@mkdir -p $(SYS_DIR)
+	cd test/sys && $(Z80ASM) -b -o../../$(SYS_DIR)/multitsk_u.bin multitsk_u.asm ../../../build/bios_abi.asm
+	@rm -f test/sys/*.o ../build/bios_abi.o
+
+$(SYS_DIR)/MULTITSK.COM: test/sys/multitsk.c test/sys/multitsk_b.asm $(SYS_DIR)/multitsk_u.bin $(ABI) $(MKDBG)
+	@mkdir -p $(SYS_DIR)
+	cp $(SYS_DIR)/multitsk_u.bin test/sys/ && cd test/sys && $(CC) $(COM_CFLAGS) multitsk.c multitsk_b.asm ../../../src/drivers/screen.c ../../../src/drivers/kbd.c ../../../src/drivers/dma.c ../../../src/drivers/display.c ../../../src/drivers/gpu.c ../../../src/drivers/mmu.c ../../../build/bios_abi.asm -o ../../$(SYS_DIR)/MULTITSK.COM -create-app && rm -f multitsk_u.bin
+	@mv -f test/sys/*.c.lis $(SYS_DIR)/ 2>/dev/null || true
+	@$(MKDBG) -o $(SYS_DIR)/MULTITSK.dbg.json $(SYS_DIR)/MULTITSK.map $(SYS_DIR)/multitsk.c.lis
+	@rm -f $(SYS_DIR)/*_CODE.bin $(SYS_DIR)/*.def test/sys/*.def
 
 $(SYS_DIR)/SCHDTST.COM: test/sys/schedtest.c $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,schedtest.c,SCHDTST.COM)

@@ -11,11 +11,12 @@ include "inc/bios/drivers.inc"
 include "inc/bios/errors.inc"
 include "inc/bios/vhook.inc"
 
-EXTERN __mmu_mgr_alloc_seg, ovl_call, OVL_ID_GPU, __timer_lx_vtable, __timer_activate_driver, __timer_install, __timer_set_periodic, __timer_uninstall
+EXTERN __mmu_mgr_alloc_seg, ovl_call, OVL_ID_GPU, OVL_ID_ENV, __timer_lx_vtable, __timer_activate_driver, __timer_install, __timer_set_periodic, __timer_uninstall
+EXTERN env_arm_vectors, env_disarm_vectors, env_table, env_current_id, env_usp, env_isr_usp, get_env_ptr_by_id, env_ctx, env_sys_isr, env_sys_rst, env_isr, env_rst_hook
 
 defc MAXTASK        = 4
 defc T_SIZE         = 32        ; MAXTASK * T_SIZE = 256 bytes (at 0x8000 in sched_seg)
-defc KSTK = 64
+defc KSTK = 128
 defc QUANTUM        = 5         ; timer ticks per quantum
 defc NOBODY         = 0xFF
 
@@ -28,6 +29,9 @@ defc T_EVPEND       = 7         ; db: bitmask of pending events
 defc T_ARG          = 8         ; dw: last event argument
 defc T_GEN          = 10        ; db: task generation ID
 defc T_MAP          = 11        ; 5 bytes: [USER_SLOT, USER_BANK_0..3]
+defc T_ENVID        = 16        ; db: bound environment ID (0 = supervisor task)
+defc T_SCRID        = 17        ; db: bound screen ID (0xFF = none)
+defc T_USP          = 18        ; dw: saved user SP
 
 defc ST_FREE        = 0
 defc ST_READY       = 1
@@ -48,6 +52,7 @@ defc SCHED_CMD_ALLOC_TCB = 0x72
 defc SCHED_CMD_SET_PRIO      = 0x73
 defc SCHED_CMD_START_PREEMPT = 0x74
 defc SCHED_CMD_STOP_PREEMPT  = 0x75
+defc SCHED_CMD_BIND_ENV      = 0x76
 
 ; Layout inside sched_seg (mapped at 0x8000..0xBFFF):
 ;   0x8000..0x80FF : sched_tcb (8 * 32 = 256 B)
@@ -62,7 +67,7 @@ defc SEG_KSTK       = 0x8200
 PUBLIC __sched_vtable, __sched_vtable_end
 PUBLIC __sched_detect, __sched_install, __sched_deinit, __sched_get_info, __sched_command
 PUBLIC __sched_create, __sched_yield, __sched_wait, __sched_send
-PUBLIC sched_need_resched, sched_isr_preempt
+PUBLIC sched_need_resched, sched_isr_preempt, sched_active, sched_cur_ktop
 
 section DRV_VTABLE
 __sched_vtable:
@@ -104,7 +109,6 @@ sched_q_head:       db 0
 sched_q_tail:       db 0
 sched_q_drop:       db 0
 sched_active:       db 0
-sched_kstk:         ds MAXTASK * KSTK
 sched_ev_bits:      db 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80
 
 ; -----------------------------------------------------------------------------
@@ -161,8 +165,14 @@ sched_install_ovl:
     ld (sched_ctx_user), a
     ld a, QUANTUM
     ld (sched_cur_quant), a
-    ld a, 1
+    xor a
     ld (sched_active), a
+    ld hl, SEG_KSTK + KSTK
+    ld (sched_cur_ktop), hl
+    ld hl, 0
+    ld de, 0
+    call __timer_set_periodic
+    call __timer_uninstall
     ld hl, __timer_lx_vtable
     call __timer_activate_driver
     call __timer_install        ; arm timer_lx IRQ line 6
@@ -200,11 +210,13 @@ sched_command_ovl:
     cp SCHED_CMD_ALLOC_TCB
     jr z, @cmd_alloc_tcb
     cp SCHED_CMD_SET_PRIO
-    jr z, @cmd_set_prio
+    jp z, @cmd_set_prio
     cp SCHED_CMD_START_PREEMPT
     jp z, @cmd_start_preempt
     cp SCHED_CMD_STOP_PREEMPT
     jp z, @cmd_stop_preempt
+    cp SCHED_CMD_BIND_ENV
+    jp z, sched_bind_env
     ld a, ERR_NOT_SUPPORTED
     scf
     ret
@@ -238,11 +250,27 @@ sched_command_ovl:
     ld (ix + T_STATE), ST_READY
     push ix
     pop hl
+    push hl
+    ld bc, SEG_TCB
+    or a
+    sbc hl, bc
+    add hl, hl
+    add hl, hl
+    ld bc, SEG_KSTK + KSTK
+    add hl, bc
+    ld (ix + T_KTOP), l
+    ld (ix + T_KTOP + 1), h
+    ld (ix + T_ENVID), 0
+    pop hl
     ld de, (sched_cur)
     ld a, d
     or e
     jr nz, @cat_ok
     ld (sched_cur), hl
+    ld a, (ix + T_KTOP)
+    ld (sched_cur_ktop), a
+    ld a, (ix + T_KTOP + 1)
+    ld (sched_cur_ktop + 1), a
 @cat_ok:
     pop af
     out (MMU_PORT_BANK_2), a
@@ -284,6 +312,8 @@ sched_command_ovl:
     scf
     ret
 @cmd_start_preempt:
+    ld a, 1
+    ld (sched_active), a
     ld h, d
     ld l, e                     ; HL = period_us (e.g. 5000)
     ld de, sched_isr_tick
@@ -291,6 +321,9 @@ sched_command_ovl:
     xor a
     ret
 @cmd_stop_preempt:
+    xor a
+    ld (sched_active), a
+    call env_disarm_vectors
     ld hl, 0
     ld de, 0
     call __timer_set_periodic
@@ -298,6 +331,62 @@ sched_command_ovl:
     ret
 
 section OVL_GPU_P1
+sched_bind_env:
+    ; D = task_id (0..MAXTASK-1), E = env_id, L = scr_id (0xFF = none)
+    ld a, d
+    cp MAXTASK
+    jr nc, @sbe_bad
+    push hl                     ; L = scr_id
+    push de                     ; D = task_id, E = env_id
+    ld a, e
+    call get_env_ptr_by_id      ; IX = env descriptor
+    pop de
+    pop bc                      ; C = scr_id
+    jr c, @sbe_bad
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (sched_seg)
+    out (MMU_PORT_BANK_2), a
+    ; IY = TCB[D] (сохраняем E = env_id до загрузки SEG_TCB)
+    push de
+    ld l, d
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld de, SEG_TCB
+    add hl, de
+    push hl
+    pop iy
+    pop de
+    ld (iy + T_SCRID), c
+    ld (iy + T_ENVID), e
+    ld a, (ix + 6)              ; ENV_OFF_USLOT
+    ld (iy + T_MAP + 0), a
+    ld a, (ix + 7)              ; ENV_OFF_UMAP + 0
+    ld (iy + T_MAP + 1), a
+    ld a, (ix + 8)              ; ENV_OFF_UMAP + 1
+    ld (iy + T_MAP + 2), a
+    ld a, (ix + 9)              ; ENV_OFF_UMAP + 2
+    ld (iy + T_MAP + 3), a
+    ld a, (ix + 10)             ; ENV_OFF_UMAP + 3
+    ld (iy + T_MAP + 4), a
+    ld l, (ix + 4)              ; ENV_OFF_SP
+    ld h, (ix + 5)
+    ld (iy + T_USP), l
+    ld (iy + T_USP + 1), h
+
+    pop af
+    out (MMU_PORT_BANK_2), a
+    xor a
+    ret
+@sbe_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
 sched_create_ovl:
     in a, (MMU_PORT_BANK_2)
     push af
@@ -308,13 +397,23 @@ sched_create_ovl:
     ld bc, SEG_TCB
     or a
     sbc hl, bc                  ; HL = task_idx * 32
-    add hl, hl                  ; HL = task_idx * 64 (32 * 2)
-    ld bc, sched_kstk + KSTK
+    add hl, hl                  ; HL = task_idx * 64
+    add hl, hl                  ; HL = task_idx * 128
+    ld bc, SEG_KSTK + KSTK
     add hl, bc
     ld (ix + T_KTOP), l
     ld (ix + T_KTOP + 1), h
+    ld a, (ix + T_ENVID)
+    or a
+    jr z, @sc_sup_entry
     dec hl
-    ld (hl), d                  ; initial return address = task entry point
+    ld (hl), d
+    dec hl
+    ld (hl), e
+    ld de, sched_user_tramp
+@sc_sup_entry:
+    dec hl
+    ld (hl), d                  ; initial return address
     dec hl
     ld (hl), e
     ld (ix + T_KSP), l
@@ -504,6 +603,12 @@ sched_switch_to:
     add hl, sp
     ld (iy + T_KSP), l
     ld (iy + T_KSP + 1), h
+    ld a, (iy + T_ENVID)
+    or a
+    jr z, @st_no_prev
+    ld hl, (env_isr_usp)
+    ld (iy + T_USP), l
+    ld (iy + T_USP + 1), h
 @st_no_prev:
     ld a, (ix + T_MAP + 0)
     out (PORT_USLOT), a
@@ -521,9 +626,54 @@ sched_switch_to:
     ld (sched_cur_ktop), hl
     ld a, (ix + T_PRIO)
     ld (sched_cur_prio), a
+    ld a, (ix + T_ENVID)
+    ld (env_current_id), a
+    or a
+    jr z, @st_next_sup
+    ld l, (ix + T_USP)
+    ld h, (ix + T_USP + 1)
+    ld (env_isr_usp), hl
+    ld (env_usp), hl
+@st_next_sup:
     ld l, (ix + T_KSP)
     ld h, (ix + T_KSP + 1)
     ld sp, hl
+    ret
+
+sched_user_tramp:
+    pop de
+    push de
+    call env_arm_vectors
+    pop de                      ; DE = entry_point (например 0x0100)
+    ld ix, (sched_cur)
+    ld l, (ix + T_USP)
+    ld h, (ix + T_USP + 1)
+    ld a, (ix + T_ENVID)
+    ld (env_current_id), a
+    in a, (0xED)
+    push af
+    ld a, (ix + T_MAP + 4)      ; user page 3
+    out (0xED), a
+    dec hl
+    ld a, d
+    res 7, h
+    set 6, h
+    ld (hl), a
+    dec hl
+    ld (hl), e
+    set 7, h
+    res 6, h
+    ld (env_isr_usp), hl
+    pop af
+    out (0xED), a
+    ld a, 0x26                  ; SYS_MODE_USER
+    out (0xF0), a
+    out (PORT_INT_OFF), a
+    xor a
+    out (PORT_EXIT), a
+    inc a
+    ld (env_ctx), a
+    ld sp, (env_isr_usp)
     ret
 
 sched_drain_tramp:

@@ -474,7 +474,7 @@ scr_init_ovl:
     or a
     jr nz, @rehook
     ld b, 0x41
-    ld c, 0
+    ld c, OWNER_SYSTEM
     call __mmu_mgr_alloc_seg
     ret c
     ld (scr_buf_seg), a

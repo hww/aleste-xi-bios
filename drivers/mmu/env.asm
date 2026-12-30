@@ -92,7 +92,7 @@ EXTERN __mmu_lock, __mmu_unlock
 EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg, __mmu_seg_range_copy
-EXTERN __dmaq_submit, __dmaq_wait, ovl_call, OVL_ID_VBUF, OVL_ID_ENV
+EXTERN __dmaq_submit, __dmaq_wait, ovl_call, ovl_depth, OVL_ID_VBUF, OVL_ID_ENV, sched_need_resched, sched_isr_preempt, sched_active, sched_cur_ktop
 
 DEPENDS_ON:
     db "MMU", 0
@@ -103,6 +103,8 @@ PUBLIC __env_vtable
 PUBLIC __env_detect, __env_install, __env_get_info, __env_command, __env_uninstall
 PUBLIC __env_syscall, __env_enter_user, __env_create_sys
 PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy, __env_uirq, __env_user_call
+PUBLIC env_table, env_ctx, env_current_id, env_usp, env_isr_usp, get_env_ptr_by_id
+PUBLIC env_arm_vectors, env_disarm_vectors
 
 SECTION DRV_VTABLE
 
@@ -143,7 +145,8 @@ env_sys_rst:        ds 3
 env_rst_slot:       dw 0
 env_rst_b0:         db 0        ; the caller's 0020h-0022h (MMU v4b: RST 20h hook)
 env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN)
-env_isr_sp:         dw 0        ; SP when env_isr came in
+env_isr_sp:         dw 0
+env_vec_armed:      db 0        ; SP when env_isr came in
 env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
 
 if ($ & 1)
@@ -187,6 +190,45 @@ endif
 SECTION DRV_CODE
 
 section DRV_CODE
+env_arm_vectors:
+    ld a, (env_vec_armed)
+    or a
+    ret nz
+    inc a
+    ld (env_vec_armed), a
+    ld a, ENV_GATE % 256
+    out (PORT_GATE_LO), a
+    ld a, ENV_GATE / 256
+    out (PORT_GATE_HI), a
+    ld hl, (0x0039)
+    ld (env_sys_isr), hl
+    ld hl, env_isr
+    ld (0x0039), hl
+    ld hl, (0x0020)
+    ld (env_sys_rst), hl
+    ld a, (0x0022)
+    ld (env_sys_rst + 2), a
+    ld a, 0xC3
+    ld (0x0020), a
+    ld hl, env_rst_hook
+    ld (0x0021), hl
+    ret
+
+env_disarm_vectors:
+    ld a, (env_vec_armed)
+    or a
+    ret z
+    xor a
+    ld (env_vec_armed), a
+    ld hl, (env_sys_isr)
+    ld (0x0039), hl
+    ld hl, (env_sys_rst)
+    ld (0x0020), hl
+    ld a, (env_sys_rst + 2)
+    ld (env_sys_rst + 2), a
+    ld (0x0022), a
+    ret
+
 env_detect_impl:
     ld a, 1
     and a
@@ -517,16 +559,37 @@ env_isr:
     xor a
     ld (env_ctx), a
     pop af
+    push hl
+    ld hl, (env_isr_sp)
+    ld (env_isr_usp), hl
+    pop hl
+    push af
+    ld a, (sched_active)
+    or a
+    jr z, @use_env_istk
+    pop af
+    ld sp, (sched_cur_ktop)
+    jr @istk_ok
+@use_env_istk:
+    pop af
     ld sp, env_istack_top
+@istk_ok:
     out (PORT_INT_ON), a        ; depth 0 (any A)
     push hl
-    ld hl, (env_isr_sp)         ; a nested interrupt may reuse env_isr_sp
+    ld hl, (env_isr_usp)
     ld (env_isr_usp), hl
     ld hl, (__env_uirq)
     inc hl
     ld (__env_uirq), hl
     pop hl
     call env_isr_sys            ; EI + RETI back here
+    ld a, (ovl_depth)
+    or a
+    jr nz, @skip_preempt
+    ld a, (sched_need_resched)
+    or a
+    call nz, sched_isr_preempt
+@skip_preempt:
     push af
     out (PORT_INT_OFF), a       ; masked until the RET
     xor a
