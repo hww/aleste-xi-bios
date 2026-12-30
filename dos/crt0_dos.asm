@@ -5,7 +5,7 @@
 
 
 EXTERN _main
-EXTERN __int_isr
+EXTERN __int_isr, __env_user_call
 
 include "../../inc/hardware/memmap.inc"
 INCLUDE "abi_id.inc"
@@ -16,11 +16,28 @@ SECTION code_crt_start
     jp start
     defm "LXDS"                 ; 0007h: cabecera que comprueba la ROM
     defw ABI_ID                 ; 000Bh: huella de la ABI de la ROM (build.sh)
+
+; -- Заполняем до 0x0030    
+    defs 0x0030 - $
+    jp __env_user_call
+
+; -- Заполняем до 0x0038    
     defs 0x0038 - $
     jp __int_isr                ; IM 1: el despachador de interrupciones de la ROM
+
+; -- Заполняем до 0x0066    
     defs 0x0066 - $
-    retn
+dos_nmi:
+    di
+    halt
+; -- 
 start:
+    ld a, MM_SYS_SEG
+    out (0xEC), a
+    inc a
+    out (0xED), a
+    inc a
+    out (0xEE), a
     ; el BSS no va en el fichero (Makefile): a cero
     EXTERN __bss_compiler_head
     EXTERN __BSS_END_tail
