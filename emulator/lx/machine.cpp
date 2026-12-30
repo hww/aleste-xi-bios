@@ -73,7 +73,7 @@ bool Machine::load_rom520(const std::string& path) {
 }
 
 void Machine::reset() {
-    mmu_control = 0x13; mmu_page_s = 0; mmu_page_u = 0; mmu_clock = 2; prev_super = false;
+    mmu_control = 0x33; mmu_page_s = 0; mmu_page_u = 0; mmu_clock = 2; prev_super = false;
     slot_super = 0xFF; slot_user = 0xFF;
     for (int i = 0; i < 4; i++) bank[i] = bank[4 + i] = (uint8_t)i;   // C00000h
     mmu_gate = 0; last_m1 = 0; int_ack = false;
@@ -127,7 +127,8 @@ uint8_t Machine::mread(uint16_t addr, int m1) {
     // M1 del vector se lee ya con el mapa del supervisor. NMI: el M1 de 0066h,
     // igual. Un salto del usuario a 0038h no es una interrupcion.
     if (m1) {
-        if (!supervisor && (int_ack || ((mmu_control & 0x04) && (addr == 0x0066 || addr == 0x0020)))) {
+        if (!supervisor && (int_ack || ((mmu_control & 0x04) && (addr == 0x0066 ||
+            (addr == 0x0020 && (mmu_control & 0x20)))))) {        // v4c: RST 20h, solo con el bit 5
             if (!int_ack && addr == 0x0020) rst_src = last_m1 + 1;   // v4b: RST 20h, la vuelta
             enter_super();
         } else if (supervisor && addr == 0x0066)

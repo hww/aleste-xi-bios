@@ -184,11 +184,29 @@ rst_ret:
     ld hl, 0x3810
     call __display_mode_info
     call log
-    ; 23: ENV_EXIT 5Ah: does not come back
+    ; 23: MMU v4c: with F0h bit 5 = 0, RST 20h goes to our own 0020h
+    ;     (LD A,B5h / RET) with no entry; RST_SRC keeps the last trap
+    ld hl, 0xB53E
+    ld (0x0020), hl
+    ld a, 0xC9
+    ld (0x0022), a
+    in a, (0xF0)
+    and 0xDF
+    out (0xF0), a
+    xor a
+    rst 0x20
+    ld b, a
+    in a, (0xF0)
+    ld c, a                     ; C = F0h with the trap off
+    or 0x20
+    out (0xF0), a
+    ld a, b
+    call log
+    ; 24: ENV_EXIT 5Ah: does not come back
     ld c, 0x5A
     ld a, 0x31
     call __env_syscall
-    ; 24: if it did
+    ; 25: if it did
     call log
     halt
 

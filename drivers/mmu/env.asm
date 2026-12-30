@@ -23,8 +23,9 @@ defc PORT_SYSCALL           = 0xF2
 defc PORT_INT_OFF           = 0xE8   ; MMU v4b: supervisor INT_OFF (depth + 1)
 defc PORT_INT_ON            = 0xE9   ; MMU v4b: supervisor INT_ON (depth - 1)
 
-defc SYS_MODE_USER          = 0x26  ; bit 5 = 1 (rst20_trap_en for MMU v4c)   ; native, traps, ports unlocked (bits 0 and 3 are read-only)
-                                     ; (the first enter_user turns the traps on: 13h after reset)
+defc SYS_MODE_USER          = 0x26   ; native, traps, RST 20h trap (bit 5, MMU v4c), ports unlocked
+                                     ; (bits 0 and 3 are read-only; the first enter_user turns the
+                                     ; traps on: 33h after reset)
 defc USER_SLOT_ALL_S3       = 0xFF
 ; Mapper v3 (hww, 9-12-2026): the supervisor and the user have a set each
 defc PORT_WIN               = 0xED   ; SUPER_MAPPER_1: the kernel's window onto user memory
@@ -91,7 +92,7 @@ EXTERN __mmu_lock, __mmu_unlock
 EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg, __mmu_seg_range_copy
-EXTERN __dmaq_submit, __dmaq_wait, __sched_vtable_end, ovl_call, OVL_ID_VBUF
+EXTERN __dmaq_submit, __dmaq_wait, ovl_call, OVL_ID_VBUF
 
 DEPENDS_ON:
     db "MMU", 0
@@ -561,7 +562,7 @@ env_rst_hook:
     in a, (MMU_PORT_RST_SRC_HI)
     ld h, a
     dec hl                      ; HL = адрес вызванного RST 20h (слот в VTABLE)
-    ld de, __sched_vtable_end
+    ld de, MM_DRV_KSTACK
     or a
     sbc hl, de
     jp nc, @rst_deny            ; >= конца занятой DRV_VTABLE (включая 0xFF0C undefined_method) -> deny
