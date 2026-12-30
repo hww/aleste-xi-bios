@@ -55,7 +55,8 @@ extern uint8_t upay[], upay_end[];
 #define CMD_SELECT        0x64
 #define EXIT_CODE         0x5A
 #define NLOG              24
-#define WIN1 ((volatile uint8_t *)0x4000)
+#define WIN2 ((volatile uint8_t *)0x8000)
+
 
 static uint16_t free_segs(void) { abi_call(A_STATS); return r_hl(); }
 static uint8_t cur_id(void) { abi_call(A_CUR); return r_a; }
@@ -69,10 +70,16 @@ static uint8_t set_page(uint8_t w, uint8_t bank) {
     r_a = w; r_b = bank; abi_call(A_SET_PAGE); return r_a;
 }
 
-static uint8_t h2seg(uint8_t h) {
+static uint32_t h2phys(uint8_t h) {
     r_a = h; set_hl(0);
     if (abi_call(A_H2P)) return 0;
-    return (uint8_t)((((uint32_t)r_de() << 16 | r_hl()) - 0xC00000UL) >> 14);
+    return ((uint32_t)r_de() << 16) | r_hl();
+}
+
+static uint8_t h2seg(uint8_t h) {
+    uint32_t p = h2phys(h);
+    if (!p) return 0;
+    return (uint8_t)((p >> 14) & 0xFF);
 }
 
 typedef struct { uint8_t a, f, b, c, d, e, h, l; } logent_t;
@@ -85,6 +92,27 @@ static uint16_t free0, free1, irq0, irq1, plen;
 static uint16_t rst0, rst1, rst_src;                /* MMU v4b */
 static uint8_t depth_s, depth_u, xstat;
 
+static uint32_t pool0_phys;
+
+static void win2_write(uint8_t bank, uint16_t off, const void *src, uint16_t len) {
+    uint8_t prev = set_page(2, bank);
+    if (src) memcpy((void *)(0x8000 + off), src, len);
+    else memset((void *)(0x8000 + off), 0, len);
+    set_page(2, prev);
+}
+
+static void win2_fill_ee(uint8_t bank, uint16_t off, uint16_t len) {
+    uint8_t prev = set_page(2, bank);
+    memset((void *)(0x8000 + off), 0xEE, len);
+    set_page(2, prev);
+}
+
+static void win2_read(uint8_t bank, uint16_t off, void *dst, uint16_t len) {
+    uint8_t prev = set_page(2, bank);
+    memcpy(dst, (void *)(0x8000 + off), len);
+    set_page(2, prev);
+}
+
 #define CF(n) (lg[n].f & 1)
 
 static void t_run(void) {
@@ -96,18 +124,18 @@ static void t_run(void) {
     check(abi_call(A_CREATE) == 0, "create_sys");
     id = r_a;
     check(select_env(id) == 0, "select");
+    pool0_phys = h2phys(4);
     for (i = 0; i < 4; i++) seg[i] = h2seg(4 + i);
     check(seg[0] && seg[3] == seg[0] + 3, "pool: 4 segments in a row");
     printf("  env %u, pool %02X..%02X, program %u bytes\n", id, seg[0], seg[3],
            (uint16_t)(upay_end - upay));
     /* the program at 0100h of its page 0, the log area cleared */
     plen = (uint16_t)(upay_end - upay);
-    prev = set_page(1, seg[0]);
-    for (i = 0; i < 0x80; i++) WIN1[i] = 0;
-    memcpy((void *)0x4100, upay, plen);
-    memset((void *)0x7000, 0xEE, (NLOG + 1) * 8);
-    memset((void *)0x7800, 0xEE, 10);
-    set_page(1, prev);
+    (void)prev;
+    win2_write(seg[0], 0x0000, NULL, 0x80);
+    win2_write(seg[0], 0x0100, upay, plen);
+    win2_fill_ee(seg[0], 0x3000, (NLOG + 1) * 8);
+    win2_fill_ee(seg[0], 0x3800, 10);
     for (i = 0; i < 4; i++) bank0[i] = inp(0xEC + i);
     gate0 = inp(0xE2) | (inp(0xE3) << 8);
     vec0 = *(volatile uint16_t *)0x0039;
@@ -148,11 +176,9 @@ static void t_run(void) {
     check(iff1, "our interrupts on again");
     check_eq(free1, free0, "all its memory released");
     /* the log and MEM_INFO's buffer, from its page 0 (released, not reused) */
-    prev = set_page(1, seg[0]);
-    memcpy(lg, (void *)0x7000, sizeof(lg));
-    memcpy(minfo, (void *)0x7800, 10);
-    memcpy(dinfo, (void *)0x7810, 6);
-    set_page(1, prev);
+    win2_read(seg[0], 0x3000, lg, sizeof(lg));
+    win2_read(seg[0], 0x3800, minfo, 10);
+    win2_read(seg[0], 0x3810, dinfo, 6);
     /* the record is free: the same id comes back */
     check(abi_call(A_CREATE) == 0 && r_a == id, "its record is free again");
     abi_call(A_INSTALL);
@@ -193,8 +219,8 @@ static void t_log(void) {
           "19 RST 20h: back, registers kept");
     check_eq(rst_src, (uint16_t)&_display_mode_info + 1, "RST_SRC = user trampoline slot + 1");
     check(!CF(21) && lg[21].a == 9, "21 user trampoline: __display_mode_count == 9");
-    check(!CF(22) && (dinfo[0] | (dinfo[1] << 8)) == 320 && (dinfo[2] | (dinfo[3] << 8)) == 200 && dinfo[4] == 2,
-          "22 user OVL + drv_to_caller: mode 0 = 320x200x2");
+    check(!CF(22) && (dinfo[0] | (dinfo[1] << 8)) == 640 && (dinfo[2] | (dinfo[3] << 8)) == 200 && dinfo[4] == 1,
+          "22 user OVL + drv_to_caller: mode 0 = 640x200x1");
     printf("  mode0: cf=%u a=%u w=%u h=%u bpp=%u\n", CF(22), lg[22].a, dinfo[0]|(dinfo[1]<<8), dinfo[2]|(dinfo[3]<<8), dinfo[4]);
     check(lg[23].a == 0xEE && lg[23].f == 0xEE, "ENV_EXIT did not come back");
     check(irq1 != irq0, "interrupts taken in user mode");

@@ -32,7 +32,8 @@ defc PORT_UBANK0            = 0xFC   ; USER_MAPPER_0..3
 defc PORT_GATE_LO           = 0xE2   ; MMU v4a (v3: E8h-E9h)
 defc PORT_GATE_HI           = 0xE3
 defc ENV_GATE               = 0xFFFB
-defc ENV_USER_STACK_TOP     = 0x4000 ; top of pinned Window 0 (0x0000..0x3FFF), isolated from Window 3 trampoline
+defc ENV_USER_ENTRY_TRAMP   = 0xFF40 ; dw 0xFF42; ld sp,hl; ex de,hl; jp (hl)
+defc ENV_USER_STACK_TOP     = 0xFA80 ; below 1KB user trampoline (0xFAC0) + 64B guard in Page 3
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
 defc MAX_ENVS               = 8
@@ -100,7 +101,7 @@ DEPENDS_ON:
 PUBLIC __env_vtable
 PUBLIC __env_detect, __env_install, __env_get_info, __env_command, __env_uninstall
 PUBLIC __env_syscall, __env_enter_user, __env_create_sys
-PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy, __env_uirq
+PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy, __env_uirq, __env_user_call
 
 SECTION DRV_VTABLE
 
@@ -116,6 +117,7 @@ __env_create_sys:     VHOOK_DIRECT env_create_sys_impl  ; +21 create_sys
 __env_handle_to_phys: VHOOK_DIRECT env_h2p_impl         ; +24 handle_to_phys
 __env_cur_id:         VHOOK_DIRECT env_cur_id_impl      ; +27 cur_id
 __env_seg_copy:       VHOOK_DIRECT env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
+__env_user_call:      VHOOK_DIRECT env_user_call_impl   ; +33 user_call (RST 30h)
 __env_vtable_end:
 
 ; -----------------------------------------------------------------------------
@@ -266,7 +268,7 @@ env_command_ovl:
     ld a, ERR_INVALID_PARAM
     scf
     ret
-
+section DRV_CODE
 env_cur_id_impl:
     ld a, (env_current_id)
     and a
@@ -341,6 +343,51 @@ env_syscall_impl:
 ; (env_isr passes the interrupts to the handler that was there: under
 ; LX-DOS, __dos_isr_gate, which must be in page 3). Both come back on exit.
 ; -------------------------------------------------------------------
+; -------------------------------------------------------------------
+; RST 30h (__env_user_call): запуск пользовательской функции из супервизора.
+; Вход:  A = env_id (0 = текущая выбранная среда)
+;        HL = точка входа (entry_point)
+;        DE = пользовательский SP (0 = из дескриптора среды ENV_OFF_SP)
+;        C = доп. флаги политики (0 = оставить текущие)
+; Выход: A = exit code, CF = 0 (или CF = 1, A = ERR_*)
+; -------------------------------------------------------------------
+section code_compiler
+env_user_call_impl:
+    or a
+    jr z, @uc_cur
+    ld (env_current_id), a
+@uc_cur:
+    push hl                     ; сохранить entry_point
+    push de                     ; сохранить custom SP
+    push bc                     ; сохранить policy flags
+    call get_cur_env_ptr        ; IX = env
+    pop bc
+    pop de
+    jr c, @uc_bad
+    ld a, c
+    or a
+    jr z, @uc_nopol
+    ld (ix + ENV_OFF_POLICY), a
+@uc_nopol:
+    ld a, d
+    or e
+    jr z, @uc_nosp
+    ld (ix + ENV_OFF_SP), e
+    ld (ix + ENV_OFF_SP + 1), d
+@uc_nosp:
+    pop hl                      ; HL = entry_point
+    jp env_enter_user_impl
+@uc_bad:
+    pop hl
+    ret
+section DRV_CODE
+
+env_user_entry_tramp:
+    dw env_user_entry_tramp + 2 ; адрес кода трамплина для RET
+    ld sp, hl                   ; ставим стек пользователя из HL
+    ex de, hl                   ; точка входа из DE -> HL
+    jp (hl)                     ; прыжок в User-код
+
 env_enter_user_impl:
     push ix
     push iy
@@ -360,27 +407,10 @@ env_enter_user_impl:
     ld (ix + ENV_OFF_PSP), l
     ld (ix + ENV_OFF_PSP + 1), h
     ld (ix + ENV_OFF_STATE), ENV_STATE_RUNNING
-    ; its memory, through the window: the gate's OUT (F2h),A and the entry
-    ; point on its stack (the RET below jumps there)
+    ; User trampoline at 0xFF40 (prepared by create_sys):
+    ; RET pops 0xFF42, which executes: LD SP, HL / EX DE, HL / JP (HL)
     in a, (PORT_WIN)
     ld (env_sv_bank), a
-    ld hl, ENV_GATE
-    ld a, 0xD3
-    call poke_user
-    inc hl
-    ld a, 0xF2
-    call poke_user
-    ld l, (ix + ENV_OFF_SP)
-    ld h, (ix + ENV_OFF_SP + 1)
-    dec hl
-    ld a, d
-    call poke_user
-    dec hl
-    ld a, e
-    call poke_user
-    ld (env_usp), hl
-    ld a, (env_sv_bank)
-    out (PORT_WIN), a
     ; GATE and the interrupt vector, saved for the way back
     in a, (PORT_GATE_LO)
     ld (ix + ENV_OFF_PGATE), a
@@ -402,11 +432,11 @@ env_enter_user_impl:
     ld (0x0020), a
     ld hl, env_rst_hook
     ld (0x0021), hl
-    call apply_cur_env_hw_map   ; the user's set
-    out (PORT_INT_OFF), a       ; masked until the RET (which takes it off)
-    ld sp, (env_usp)
-    xor a
-    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
+    ld l, (ix + ENV_OFF_SP)
+    ld h, (ix + ENV_OFF_SP + 1)
+    call apply_cur_env_hw_map   ; the user's set (keeps DE, HL)
+    ;FIX out (PORT_INT_OFF), a       ; masked until the RET (which takes it off)
+    ld sp, env_user_entry_tramp ; -> 0xFF42: LD SP, HL / EX DE, HL / JP (HL)
     ld a, SYS_MODE_USER         ; default 0x26 (bit 5 = 1 for MMU v4c)
     bit 2, (ix + ENV_OFF_POLICY) ; ENV_POL_LOCK_PORTS?
     jr z, @eu_nop_lock
@@ -419,9 +449,9 @@ env_enter_user_impl:
     out (PORT_SYS_MODE), a
     ld a, 1
     ld (env_ctx), a
-    bit 2, (ix + ENV_OFF_IFF)
-    jr z, @eu_go
-    ei
+    out (PORT_INT_OFF), a       ; sup_depth++ so RET (-1) never underflows to NMI!
+    xor a
+    out (PORT_EXIT), a          ; arm the exit (bit 3 = 0) strictly right before RET!
 @eu_go:
     ret                         ; -> user mode, at the entry point
 @eu_err:
@@ -591,7 +621,7 @@ env_rst_hook:
     ld hl, (env_rst_slot)
     xor a
     ld (env_ctx), a             ; в ядре (для ISR)
-    out (PORT_INT_ON), a        ; depth 0: прерывания как у пользователя
+    ;out (PORT_INT_ON), a       ; keep masked while BANK_0 is ROM
     pop af
     pop de
     pop hl
@@ -603,25 +633,36 @@ env_rst_hook:
     pop af
     push ix
     push iy
+    ld c, a
+    in a, (PORT_WIN)
+    ld b, a
+    push bc
     ld a, 1
     ld (drv_origin), a          ; ORIGIN_USER на время вызова из 1 КБ трамплина
+    ld a, c
     ld ix, (env_rst_slot)
     call @rst_call_ix
     push af
     xor a
     ld (drv_origin), a          ; восстанавливаем ORIGIN_SUPERVISOR
     pop af
+    pop bc
+    ld c, a
+    ld a, b
+    out (PORT_WIN), a
+    ld a, c
     pop iy
     pop ix
     push af
     ld a, (env_rst_b0)
     out (MMU_PORT_BANK_0), a    ; восстанавливаем Окно 0
-    out (PORT_INT_OFF), a       ; маскируем до RET
+    ;out (PORT_INT_OFF), a      ; already masked
     xor a
     out (PORT_EXIT), a          ; взводим выход из супервизора (bit 3 = 0)
     inc a
     ld (env_ctx), a
     pop af
+@rst_ret_u:
     ld sp, (env_usp)
     ret                         ; -> возврат в User-режим после CALL __drv_fn
 
@@ -637,8 +678,7 @@ env_rst_hook:
     xor a
     out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
     pop af
-    ld sp, (env_usp)
-    ret                         ; -> user mode, after the RST (no-op для ENVSYS)
+    jr @rst_ret_u
 
 @rst_deny:
     pop af
@@ -649,8 +689,7 @@ env_rst_hook:
     out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)
     ld a, ERR_NOT_SUPPORTED
     scf                         ; CF = 1, A = ERR_NOT_SUPPORTED
-    ld sp, (env_usp)
-    ret
+    jr @rst_ret_u
 
 
 
@@ -1486,12 +1525,12 @@ env_create_sys_impl:
     add hl, hl
     add hl, hl
     add hl, hl
-    ld a, l
-    add a, env_htabs % 256
-    ld (ix + ENV_OFF_HTAB), a
-    ld a, h
-    adc a, env_htabs / 256
-    ld (ix + ENV_OFF_HTAB + 1), a
+    push de
+    ld de, env_htabs
+    add hl, de
+    pop de
+    ld (ix + ENV_OFF_HTAB), l
+    ld (ix + ENV_OFF_HTAB + 1), h
     ld (ix + ENV_OFF_STATE), ENV_STATE_READY
     ld a, (env_current_id)
     ld (ix + ENV_OFF_PARENT), a
@@ -1536,7 +1575,11 @@ env_create_sys_impl:
     ld (ix + ENV_OFF_HMAP + 1), 5
     ld (ix + ENV_OFF_HMAP + 2), 6
     ld (ix + ENV_OFF_HMAP + 3), 7      ; mapper v3: all 64 KB are its own
-    ; Прошиваем 1 КБ пользовательский трамплин (0xFBA0..0xFF3F) в странице 3 (D)
+    ; Прошиваем 1 КБ пользовательский трамплин, трамплин входа и шлюз (0xFFFB) в странице 3 (Slot 3, D + 3)
+    in a, (MMU_PORT_SUPER_SLOT)
+    push af
+    ld a, 0xFF
+    out (MMU_PORT_SUPER_SLOT), a
     in a, (MMU_PORT_BANK_1)
     push af
     ld a, d
@@ -1548,16 +1591,29 @@ env_create_sys_impl:
     inc hl
     ld (hl), 0xC9               ; +1: RET обратно в User-код
     inc hl
-    xor a
-    ld (hl), a                  ; +2: 0
+    ld (hl), 0                  ; +2: 0
     inc hl
-    ld (hl), a                  ; +3: 0
+    ld (hl), 0                  ; +3: 0
     inc hl
-    ld (hl), a                  ; +4: 0 (итого ровно 5 байт!)
+    ld (hl), 0                  ; +4: 0 (итого ровно 5 байт!)
     inc hl
     djnz @utr_loop
+    ; Копируем 5-байтный трамплин входа (env_user_entry_tramp) из Page 3 ядра в Page 3 пользователя (Окно 1)
+    ld hl, env_user_entry_tramp
+    ld d, h
+    ld e, l
+    res 7, d                    ; 0xC000..0xFFFF -> 0x4000..0x7FFF (Окно 1)
+    ld bc, 5
+    ldir
+    ; Шлюз системных вызовов на 0xFFFB (в Окне 1 = 0x7FFB): OUT (F2h), A
+    ld hl, 0x7FFB
+    ld (hl), 0xD3
+    inc hl
+    ld (hl), 0xF2
     pop af
     out (MMU_PORT_BANK_1), a
+    pop af
+    out (MMU_PORT_SUPER_SLOT), a
     pop bc
     ld a, c
     and a
@@ -1780,17 +1836,13 @@ htab_write_entry:
     ret
 
 htab_clear_entry:
-    push hl
-    call htab_get_entry_ptr
-    jr c, @err
-    ld (hl), 0
-    inc hl
-    ld (hl), 0
-    pop hl
-    and a
-    ret
-@err:
-    pop hl
+    push de
+    push bc
+    ld e, 0
+    ld c, e
+    call htab_write_entry
+    pop bc
+    pop de
     ret
 
 htab_find_free_1:
