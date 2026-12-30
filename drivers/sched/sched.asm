@@ -11,7 +11,7 @@ include "inc/bios/drivers.inc"
 include "inc/bios/errors.inc"
 include "inc/bios/vhook.inc"
 
-EXTERN __mmu_mgr_alloc_seg, ovl_call, OVL_ID_GPU, __timer_lx_vtable, __timer_activate_driver, __timer_install, __timer_set_periodic, __int_install, __int_activate_driver, __int_lx_vtable
+EXTERN __mmu_mgr_alloc_seg, ovl_call, OVL_ID_GPU, __timer_lx_vtable, __timer_activate_driver, __timer_install, __timer_set_periodic, __timer_uninstall
 
 defc MAXTASK        = 4
 defc T_SIZE         = 32        ; MAXTASK * T_SIZE = 256 bytes (at 0x8000 in sched_seg)
@@ -163,9 +163,6 @@ sched_install_ovl:
     ld (sched_cur_quant), a
     ld a, 1
     ld (sched_active), a
-    ld hl, __int_lx_vtable
-    call __int_activate_driver
-    call __int_install          ; install PIC & hook __int_lx_dispatch
     ld hl, __timer_lx_vtable
     call __timer_activate_driver
     call __timer_install        ; arm timer_lx IRQ line 6
@@ -185,6 +182,7 @@ sched_install_ovl:
 sched_deinit_ovl:
     xor a
     ld (sched_active), a
+    call __timer_uninstall
     ret
 
 sched_get_info_ovl:

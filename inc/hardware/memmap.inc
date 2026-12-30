@@ -67,5 +67,5 @@ defc MM_ROM_CODE      = 0xC00200
 defc MM_DRV_CODE      = 0xC0CA40
 defc MM_DRV_DATA      = 0xC0EF50
 defc MM_DRV_VTABLE    = 0xC0FAC0
-defc MM_DRV_KSTACK    = 0xC0FF40
+defc MM_DRV_KSTACK    = 0xC0FF41
 defc MM_DRV_GATE      = 0xC0FFFD

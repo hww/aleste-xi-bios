@@ -208,6 +208,7 @@ int main(void) {
     call_sched_cmd_hl(SCHED_CMD_STOP_PREEMPT, 0, 0);
     check(preempt_hits > 0, "timer IRQ preempted spinning task 1 without explicit yield");
 
+    call_sched_cmd_hl(SCHED_CMD_STOP_PREEMPT, 0, 0);
     r = call_sched_install();
     check(r == 0, "sched_install() clean teardown");
 
