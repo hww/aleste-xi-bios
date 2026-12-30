@@ -1,6 +1,7 @@
 EXTERN _main
 EXTERN __int_isr      ; despachador del driver de interrupciones (drivers/int)
 EXTERN ovl_call       ; диспетчер оверлеев супервизора (RST 28h)
+EXTERN __env_user_call ; вызов пользовательского окружения (RST 30h)
 SECTION code_crt_start
 ; aleste.asm
 ; z80asm синтаксис
@@ -19,8 +20,8 @@ SECTION code_crt_start
 ; Заполняем до 0x0030
     defs 0x0030 - $
 
-; RST 30h: системный шлюз супервизора перед RST 38h
-    ret
+; RST 30h: вызов пользовательской функции из супервизора
+    jp __env_user_call
 
 ; Заполняем до 0x0038
     defs 0x0038 - $
@@ -32,7 +33,8 @@ SECTION code_crt_start
     defs 0x0066 - $
 
 ; NMI (0x0066)
-    retn
+    di
+    halt
 
 ; Заполняем до 0x0100
     defs 0x100 - $
