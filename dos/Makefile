@@ -2,12 +2,12 @@
 # LX-DOS (LXDOS.SYS), System Tests, Demos & Floppy Disk Images (.DSK)
 # ==============================================================================
 
-Z88DK_PATH ?= /home/valery/z88dk
+Z88DK_PATH ?= /usr/local/share/z88dk
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
 
 CC     = zcc
-Z80ASM = $(Z88DK_PATH)/bin/z80asm
+Z80ASM = z80asm
 
 ROOT_DIR   = ..
 BUILD_DIR  = $(ROOT_DIR)/build
@@ -20,6 +20,7 @@ GPU_DIR    = $(DOS_DIR)/test/gpu
 MAG_DIR    = $(DOS_DIR)/test/mag
 
 MKDOS  = $(ROOT_DIR)/tools/mkdos
+MKDBG  = $(ROOT_DIR)/tools/mkdbg
 MKDISK = $(ROOT_DIR)/tools/msxdisk/make_msxdisk
 
 ABI    = $(BUILD_DIR)/bios_abi.asm
@@ -76,34 +77,38 @@ test/mag/songs/TECHNO1.STM
 
 all: dos
 
-dos: $(OUTPUT_DIR)/LXDOS.SYS
-disk: tests demo p3de $(OUTPUT_DIR)/LXDOS.DSK
+dos: $(OUTPUT_DIR)/LXDOS.SYS $(DOS_DIR)/lxdos.dbg.json
+disk: tests demo p3de $(OUTPUT_DIR)/LXDOS.DSK $(DOS_DIR)/lxdos.dbg.json
 songs: $(MAG_DIR)/MAG.COM $(OUTPUT_DIR)/MAGSONGS.DSK
 
-	$(MKDISK): $(ROOT_DIR)/tools/msxdisk/msxdisk.c \
+$(MKDBG):
+	$(MAKE) -C $(ROOT_DIR)/tools mkdbg
+
+$(MKDISK): $(ROOT_DIR)/tools/msxdisk/msxdisk.c \
 		   $(ROOT_DIR)/tools/msxdisk/manifest.c \
 		   $(ROOT_DIR)/tools/msxdisk/main.c
 	$(MAKE) -C $(ROOT_DIR)/tools/msxdisk
 
 DOS_OBJS = $(addprefix $(DOS_DIR)/,$(notdir $(DOS_C:.c=.o)) $(notdir $(SHARED_C:.c=.o)))
 
-$(DOS): $(DOS_DEPS)
+$(DOS): $(DOS_DEPS) $(MKDBG)
 	$(MAKE) -C $(ROOT_DIR)/tools mkdos
 	mkdir -p $(DOS_DIR)
 	rm -f $(DOS_DIR)/*.o $(DOS_DIR)/*.c.lis $(DOS_DIR)/lxdos* $(DOS_DIR)/LXDOS.SYS
 	cp $(DOS_ASM) $(ABI_ID) $(DOS_DIR)/
 	for f in $(DOS_C); do \
-	$(CC) +z80 -vn -SO3 -DLXDOS_MINIMAL --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(BUILD_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
-done
+		$(CC) +z80 -vn -SO3 -DLXDOS_MINIMAL --list --c-code-in-asm -Cs--fverbose-asm -c -I$(ROOT_DIR)/include -I$(BUILD_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$${f%.c}.o $$f || exit 1; \
+	done
 	for f in $(addprefix $(ROOT_DIR)/,$(SHARED_C)); do \
-b=$$(basename $$f .c); \
-	$(CC) +z80 -vn -SO3 -DLXDOS_MINIMAL --list --c-code-in-asm -c -I$(ROOT_DIR)/include -I$(BUILD_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
-done
+		b=$$(basename $$f .c); \
+		$(CC) +z80 -vn -SO3 -DLXDOS_MINIMAL --list --c-code-in-asm -Cs--fverbose-asm -c -I$(ROOT_DIR)/include -I$(BUILD_DIR)/include -I$(ROOT_DIR) -clib=sdcc_iy -DFAT_WRITE -o $(DOS_DIR)/$$b.o $$f || exit 1; \
+	done
 	mv -f *.c.lis $(DOS_DIR)/ 2>/dev/null || true
 	mv -f $(ROOT_DIR)/src/*.c.lis $(ROOT_DIR)/src/drivers/*.c.lis $(DOS_DIR)/ 2>/dev/null || true
-	cd $(DOS_DIR) && $(CC) +z80 -vn --no-crt -m -s -clib=sdcc_iy -o lxdos \
-$(DOS_ASM) ../bios_abi.asm $(notdir $(DOS_OBJS))
+	cd $(DOS_DIR) && $(CC) +z80 -vn --no-crt --list -m -s -clib=sdcc_iy -o lxdos \
+		$(DOS_ASM) ../bios_abi.asm $(notdir $(DOS_OBJS))
 	$(MKDOS) $(DOS_DIR)/lxdos $@
+	$(MKDBG) -o $(DOS_DIR)/lxdos.dbg.json $(DOS_DIR)/lxdos.map $(DOS_DIR)
 
 $(OUTPUT_DIR)/LXDOS.SYS: $(DOS)
 	mkdir -p $(OUTPUT_DIR)
@@ -116,16 +121,17 @@ tests: $(SYS_COMS)
 $(MAG_DIR)/MAG.COM:
 	$(MAKE) -C test/mag OUT_DIR=../../../build/dos/test/mag
 
-COM_CFLAGS = +cpm -compiler=sdcc -m -SO3 --list --c-code-in-asm -I../../../include -I../../../build/include -I../../../build
+COM_CFLAGS = +cpm -compiler=sdcc -m -SO3 --list --c-code-in-asm -Cs--fverbose-asm -I../../../include -I../../../build/include -I../../../build
 
 define BUILD_SYS_COM
 	@mkdir -p $(SYS_DIR)
 	cd test/sys && $(CC) $(COM_CFLAGS) $(1) ../../../build/bios_abi.asm -o ../../$(SYS_DIR)/$(2) -create-app
 	@mv -f test/sys/*.c.lis $(SYS_DIR)/ 2>/dev/null || true
+	@$(MKDBG) -o $(SYS_DIR)/$(basename $(2)).dbg.json $(SYS_DIR)/$(basename $(2)).map $(SYS_DIR)
 	@rm -f $(SYS_DIR)/*_CODE.bin $(SYS_DIR)/*.def test/sys/*.def
 endef
 
-$(SYS_DIR)/SEGCOPY.COM: test/sys/segcopy.c test/sys/tlib.h $(ABI)
+$(SYS_DIR)/SEGCOPY.COM: test/sys/segcopy.c test/sys/tlib.h $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,segcopy.c,SEGCOPY.COM)
 
 $(SYS_DIR)/envsys_u.bin: test/sys/envsys_u.asm $(ABI)
@@ -133,26 +139,30 @@ $(SYS_DIR)/envsys_u.bin: test/sys/envsys_u.asm $(ABI)
 	cd test/sys && $(Z80ASM) -b -o../../$(SYS_DIR)/envsys_u.bin envsys_u.asm ../../../build/bios_abi.asm
 	@rm -f test/sys/*.o ../build/bios_abi.o
 
-$(SYS_DIR)/ENVSYS.COM: test/sys/envsys.c test/sys/envsys_b.asm $(SYS_DIR)/envsys_u.bin test/sys/tlib.h $(ABI)
+$(SYS_DIR)/ENVSYS.COM: test/sys/envsys.c test/sys/envsys_b.asm $(SYS_DIR)/envsys_u.bin test/sys/tlib.h $(ABI) $(MKDBG)
 	@mkdir -p $(SYS_DIR)
 	cp $(SYS_DIR)/envsys_u.bin test/sys/ && cd test/sys && $(CC) $(COM_CFLAGS) envsys.c envsys_b.asm ../../../build/bios_abi.asm -o ../../$(SYS_DIR)/ENVSYS.COM -create-app && rm -f envsys_u.bin
 	@mv -f test/sys/*.c.lis $(SYS_DIR)/ 2>/dev/null || true
+	@$(MKDBG) -o $(SYS_DIR)/ENVSYS.dbg.json $(SYS_DIR)/ENVSYS.map $(SYS_DIR)/envsys.c.lis
 	@rm -f $(SYS_DIR)/*_CODE.bin $(SYS_DIR)/*.def test/sys/*.def
 
-$(SYS_DIR)/SCRTEST.COM: test/sys/scrtest.c $(ABI)
+$(SYS_DIR)/SCRTEST.COM: test/sys/scrtest.c $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,scrtest.c ../../../src/drivers/screen.c ../../../src/drivers/kbd.c ../../../src/drivers/dma.c ../../../src/drivers/display.c ../../../src/drivers/gpu.c ../../../src/drivers/font.c ../../../src/drivers/mmu.c,SCRTEST.COM)
 
-$(SYS_DIR)/ENVTEST.COM: test/sys/envtest.c test/sys/tlib.h $(ABI)
+$(SYS_DIR)/ENVTEST.COM: test/sys/envtest.c test/sys/tlib.h $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,envtest.c,ENVTEST.COM)
 
-$(SYS_DIR)/MMUTEST.COM: test/sys/mmutest.c test/sys/tlib.h $(ABI)
+$(SYS_DIR)/MMUTEST.COM: test/sys/mmutest.c test/sys/tlib.h $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,mmutest.c,MMUTEST.COM)
 
-$(SYS_DIR)/MEMTEST.COM: test/sys/memtest.c test/sys/tlib.h $(ABI)
+$(SYS_DIR)/MEMTEST.COM: test/sys/memtest.c test/sys/tlib.h $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,memtest.c,MEMTEST.COM)
 
-$(SYS_DIR)/DMAQTEST.COM: test/sys/dmaqtest.c $(ABI)
+$(SYS_DIR)/DMAQTEST.COM: test/sys/dmaqtest.c $(ABI) $(MKDBG)
 	$(call BUILD_SYS_COM,dmaqtest.c,DMAQTEST.COM)
+
+$(SYS_DIR)/SCHDTST.COM: test/sys/schedtest.c $(ABI) $(MKDBG)
+	$(call BUILD_SYS_COM,schedtest.c,SCHDTST.COM)
 
 $(SYS_DIR)/MAPTEST.COM: test/sys/maptest.asm
 	@mkdir -p $(SYS_DIR)
@@ -185,6 +195,12 @@ $(OUTPUT_DIR)/MAGSONGS.DSK: $(DISK_B_FILES) $(MKDISK)
 	cp $(DISK_B_FILES) $(BUILD_DIR)/songs/
 	$(MKDISK) $(BUILD_DIR)/songs -o $@
 
+$(DOS_DIR)/lxdos.dbg.json: $(DOS) $(MKDBG)
+	$(MKDBG) -o $@ $(DOS_DIR)/lxdos.map $(DOS_DIR)
+
+$(SYS_DIR)/%.dbg.json: $(SYS_DIR)/%.COM $(MKDBG)
+	@if [ -f $(@:.dbg.json=.map) ]; then $(MKDBG) -o $@ $(@:.dbg.json=.map) $(SYS_DIR); fi
+
 clean:
 	rm -rf $(DOS_DIR) $(BUILD_DIR)/disk $(BUILD_DIR)/songs
 	rm -f $(OUTPUT_DIR)/LXDOS.SYS $(OUTPUT_DIR)/LXDOS.DSK $(OUTPUT_DIR)/MAGSONGS.DSK
@@ -192,6 +208,3 @@ clean:
 	$(MAKE) -C test/gpu clean OUT_DIR=../../../build/dos/test/gpu
 	$(MAKE) -C test/mag clean OUT_DIR=../../../build/dos/test/mag
 	$(MAKE) -C p3de clean OUT_DIR=../../build/dos/p3de
-
-$(SYS_DIR)/SCHDTST.COM: test/sys/schedtest.c $(ABI)
-	$(call BUILD_SYS_COM,schedtest.c,SCHDTST.COM)

@@ -33,6 +33,7 @@
 namespace lx {
 
 class Debugger {
+    friend class GdbServer;
 public:
     explicit Debugger(Machine& m);
     ~Debugger();

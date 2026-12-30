@@ -37,12 +37,14 @@ $(OUT_DIR)/GPUDEMO.COM: $(C_SRCS) $(C_HDRS) $(ALL_PK_H) $(ABI)
 	@mkdir -p $(OUT_DIR)
 	$(CC) $(CFLAGS) $(C_SRCS) $(ABI) -o $@ -create-app
 	@mv -f *.c.lis $(OUT_DIR)/ 2>/dev/null || true
+	@../../tools/mkdbg -o $(basename $@).dbg.json $(basename $@).map $(OUT_DIR)	
 	@rm -f $(OUT_DIR)/*_CODE.bin $(OUT_DIR)/*.def *.def
 
 $(OUT_DIR)/GPUDEMO2.COM: $(C_SRCS) $(C_HDRS) $(ALL_PK_H) $(ABI)
 	@mkdir -p $(OUT_DIR)
 	$(CC) $(CFLAGS) -DGPUDEMO2 $(C_SRCS) $(ABI) -o $@ -create-app
 	@mv -f *.c.lis $(OUT_DIR)/ 2>/dev/null || true
+	@../../tools/mkdbg -o $(basename $@).dbg.json $(basename $@).map $(OUT_DIR)
 	@rm -f $(OUT_DIR)/*_CODE.bin $(OUT_DIR)/*.def *.def
 
 clean:

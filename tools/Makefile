@@ -10,8 +10,11 @@ DAP_STAMP   = .dap-installed
 
 all: $(TOOLS) msxdisk/make_msxdisk $(DAP_STAMP)
 
+aleste-dap: aleste-dap.c ../deps/z80ex/z80ex_dasm.c
+	$(CC) $(CFLAGS) -I../deps/z80ex -I../deps/z80ex/include $^ -o $@
+
 %: %.c
-	$(CC) $(CFLAGS) $< -o $@
+	$(CC) $(CFLAGS) -I../deps/z80ex -I../deps/z80ex/include $^ -o $@
 
 msxdisk/make_msxdisk: $(wildcard msxdisk/*.c msxdisk/*.h msxdisk/Makefile)
 	$(MAKE) -C msxdisk

@@ -21,7 +21,7 @@
 # A recipe that fails never leaves a half-written target behind.
 .DELETE_ON_ERROR:
 
-Z88DK_PATH ?= /home/valery/z88dk
+Z88DK_PATH ?= /usr/local/share/z88dk
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 export ZCCCFG ?= $(Z88DK_PATH)/lib/config
 
@@ -107,23 +107,13 @@ rom: $(OUTPUT_DIR)/LX.ROM
 dos: $(ABI) $(ABI_ID)
 	$(MAKE) -C dos dos
 
-DBG_MAPS = $(BUILD_DIR)/aleste.map $(BUILD_DIR)/dos/lxdos.map \
-           $(BUILD_DIR)/dos/test/sys/SCRTEST.map \
-           $(BUILD_DIR)/dos/p3de/P3LINES.map \
-           $(BUILD_DIR)/dos/p3de/P3GAME.map
-
-$(BUILD_DIR)/dbg.json: $(DBG_MAPS)
+$(BUILD_DIR)/aleste.dbg.json: $(BUILD_DIR)/aleste.map
 	$(MAKE) -C tools mkdbg
-	./tools/mkdbg -o $@ \
-		--mod $(BUILD_DIR)/aleste.map $(BUILD_DIR) 0x000000 \
-		--mod $(BUILD_DIR)/dos/lxdos.map $(BUILD_DIR)/dos 0xF00000 \
-		--mod $(BUILD_DIR)/dos/test/sys/SCRTEST.map $(BUILD_DIR)/dos/test/sys/scrtest.c.lis 0xF40000 \
-		--mod $(BUILD_DIR)/dos/p3de/P3LINES.map $(BUILD_DIR)/dos/p3de/p3lines.c.lis 0xF40000 \
-		--mod $(BUILD_DIR)/dos/p3de/P3GAME.map $(BUILD_DIR)/dos/p3de/p3game.c.lis 0xF40000
+	./tools/mkdbg -o $@ $< $(BUILD_DIR) -r
 
-disk: rom $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H)
+disk: rom $(ABI) $(ABI_ID) $(GPU_ASM_BIN) $(GPU_BOOT_HEX) $(GPU_VEC_H) $(BUILD_DIR)/aleste.dbg.json
 	$(MAKE) -C dos disk
-	$(MAKE) $(BUILD_DIR)/dbg.json
+
 
 songs:
 	$(MAKE) -C dos songs
@@ -190,6 +180,8 @@ $(ROM): $(OBJS)
 	$(MAKE) -C inc OUT_DIR=../$(BUILD_DIR)/inc
 	$(CC) +z80 -vn --no-crt -m -clib=sdcc_iy -o $(BUILD) $(OBJS)
 	./tools/mkrom $(BUILD) $(ROM) $(ABI) $(ABI_ID)
+	./tools/mkdbg -o $(BUILD_DIR)/aleste.dbg.json $(BUILD_DIR)/aleste.map $(BUILD_DIR) -r
+
 
 # ------------------------------------------------------------------------------
 

@@ -24,7 +24,7 @@ public:
     GdbServer(Machine& m, Debugger& d) : m(m), dbg(d) {}
     ~GdbServer();
     bool listen(int port);
-    void poll();                                // sin bloquear: conexiones y paquetes
+    bool poll();                                // sin bloquear: conexiones y paquetes
     bool connected() const { return client >= 0; }
     bool kill_requested() const { return killed; }
 private:
@@ -36,6 +36,7 @@ private:
     void handle(const std::string& pkt);
     void send(const std::string& data);
     void stop_reply(int sig);
+    void step_range(uint32_t start24, uint32_t end24, bool step_over);
     std::string read_regs();
     uint16_t reg(int n);
     void set_reg(int n, uint16_t v);

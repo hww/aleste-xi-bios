@@ -1,3 +1,4 @@
+#include "z80ex_dasm.h"
 // gdbserver.cpp - Servidor GDB RSP de alestelx (ver gdbserver.h)
 // Shaeon (Carlos Palmero), para aleste-xi-bios (hww).
 #include "gdbserver.h"
@@ -122,22 +123,84 @@ std::string GdbServer::read_regs() {
 }
 
 uint8_t GdbServer::read_mem(uint32_t a) {
-    if (a < 0x10000) return m.peek((uint16_t)a);
-    a -= 0x10000;
     return a < MEM_SIZE ? m.mem[a] : 0xFF;
 }
 
 void GdbServer::write_mem(uint32_t a, uint8_t v) {
-    if (a < 0x10000) { uint32_t p = m.cpu_phys((uint16_t)a); if (p < 0xFF0000) m.mem[p] = v; return; }
-    a -= 0x10000;
-    if (a < MEM_SIZE) m.mem[a] = v;
+    if (a < MEM_SIZE && a < 0xFF0000) m.mem[a] = v;
 }
 
-void GdbServer::poll() {
-    if (server < 0) return;
+static bool is_z80_call_or_rst(uint8_t op, uint8_t op2, int& inst_len) {
+    inst_len = 1;
+    if (op == 0xCD) { inst_len = 3; return true; }          // CALL nn
+    if ((op & 0xC7) == 0xC4) { inst_len = 3; return true; } // CALL cc, nn
+    if ((op & 0xC7) == 0xC7) { inst_len = 1; return true; } // RST p
+    if (op == 0xED && (op2 == 0xB0 || op2 == 0xB8 || op2 == 0xB1 || op2 == 0xB9 ||
+                       op2 == 0xB2 || op2 == 0xBA || op2 == 0xB3 || op2 == 0xBB)) {
+        inst_len = 2; // LDIR / LDDR / CPIR / CPDR / INIR / INDR / OTIR / OTDR
+        return true;
+    }
+    return false;
+}
+
+void GdbServer::step_range(uint32_t start24, uint32_t end24, bool step_over) {
+    int iff1 = z80ex_get_reg(m.cpu, regIFF1);
+    const int max_steps = 200000;
+
+    for (int i = 0; i < max_steps; i++) {
+        uint16_t pc = (uint16_t)z80ex_get_reg(m.cpu, regPC);
+        uint32_t phys = m.cpu_phys(pc);
+
+        if (i > 0 && (phys < start24 || phys >= end24)) {
+            break;
+        }
+
+        uint8_t op = m.peek(pc);
+        uint8_t op2 = m.peek((uint16_t)(pc + 1));
+
+        if (step_over) {
+            int ilen = 1;
+            if (is_z80_call_or_rst(op, op2, ilen)) {
+                uint16_t ret_pc = (uint16_t)(pc + ilen);
+                uint32_t ret_phys = m.cpu_phys(ret_pc);
+                for (int j = 0; j < 500000; j++) {
+                    uint16_t cur_pc = (uint16_t)z80ex_get_reg(m.cpu, regPC);
+                    if (j > 0 && cur_pc == ret_pc && m.cpu_phys(cur_pc) == ret_phys) {
+                        break;
+                    }
+                    dbg.step_quiet();
+                    uint16_t next_pc = (uint16_t)z80ex_get_reg(m.cpu, regPC);
+                    if (next_pc != ret_pc && !dbg.check(next_pc)) {
+                        // check() returns true if breakpoint hit and sets pause=true
+                    } else if (next_pc != ret_pc) {
+                        return;
+                    }
+                }
+                continue;
+            }
+        }
+
+        // Mask interrupts during single-instruction C-line stepping unless EI/DI
+        int cur_iff1 = z80ex_get_reg(m.cpu, regIFF1);
+        if (cur_iff1 && op != 0xF3 && op != 0xFB) z80ex_set_reg(m.cpu, regIFF1, 0);
+        dbg.step_quiet();
+        if (cur_iff1 && op != 0xF3 && op != 0xFB) z80ex_set_reg(m.cpu, regIFF1, cur_iff1);
+
+        uint16_t next_pc = (uint16_t)z80ex_get_reg(m.cpu, regPC);
+        if (i > 0 && dbg.check(next_pc)) {
+            return;
+        }
+    }
+    (void)iff1;
+}
+
+
+bool GdbServer::poll() {
+    if (server < 0) return false;
+    bool did_work = false;
     if (client < 0) {
         long long c = (long long)accept((int)server, nullptr, nullptr);
-        if (c < 0) return;
+        if (c < 0) return false;
         client = c;
         sock_nonblock(client);
         int one = 1;
@@ -145,26 +208,26 @@ void GdbServer::poll() {
         in.clear(); running = false; no_ack = false;
         dbg.set_paused(true);
         printf("GDB: connected\n");
+        did_work = true;
     }
     char buf[4096];
     for (;;) {
         int n = (int)recv((int)client, buf, sizeof(buf), 0);
-        if (n > 0) { in.append(buf, n); continue; }
-        if (n == 0) {                                           // se ha ido
+        if (n > 0) { in.append(buf, n); did_work = true; continue; }
+        if (n == 0) {
             printf("GDB: disconnected\n");
             sock_close(client); client = -1; running = false;
             dbg.set_paused(false);
-            return;
+            return true;
         }
-        break;                                                  // nada mas por ahora
+        break;
     }
-    // Ctrl-C: parar
     size_t p;
     while ((p = in.find('\x03')) != std::string::npos && (in.find('$') == std::string::npos || p < in.find('$'))) {
         in.erase(p, 1);
+        did_work = true;
         if (running) { dbg.set_paused(true); running = false; stop_reply(2); }
     }
-    // paquetes completos $...#cs
     for (;;) {
         size_t s = in.find('$');
         if (s == std::string::npos) { in.clear(); break; }
@@ -174,9 +237,10 @@ void GdbServer::poll() {
         in.erase(0, e + 3);
         if (!no_ack) ::send((int)client, "+", 1, 0);
         handle(pkt);
+        did_work = true;
     }
-    // parada por un punto de ruptura mientras corria
-    if (running && dbg.paused()) { running = false; stop_reply(5); }
+    if (running && dbg.paused()) { running = false; stop_reply(5); did_work = true; }
+    return did_work;
 }
 
 void GdbServer::handle(const std::string& p) {
@@ -257,6 +321,17 @@ void GdbServer::handle(const std::string& p) {
         if (p.rfind("vCont;c", 0) == 0 || p.rfind("vCont;C", 0) == 0) { dbg.set_paused(false); running = true; return; }
         if (p.rfind("vCont;s", 0) == 0 || p.rfind("vCont;S", 0) == 0) { dbg.step_quiet(); stop_reply(5); return; }
         if (p.rfind("vCont;t", 0) == 0) { dbg.set_paused(true); running = false; stop_reply(2); return; }
+        if (p.rfind("vStepRange:", 0) == 0) {
+            uint32_t start24 = 0, end24 = 0;
+            int over = 0;
+            if (sscanf(p.c_str() + 11, "%x,%x,%d", &start24, &end24, &over) >= 2) {
+                step_range(start24, end24, over != 0);
+                stop_reply(5);
+            } else {
+                send("E01");
+            }
+            return;
+        }
         if (p.rfind("vKill", 0) == 0) { send("OK"); killed = true; return; }
         send(""); return;
     case 'q':
@@ -280,6 +355,31 @@ void GdbServer::handle(const std::string& p) {
         if (p.rfind("qRcmd,", 0) == 0) {                         // monitor <orden del depurador>
             std::string cmd;
             for (size_t i = 6; i + 1 < p.size(); i += 2) cmd += (char)(hexv(p[i]) << 4 | hexv(p[i + 1]));
+            if (cmd.rfind("hist", 0) == 0) {
+                int n = cmd.size() > 5 ? atoi(cmd.c_str() + 5) : 32;
+                if (n <= 0) n = 32;
+                if (n > 128) n = 128;
+                n = std::min(n, dbg.hist_n);
+                std::string out_txt, hex_out;
+                for (int i = dbg.hist_n - n; i < dbg.hist_n; i++) {
+                    char line[128], dis[64];
+                    int t1 = 0, t2 = 0, idx = i & (Debugger::HIST_N - 1);
+                    uint16_t hpc = dbg.hist_pc[idx];
+                    uint32_t hph = dbg.hist_ph[idx];
+                    struct { Machine* m; uint16_t pc; uint32_t ph; } pr{&m, hpc, hph};
+                    auto rd = [](Z80EX_WORD a, void* ud) -> Z80EX_BYTE {
+                        auto* p = (decltype(pr)*)ud;
+                        uint32_t addr = p->ph + (uint16_t)(a - p->pc);
+                        return addr < MEM_SIZE ? p->m->mem[addr] : 0xFF;
+                    };
+                    z80ex_dasm(dis, sizeof(dis), 0, &t1, &t2, rd, hpc, &pr);
+                    snprintf(line, sizeof(line), "%04X [p:%06X] %-20s SP=%04X\n", hpc, hph, dis, dbg.hist_sp[idx]);
+                    out_txt += line;
+                }
+                for (unsigned char ch : out_txt) hex_out += hex8(ch);
+                send(hex_out.empty() ? "OK" : hex_out);
+                return;
+            }
             printf("GDB monitor: %s\n", cmd.c_str());
             dbg.run_command(cmd);
             fflush(stdout);

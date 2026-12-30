@@ -54,8 +54,11 @@ void Debugger::continue_run() {
 
 bool Debugger::check(uint16_t pc) {
     if (pause) return true;
-    int hi = hist_n & (HIST_N - 1);
-    hist_pc[hi] = pc; hist_sp[hi] = (uint16_t)z80ex_get_reg(m.cpu, regSP); hist_ph[hi] = m.cpu_phys(pc); hist_n++;
+    uint32_t ph = m.cpu_phys(pc);
+    if (hist_n == 0 || hist_ph[(hist_n - 1) & (HIST_N - 1)] != ph) {
+        int hi = hist_n & (HIST_N - 1);
+        hist_pc[hi] = pc; hist_sp[hi] = (uint16_t)z80ex_get_reg(m.cpu, regSP); hist_ph[hi] = ph; hist_n++;
+    }
     if (resuming) { resuming = false; if (pc == resume_pc) return false; }
     bool hit = false;
     if (temp_bp >= 0 && pc == temp_bp) { temp_bp = -1; hit = true; }

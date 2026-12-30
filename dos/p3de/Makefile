@@ -1,7 +1,3 @@
-Z88DK_PATH ?= /home/valery/z88dk
-export PATH   := $(Z88DK_PATH)/bin:$(PATH)
-export ZCCCFG ?= $(Z88DK_PATH)/lib/config
-
 CC         = zcc
 HOST_CC   ?= cc
 OUT_DIR   ?= ../../build/dos/p3de
@@ -48,6 +44,7 @@ define BUILD_P3_COM
 	@mkdir -p $(OUT_DIR)
 	$(CC) $(CFLAGS) $(1) $(DRV_SRCS) $(BIOS_ABI) -o $(2) -create-app
 	@mv -f *.c.lis $(OUT_DIR)/ 2>/dev/null || true
+	@../../tools/mkdbg -o $(basename $(2)).dbg.json $(basename $(2)).map $(OUT_DIR)
 	@rm -f $(OUT_DIR)/*_CODE.bin $(OUT_DIR)/*.def *.def
 endef
 

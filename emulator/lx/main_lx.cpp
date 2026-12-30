@@ -1,53 +1,55 @@
-// main_lx.cpp - alestelx: emulador del Aleste LX (modo nativo)
-// Shaeon (Carlos Palmero), para aleste-xi-bios (hww).
+// main_lx.cpp - alestelx: Aleste LX emulator (native mode)
+// Shaeon (Carlos Palmero), for aleste-xi-bios (hww).
 //
-//   alestelx [opciones] boot.rom
-//     -a imagen        disco en la unidad A (720 KB, MSX-DOS)
-//     -b imagen        disco en la unidad B
-//     --keyboard us|es teclado de EE. UU. (por defecto) o espanol, como la
-//                      opcion Keyboard del OSD (--es = --keyboard es)
-//     --scale N        ventana de 320N x 240N (3 por defecto)
-//     --cmos fichero   RAM del reloj (configuracion del SETUP del 520EX);
-//                      por defecto aleste.cmo junto a boot.rom
-//     --tape fichero   cinta CDT / TZX (modo 520EX/CPC)
-//     --rom520 fichero la ROM del 520EX (AL512.BIN) si boot.rom no la trae;
-//                      sin la opcion, se usa un AL512.BIN junto a boot.rom
-//     --cpc-mouse      ratones de CPC (Kempston, SYMBiFACE II, Multiplay)
-//     --amx-mouse      raton AMX por el joystick
-//     --boot amstrad   al pasar al 520EX (orden 520EX), SHIFT pulsado 2,5 s:
-//                      el SETUP arranca en modo AMSTRAD (BASIC del CPC)
-//   Depurador (consola en la terminal, ver debugger.h):
-//     --debug          arranca parado y con la consola
-//     --sym fichero    simbolos de un mapa de z88dk (se puede repetir)
-//     --break dir      punto de ruptura (direccion, simbolo o p:fisica)
-//     --gdb puerto     servidor del protocolo remoto de GDB (gdb-multiarch,
-//                      DeZog): arranca parado hasta que GDB siga
-//   Sin ventana (pruebas, como el banco de pruebas del core):
-//     --headless --ms N          corre N ms de la maquina y sale
-//     --type MS:texto            teclea texto a los MS ms ('|' Enter, '~' Esc;
-//                                \t Tab, \b retroceso, \x Supr, \u \d \l \r flechas,
-//                                \h Inicio, \e Fin, \C Ctrl+C, \\ barra)
-//     --shot fichero.ppm         pantalla al final
-//     --pcm fichero              audio (estereo, 16 bits, 48 kHz)
-//     --save-a fichero           imagen del disco A al final
-//     --cmd MS:orden             orden del depurador a los MS ms (r, t 50, d C000 ...)
-//     --mouse MS:dx,dy,botones   mueve el raton (dy hacia arriba; botones 1 izq., 2 der., 4 central)
-// Disquetes: arrastrar un .dsk a la ventana lo pone en la unidad A (con
-// Mayus, en la B); Ctrl+F1 / Ctrl+F2 abren el dialogo de ficheros para la A /
-// la B; Ctrl+Mayus+F1 / F2 expulsan. Lo que la maquina escribe se guarda en el
-// fichero de la imagen al cambiarla, al expulsarla, al salir y cada pocos
-// segundos.
-// Cinta (modo 520EX/CPC): --tape, arrastrar un .cdt/.tzx o Ctrl+F3; Ctrl+F4
-// rebobina, Ctrl+Mayus+F3 la quita. Suena con el motor encendido.
-// Raton: un clic en la ventana (o Ctrl+F5) lo captura para la maquina; Ctrl+F5
-// lo suelta. --cpc-mouse (Kempston, SYMBiFACE II, Multiplay) y --amx-mouse,
-// como las opciones del OSD; el raton serie del 520EX siempre esta.
-// Mandos: el primero va a la fila 9 de la matriz (joystick del 520EX/CPC):
-// cruceta o stick izquierdo, A/Cruz fuego 1 y B/Circulo fuego 2.
-// Teclas en la ventana: las del PC van a la maquina (tambien a la matriz del
-// 520EX/CPC, para los juegos); F12 reset, Mayus+F12 cambia el teclado (se
-// aplica en el siguiente reset, como la opcion del OSD), F11 pantalla
-// completa, Pausa o Bloq Despl para y sigue (depurador).
+//   alestelx [options] boot.rom
+//     -a image        disk in drive A (720 KB, MSX-DOS)
+//     -b image        disk in drive B
+//     --keyboard us|es US (default) or Spanish keyboard, like the
+//                      Keyboard option in the OSD (--es = --keyboard es)
+//     --scale N        window of 320N x 240N (3 by default)
+//     --cmos file      clock RAM (520EX SETUP configuration);
+//                      default: aleste.cmo next to boot.rom
+//     --tape file      CDT / TZX tape (520EX/CPC mode)
+//     --rom520 file    the 520EX ROM (AL512.BIN) if boot.rom does not
+//                      include it; without the option, an AL512.BIN next
+//                      to boot.rom is used
+//     --cpc-mouse      CPC mice (Kempston, SYMBiFACE II, Multiplay)
+//     --amx-mouse      AMX mouse via the joystick
+//     --boot amstrad   when switching to 520EX (520EX command), SHIFT held
+//                      2.5 s: SETUP starts in AMSTRAD mode (CPC BASIC)
+//   Debugger (console in the terminal, see debugger.h):
+//     --debug          start paused with the console
+//     --sym file       symbols from a z88dk map file (repeatable)
+//     --break addr     breakpoint (address, symbol or p:physical)
+//     --gdb port       GDB remote protocol server (gdb-multiarch,
+//                      DeZog): starts paused until GDB continues
+//   Headless (tests, like the core test bench):
+//     --headless --ms N          run the machine for N ms and exit
+//     --type MS:text              type text at MS ms ('|' Enter, '~' Esc;
+//                                 \t Tab, \b Backspace, \x Del, \u \d \l \r arrows,
+//                                 \h Home, \e End, \C Ctrl+C, \\ backslash)
+//     --shot file.ppm             screenshot at the end
+//     --pcm file                  audio (stereo, 16-bit, 48 kHz)
+//     --save-a file               image of drive A at the end
+//     --cmd MS:command            debugger command at MS ms (r, t 50, d C000 ...)
+//     --mouse MS:dx,dy,buttons    move the mouse (dy up; buttons 1 left, 2 right, 4 middle)
+// Disks: drag a .dsk onto the window to insert it into drive A (with
+// Shift, into drive B); Ctrl+F1 / Ctrl+F2 open the file dialog for A /
+// B; Ctrl+Shift+F1 / F2 eject. What the machine writes is saved to the
+// image file on change, on eject, on exit and every few seconds.
+// Tape (520EX/CPC mode): --tape, drag a .cdt/.tzx or Ctrl+F3; Ctrl+F4
+// rewinds, Ctrl+Shift+F3 ejects it. It plays with the motor on.
+// Mouse: a click in the window (or Ctrl+F5) captures it for the machine;
+// Ctrl+F5 releases it. --cpc-mouse (Kempston, SYMBiFACE II, Multiplay) and
+// --amx-mouse, like the OSD options; the 520EX serial mouse is always
+// present.
+// Gamepads: the first one goes to matrix row 9 (520EX/CPC joystick):
+// D-pad or left stick, A/Cross fire 1 and B/Circle fire 2.
+// Keys in the window: PC keys go to the machine (also to the 520EX/CPC
+// matrix, for games); F12 reset, Shift+F12 switch keyboard (applied at
+// the next reset, like the OSD option), F11 fullscreen, Pause or
+// Scroll Lock pause/resume (debugger).
+
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include <cstdio>
@@ -64,6 +66,66 @@
 #include <windows.h>
 #include <commdlg.h>
 #endif
+
+static void print_help() {
+    printf(
+        "alestelx - Aleste LX emulator (native mode)\n"
+        "Usage: alestelx [options] boot.rom\n"
+        "\n"
+        "  -a image           disk in drive A (720 KB, MSX-DOS)\n"
+        "  -b image           disk in drive B\n"
+        "  --keyboard us|es   US (default) or Spanish keyboard\n"
+        "  --es               same as --keyboard es\n"
+        "  --scale N          window of 320N x 240N (default 3)\n"
+        "  --cmos file        clock RAM (520EX SETUP configuration);\n"
+        "                     default: aleste.cmo next to boot.rom\n"
+        "  --tape file        CDT / TZX tape (520EX/CPC mode)\n"
+        "  --rom520 file      520EX ROM (AL512.BIN) if boot.rom does not\n"
+        "                     include it; otherwise AL512.BIN next to boot.rom\n"
+        "  --cpc-mouse        CPC mice (Kempston, SYMBiFACE II, Multiplay)\n"
+        "  --amx-mouse        AMX mouse via joystick\n"
+        "  --boot amstrad     on switching to 520EX (520EX command), SHIFT held\n"
+        "                     2.5 s: SETUP starts in AMSTRAD mode (CPC BASIC)\n"
+        "\n"
+        "Debugger (terminal console, see debugger.h):\n"
+        "  --debug            start paused with the console\n"
+        "  --sym file         symbols from a z88dk map file (repeatable)\n"
+        "  --break addr       breakpoint (address, symbol or p:physical)\n"
+        "  --gdb port         GDB remote protocol server (gdb-multiarch,\n"
+        "                     DeZog): starts paused until GDB continues\n"
+        "\n"
+        "Headless (tests, like the core test bench):\n"
+        "  --headless         no window\n"
+        "  --ms N             run the machine for N ms and exit\n"
+        "  --type MS:text      type text at MS ms ('|' Enter, '~' Esc;\n"
+        "                     \\t Tab, \\b Backspace, \\x Del, \\u \\d \\l \\r arrows,\n"
+        "                     \\h Home, \\e End, \\C Ctrl+C, \\\\ backslash)\n"
+        "  --shot file.ppm    screenshot at the end\n"
+        "  --pcm file         audio (stereo, 16-bit, 48 kHz)\n"
+        "  --save-a file      image of drive A at the end\n"
+        "  --cmd MS:command   debugger command at MS ms (r, t 50, d C000 ...)\n"
+        "  --mouse MS:dx,dy,buttons  move the mouse (dy up; buttons 1 left,\n"
+        "                     2 right, 4 middle)\n"
+        "\n"
+        "Disks: drag a .dsk onto the window to insert it into drive A (with\n"
+        "Shift, drive B); Ctrl+F1 / Ctrl+F2 open the file dialog for A / B;\n"
+        "Ctrl+Shift+F1 / F2 eject. What the machine writes is saved to the\n"
+        "image file on change, on eject, on exit and every few seconds.\n"
+        "Tape (520EX/CPC mode): --tape, drag a .cdt/.tzx or Ctrl+F3; Ctrl+F4\n"
+        "rewinds, Ctrl+Shift+F3 ejects. It plays with the motor on.\n"
+        "Mouse: a click in the window (or Ctrl+F5) captures it for the machine;\n"
+        "Ctrl+F5 releases it. --cpc-mouse (Kempston, SYMBiFACE II, Multiplay)\n"
+        "and --amx-mouse, as in the OSD options; the 520EX serial mouse is\n"
+        "always present.\n"
+        "Gamepads: the first one goes to matrix row 9 (520EX/CPC joystick):\n"
+        "D-pad or left stick, A/Cross fire 1 and B/Circle fire 2.\n"
+        "Keys in the window: PC keys go to the machine (also to the 520EX/CPC\n"
+        "matrix, for games); F12 reset, Shift+F12 switch keyboard (applied at\n"
+        "the next reset, like the OSD option), F11 fullscreen, Pause or\n"
+        "Scroll Lock pause/resume (debugger).\n"
+        "  -h, --help         show this help and exit\n"
+    );
+}
 
 // ---- Elegir una imagen de disco: el dialogo del sistema (Windows) o zenity
 // (Linux, si esta instalado). Devuelve "" si se cancela.
@@ -280,6 +342,7 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "-a") dska = next();
+        else if (a == "-h" || a == "--help") { print_help(); return 0; }
         else if (a == "-b") dskb = next();
         else if (a == "--es") es = true;
         else if (a == "--keyboard") { std::string k = next(); es = (k == "es" || k == "ES"); }
@@ -377,8 +440,19 @@ int main(int argc, char** argv) {
     if (headless && gdb_port) {
         // sin ventana con GDB: corre mientras GDB no la pare, hasta que la mate
         while (!gdb.kill_requested()) {
+            // Poll GDB server; while paused, drain all incoming GDB commands immediately
+            // without waiting 16.6ms VSync per packet.
             gdb.poll();
-            if (dbg.paused()) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); continue; }
+            if (dbg.paused()) {
+                uint32_t spin_start = SDL_GetTicks();
+                while (dbg.paused() && (SDL_GetTicks() - spin_start) < 15) {
+                    if (!gdb.poll()) {
+                        SDL_Delay(1);
+                    }
+                    if (gdb.kill_requested()) break;
+                }
+            }
+
             if (!m.run_frame()) break;
             m.audio().clear();
         }
@@ -601,7 +675,19 @@ POINT pt; RECT rc; HWND hwnd = GetActiveWindow(); if (hwnd && GetCursorPos(&pt) 
         }
         m.joy = read_joystick(gc, js);
         if (console) dbg.poll();
-        if (gdb_port) { gdb.poll(); if (gdb.kill_requested()) break; }
+        if (gdb_port) {
+            gdb.poll();
+            if (dbg.paused()) {
+                uint32_t spin_start = SDL_GetTicks();
+                while (dbg.paused() && (SDL_GetTicks() - spin_start) < 15) {
+                    if (!gdb.poll()) {
+                        SDL_Delay(1);
+                    }
+                    if (gdb.kill_requested()) break;
+                }
+            }
+            if (gdb.kill_requested()) break;
+        }
         if (dbg.quit_requested()) break;
 
         SDL_DisplayMode dm{};
