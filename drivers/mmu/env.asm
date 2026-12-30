@@ -92,7 +92,7 @@ EXTERN __mmu_lock, __mmu_unlock
 EXTERN mmu_active_tag
 EXTERN __mmu_mgr_command, __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 EXTERN __mmu_mgr_retain_seg, __mmu_mgr_release_seg, __mmu_seg_range_copy
-EXTERN __dmaq_submit, __dmaq_wait, ovl_call, OVL_ID_VBUF
+EXTERN __dmaq_submit, __dmaq_wait, ovl_call, OVL_ID_VBUF, OVL_ID_ENV
 
 DEPENDS_ON:
     db "MMU", 0
@@ -108,13 +108,13 @@ SECTION DRV_VTABLE
 
 __env_vtable:
 __env_detect:         VHOOK_DIRECT env_detect_impl      ; +0  detect
-__env_install:        VHOOK_OVL OVL_ID_VBUF, 0, env_install_ovl   ; +3  install
-__env_get_info:       VHOOK_OVL OVL_ID_VBUF, 0, env_get_info_ovl  ; +6  get_info
-__env_command:        VHOOK_OVL OVL_ID_VBUF, 0, env_command_ovl   ; +9  command
-__env_uninstall:      VHOOK_OVL OVL_ID_VBUF, 0, env_uninstall_ovl ; +12 uninstall
+__env_install:        VHOOK_OVL OVL_ID_ENV, 0, env_install_ovl   ; +3  install
+__env_get_info:       VHOOK_OVL OVL_ID_ENV, 0, env_get_info_ovl  ; +6  get_info
+__env_command:        VHOOK_OVL OVL_ID_ENV, 0, env_command_ovl   ; +9  command
+__env_uninstall:      VHOOK_OVL OVL_ID_ENV, 0, env_uninstall_ovl ; +12 uninstall
 __env_syscall:        VHOOK_DIRECT env_syscall_impl     ; +15 syscall F2h
 __env_enter_user:     VHOOK_DIRECT env_enter_user_impl  ; +18 enter_user
-__env_create_sys:     VHOOK_DIRECT env_create_sys_impl  ; +21 create_sys
+__env_create_sys:     VHOOK_OVL OVL_ID_ENV, 0, env_create_sys_impl  ; +21 create_sys
 __env_handle_to_phys: VHOOK_DIRECT env_h2p_impl         ; +24 handle_to_phys
 __env_cur_id:         VHOOK_DIRECT env_cur_id_impl      ; +27 cur_id
 __env_seg_copy:       VHOOK_DIRECT env_seg_copy_impl    ; +30 HL -> descriptor with handles (kernel memory)
@@ -192,7 +192,7 @@ env_detect_impl:
     and a
     ret
 
-section OVL_VBUF_P1
+section OVL_ENV_P1
 env_install_ovl:
     push hl
     push de
@@ -219,13 +219,13 @@ env_install_ovl:
     xor a
     ret
 
-section OVL_VBUF_P1
+section OVL_ENV_P1
 env_uninstall_ovl:
     xor a
     ld (env_current_id), a
     ret
 
-section OVL_VBUF_P1
+section OVL_ENV_P1
 env_get_info_ovl:
     ld hl, env_info_block
     xor a
@@ -994,27 +994,9 @@ api_seg_free:
     ret
 
 api_seg_query:
-    call htab_read_entry
-    ret c
-    ld a, e
-    call __mmu_sbank_of
-    inc a
-    ld b, a
-    ld a, c
-    and HFLAG_VALID
-    ld c, a
-    ld d, 0
-    bit 6, c
-    jr nz, @pool
-    bit 5, c
-    jr z, @ok
-@pool:
-    ld d, 1
-    bit 4, c
-    jr z, @ok
-    ld d, 2
-@ok:
-    xor a
+    call ovl_call
+    db OVL_ID_ENV, 0
+    dw api_seg_query_ovl
     ret
 
 api_put_page:
@@ -1146,50 +1128,9 @@ self_page:
     ret
 
 api_block_alloc:
-    cp 2
-    jr nc, @bad
-    ld d, a
-    call htab_find_free_block4
-    ret c
-    ld e, a
-    ld a, (env_current_id)
-    ld c, a
-    call __mmu_mgr_alloc_block
-    ret c
-    push bc
-    ld h, a
-    ld l, e
-    ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | 0x03
-    ld a, d
-    or a
-    jr z, @wh
-    set 4, c
-@wh:
-    ld a, l
-    ld e, h
-    call htab_write_entry
-    ld c, HFLAG_OWNED | HFLAG_POOL_PART | 0x03
-    ld a, d
-    or a
-    jr z, @wt
-    set 4, c
-@wt:
-    ld b, 3
-@tl:
-    inc l
-    inc h
-    ld a, l
-    ld e, h
-    call htab_write_entry
-    djnz @tl
-    pop bc
-    ld a, l
-    sub 3
-    and a
-    ret
-@bad:
-    ld a, ERR_INVALID_PARAM
-    scf
+    call ovl_call
+    db OVL_ID_ENV, 0
+    dw api_block_alloc_ovl
     ret
 
 if ENV_ENABLE_PLANNED ;; ------------------------------------------------------
@@ -1387,75 +1328,9 @@ endif ;; ------------------------------------------------------------
 ; (IX), so this works on the receiver's table without touching the current
 ; environment.
 api_env_share:
-    ld d, b
-    call htab_read_entry
-    ret c
-    push de
-    ld a, d
-    call get_env_ptr_by_id      ; IX = receiver (clobbers DE, HL)
-    pop de
-    ret c
-    ld a, (ix + ENV_OFF_STATE)
-    or a                        ; ENV_STATE_FREE
-    jr z, @inv
-
-    ; C = флаги исходной записи, E = сегмент
-    bit 6, c                         ; HFLAG_POOL_HEAD?
-    jr z, @share_1
-
-    ; --- блок: 4 выровненные записи + retain на все 4 сегмента ---
-    push bc
-    push de
-    call htab_find_free_block4
-    pop de
-    pop bc
-    jr c, @fail
-    ld b, a                          ; B = h (кратно 4)
-    ld d, 4
-@share_blk:
-    ld a, c
-    and (~HFLAG_OWNED) & 0xFF
-    or HFLAG_SHARED
-    ld c, a
-    ld a, b
-    call htab_write_entry
-    ld a, e
-    call __mmu_mgr_retain_seg
-    inc b
-    inc e
-    dec d
-    jr nz, @share_blk
-    jr @share_ok
-
-@share_1:
-    push bc
-    push de
-    call htab_find_free_1
-    pop de
-    pop bc
-    jr c, @fail
-    ld b, a
-    ld a, c
-    and (~HFLAG_OWNED) & 0xFF
-    or HFLAG_SHARED
-    ld c, a
-    ld a, b
-    call htab_write_entry
-    ld a, e
-    call __mmu_mgr_retain_seg
-
-@share_ok:
-    ld a, b
-    and a
-    ret
-
-@fail:
-    ld a, ERR_NO_HANDLE
-    scf
-    ret
-@inv:
-    ld a, ERR_INVALID_PARAM
-    scf
+    call ovl_call
+    db OVL_ID_ENV, 0
+    dw api_env_share_ovl
     ret
 
 ; ENV_EXIT: C = exit code. Frees the environment's handles and its record
@@ -1481,156 +1356,6 @@ api_env_exit:
     ld (ix + ENV_OFF_STATE), ENV_STATE_FREE
     ld a, (ix + ENV_OFF_EXIT)
     jp env_return_to_parent
-
-env_create_sys_impl:
-    push bc
-    push de
-    push hl
-    push ix
-    ld ix, env_table
-    ld b, 0
-@fe:
-    ld a, (ix + ENV_OFF_STATE)
-    cp ENV_STATE_FREE
-    jr z, @fnd
-    ld de, ENV_DESC_SIZE
-    add ix, de
-    inc b
-    ld a, b
-    cp MAX_ENVS
-    jr c, @fe
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    ld a, ERR_NO_MEMORY
-    scf
-    ret
-@fnd:
-    ld a, b
-    add a, ENV_ID_BASE
-    ld c, a
-    push bc
-    push ix
-    ld b, 0
-    call __mmu_mgr_alloc_block
-    pop ix
-    pop bc
-    jp c, @afail
-    ld d, a
-    ld l, b                     ; its handle table: env_htabs + index * 64
-    ld h, 0
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    push de
-    ld de, env_htabs
-    add hl, de
-    pop de
-    ld (ix + ENV_OFF_HTAB), l
-    ld (ix + ENV_OFF_HTAB + 1), h
-    ld (ix + ENV_OFF_STATE), ENV_STATE_READY
-    ld a, (env_current_id)
-    ld (ix + ENV_OFF_PARENT), a
-    ld (ix + ENV_OFF_EXIT), 0
-    ld (ix + ENV_OFF_IFF), 0
-    ld (ix + ENV_OFF_USLOT), USER_SLOT_ALL_S3
-    ld (ix + ENV_OFF_UMAP + 0), d
-    inc d
-    ld (ix + ENV_OFF_UMAP + 1), d
-    inc d
-    ld (ix + ENV_OFF_UMAP + 2), d
-    inc d
-    ld (ix + ENV_OFF_UMAP + 3), d
-    dec d
-    dec d
-    dec d
-    ld (ix + ENV_OFF_PINMASK), 0x09    ; pages 0 (code) and 3 (gate and stack)
-    ld (ix + ENV_OFF_SYSBLK), 4
-    ld (ix + ENV_OFF_SP), ENV_USER_STACK_TOP % 256   ; separate user stack in Window 2 (0xC000)
-    ld (ix + ENV_OFF_SP + 1), ENV_USER_STACK_TOP / 256
-    push bc
-    ld a, 4
-    ld e, d
-    ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | HFLAG_SYS | HFLAG_PINNED | 0x03
-    call htab_write_entry
-    ld a, 5
-    inc d
-    ld e, d
-    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
-    call htab_write_entry
-    ld a, 6
-    inc d
-    ld e, d
-    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
-    call htab_write_entry
-    ld a, 7
-    inc d
-    ld e, d
-    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
-    call htab_write_entry
-    ld (ix + ENV_OFF_HMAP + 0), 4
-    ld (ix + ENV_OFF_HMAP + 1), 5
-    ld (ix + ENV_OFF_HMAP + 2), 6
-    ld (ix + ENV_OFF_HMAP + 3), 7      ; mapper v3: all 64 KB are its own
-    ; Прошиваем 1 КБ пользовательский трамплин, трамплин входа и шлюз (0xFFFB) в странице 3 (Slot 3, D + 3)
-    in a, (MMU_PORT_SUPER_SLOT)
-    push af
-    ld a, 0xFF
-    out (MMU_PORT_SUPER_SLOT), a
-    in a, (MMU_PORT_BANK_1)
-    push af
-    ld a, d
-    out (MMU_PORT_BANK_1), a
-    ld hl, 0x4000 + (MM_DRV_VTABLE & 0x3FFF)
-    ld b, (MM_DRV_KSTACK - MM_DRV_VTABLE) / 5
-@utr_loop:
-    ld (hl), 0xE7               ; +0: VHOOK_USER: RST 20h (MMU v4b trap)
-    inc hl
-    ld (hl), 0xC9               ; +1: RET обратно в User-код
-    inc hl
-    ld (hl), 0                  ; +2: 0
-    inc hl
-    ld (hl), 0                  ; +3: 0
-    inc hl
-    ld (hl), 0                  ; +4: 0 (итого ровно 5 байт!)
-    inc hl
-    djnz @utr_loop
-    ; Копируем 5-байтный трамплин входа (env_user_entry_tramp) из Page 3 ядра в Page 3 пользователя (Окно 1)
-    ld hl, env_user_entry_tramp
-    ld d, h
-    ld e, l
-    res 7, d                    ; 0xC000..0xFFFF -> 0x4000..0x7FFF (Окно 1)
-    ld bc, 5
-    ldir
-    ; Шлюз системных вызовов на 0xFFFB (в Окне 1 = 0x7FFB): OUT (F2h), A
-    ld hl, 0x7FFB
-    ld (hl), 0xD3
-    inc hl
-    ld (hl), 0xF2
-    pop af
-    out (MMU_PORT_BANK_1), a
-    pop af
-    out (MMU_PORT_SUPER_SLOT), a
-    pop bc
-    ld a, c
-    and a
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    ret
-@afail:
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    ld a, ERR_NO_MEMORY
-    scf
-    ret
 
 env_h2p_impl:
     push ix
@@ -1953,3 +1678,297 @@ bit_mask_from_idx:
     rlca
     djnz @sh
     ret
+section OVL_ENV_P1
+api_seg_query_ovl:
+    call htab_read_entry
+    ret c
+    ld a, e
+    call __mmu_sbank_of
+    inc a
+    ld b, a
+    ld a, c
+    and HFLAG_VALID
+    ld c, a
+    ld d, 0
+    bit 6, c
+    jr nz, @pool
+    bit 5, c
+    jr z, @ok
+@pool:
+    ld d, 1
+    bit 4, c
+    jr z, @ok
+    ld d, 2
+@ok:
+    xor a
+    ret
+
+api_block_alloc_ovl:
+    cp 2
+    jr nc, @bad
+    ld d, a
+    call htab_find_free_block4
+    ret c
+    ld e, a
+    ld a, (env_current_id)
+    ld c, a
+    call __mmu_mgr_alloc_block
+    ret c
+    push bc
+    ld h, a
+    ld l, e
+    ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | 0x03
+    ld a, d
+    or a
+    jr z, @wh
+    set 4, c
+@wh:
+    ld a, l
+    ld e, h
+    call htab_write_entry
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | 0x03
+    ld a, d
+    or a
+    jr z, @wt
+    set 4, c
+@wt:
+    ld b, 3
+@tl:
+    inc l
+    inc h
+    ld a, l
+    ld e, h
+    call htab_write_entry
+    djnz @tl
+    pop bc
+    ld a, l
+    sub 3
+    and a
+    ret
+@bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+api_env_share_ovl:
+    ld d, b
+    call htab_read_entry
+    ret c
+    push de
+    ld a, d
+    call get_env_ptr_by_id      ; IX = receiver (clobbers DE, HL)
+    pop de
+    ret c
+    ld a, (ix + ENV_OFF_STATE)
+    or a                        ; ENV_STATE_FREE
+    jr z, @inv
+
+    ; C = флаги исходной записи, E = сегмент
+    bit 6, c                         ; HFLAG_POOL_HEAD?
+    jr z, @share_1
+
+    ; --- блок: 4 выровненные записи + retain на все 4 сегмента ---
+    push bc
+    push de
+    call htab_find_free_block4
+    pop de
+    pop bc
+    jr c, @fail
+    ld b, a                          ; B = h (кратно 4)
+    ld d, 4
+@share_blk:
+    ld a, c
+    and (~HFLAG_OWNED) & 0xFF
+    or HFLAG_SHARED
+    ld c, a
+    ld a, b
+    call htab_write_entry
+    ld a, e
+    call __mmu_mgr_retain_seg
+    inc b
+    inc e
+    dec d
+    jr nz, @share_blk
+    jr @share_ok
+
+@share_1:
+    push bc
+    push de
+    call htab_find_free_1
+    pop de
+    pop bc
+    jr c, @fail
+    ld b, a
+    ld a, c
+    and (~HFLAG_OWNED) & 0xFF
+    or HFLAG_SHARED
+    ld c, a
+    ld a, b
+    call htab_write_entry
+    ld a, e
+    call __mmu_mgr_retain_seg
+
+@share_ok:
+    ld a, b
+    and a
+    ret
+
+@fail:
+    ld a, ERR_NO_HANDLE
+    scf
+    ret
+@inv:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
+env_create_sys_impl:
+    push bc
+    push de
+    push hl
+    push ix
+    ld ix, env_table
+    ld b, 0
+@fe:
+    ld a, (ix + ENV_OFF_STATE)
+    cp ENV_STATE_FREE
+    jr z, @fnd
+    ld de, ENV_DESC_SIZE
+    add ix, de
+    inc b
+    ld a, b
+    cp MAX_ENVS
+    jr c, @fe
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    ld a, ERR_NO_MEMORY
+    scf
+    ret
+@fnd:
+    ld a, b
+    add a, ENV_ID_BASE
+    ld c, a
+    push bc
+    push ix
+    ld b, 0
+    call __mmu_mgr_alloc_block
+    pop ix
+    pop bc
+    jp c, @afail
+    ld d, a
+    ld l, b                     ; its handle table: env_htabs + index * 64
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    push de
+    ld de, env_htabs
+    add hl, de
+    pop de
+    ld (ix + ENV_OFF_HTAB), l
+    ld (ix + ENV_OFF_HTAB + 1), h
+    ld (ix + ENV_OFF_STATE), ENV_STATE_READY
+    ld a, (env_current_id)
+    ld (ix + ENV_OFF_PARENT), a
+    ld (ix + ENV_OFF_EXIT), 0
+    ld (ix + ENV_OFF_IFF), 0
+    ld (ix + ENV_OFF_USLOT), USER_SLOT_ALL_S3
+    ld (ix + ENV_OFF_UMAP + 0), d
+    inc d
+    ld (ix + ENV_OFF_UMAP + 1), d
+    inc d
+    ld (ix + ENV_OFF_UMAP + 2), d
+    inc d
+    ld (ix + ENV_OFF_UMAP + 3), d
+    dec d
+    dec d
+    dec d
+    ld (ix + ENV_OFF_PINMASK), 0x09    ; pages 0 (code) and 3 (gate and stack)
+    ld (ix + ENV_OFF_SYSBLK), 4
+    ld (ix + ENV_OFF_SP), ENV_USER_STACK_TOP % 256   ; separate user stack in Window 2 (0xC000)
+    ld (ix + ENV_OFF_SP + 1), ENV_USER_STACK_TOP / 256
+    push bc
+    ld a, 4
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_HEAD | HFLAG_SYS | HFLAG_PINNED | 0x03
+    call htab_write_entry
+    ld a, 5
+    inc d
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
+    call htab_write_entry
+    ld a, 6
+    inc d
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
+    call htab_write_entry
+    ld a, 7
+    inc d
+    ld e, d
+    ld c, HFLAG_OWNED | HFLAG_POOL_PART | HFLAG_SYS | 0x03
+    call htab_write_entry
+    ld (ix + ENV_OFF_HMAP + 0), 4
+    ld (ix + ENV_OFF_HMAP + 1), 5
+    ld (ix + ENV_OFF_HMAP + 2), 6
+    ld (ix + ENV_OFF_HMAP + 3), 7      ; mapper v3: all 64 KB are its own
+    ; Прошиваем 1 КБ пользовательский трамплин, трамплин входа и шлюз (0xFFFB) в странице 3 (Slot 3, D + 3)
+    in a, (MMU_PORT_SUPER_SLOT)
+    push af
+    ld a, 0xFF
+    out (MMU_PORT_SUPER_SLOT), a
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, d
+    out (MMU_PORT_BANK_2), a
+    ld hl, 0x8000 + (MM_DRV_VTABLE & 0x3FFF)
+    ld b, (MM_DRV_KSTACK - MM_DRV_VTABLE) / 5
+@utr_loop:
+    ld (hl), 0xE7               ; +0: VHOOK_USER: RST 20h (MMU v4b trap)
+    inc hl
+    ld (hl), 0xC9               ; +1: RET обратно в User-код
+    inc hl
+    ld (hl), 0                  ; +2: 0
+    inc hl
+    ld (hl), 0                  ; +3: 0
+    inc hl
+    ld (hl), 0                  ; +4: 0 (итого ровно 5 байт!)
+    inc hl
+    djnz @utr_loop
+    ; Копируем 5-байтный трамплин входа (env_user_entry_tramp) из Page 3 ядра в Page 3 пользователя (Окно 2)
+    ld hl, env_user_entry_tramp
+    ld d, h
+    ld e, l
+    res 6, d                    ; 0xC000..0xFFFF -> 0x8000..0xBFFF (Окно 2)
+    ld bc, 5
+    ldir
+    ; Шлюз системных вызовов на 0xFFFB (в Окне 2 = 0xBFFB): OUT (F2h), A
+    ld hl, 0xBFFB
+    ld (hl), 0xD3
+    inc hl
+    ld (hl), 0xF2
+    pop af
+    out (MMU_PORT_BANK_2), a
+    pop af
+    out (MMU_PORT_SUPER_SLOT), a
+    pop bc
+    ld a, c
+    and a
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    ret
+@afail:
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    ld a, ERR_NO_MEMORY
+    scf
+    ret
+
