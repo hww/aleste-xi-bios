@@ -41,7 +41,7 @@ PUBLIC __mmu_mgr_alloc, __mmu_mgr_free, __mmu_mgr_stats
 PUBLIC __mmu_mgr_alloc_seg, __mmu_mgr_alloc_block
 PUBLIC __mmu_mgr_retain_seg, __mmu_mgr_release_seg
 PUBLIC __mmu_seg_range_copy
-EXTERN mmu_seg_copy_impl
+EXTERN mmu_seg_copy_impl, ovl_call, OVL_ID_ENV
 
 DEPENDS_ON:
     db "MMU", 0
@@ -51,12 +51,12 @@ SECTION DRV_VTABLE
 
 __mmu_mgr_vtable:
 __mmu_mgr_detect:       VHOOK_DIRECT mgr_detect_impl      ; +0
-__mmu_mgr_install:      VHOOK_DIRECT mgr_init_impl        ; +3
-__mmu_mgr_get_info:     VHOOK_DIRECT mgr_get_info_impl    ; +6
-__mmu_mgr_command:      VHOOK_DIRECT mgr_command_impl     ; +9
-__mmu_mgr_uninstall:    VHOOK_DIRECT mgr_deinit_impl      ; +12
-__mmu_mgr_alloc:        VHOOK_DIRECT mgr_alloc_compat     ; +15
-__mmu_mgr_free:         VHOOK_DIRECT mgr_free_compat      ; +18
+__mmu_mgr_install:      VHOOK_OVL OVL_ID_ENV, 0, mgr_init_impl        ; +3
+__mmu_mgr_get_info:     VHOOK_OVL OVL_ID_ENV, 0, mgr_get_info_impl    ; +6
+__mmu_mgr_command:      VHOOK_OVL OVL_ID_ENV, 0, mgr_command_impl     ; +9
+__mmu_mgr_uninstall:    VHOOK_OVL OVL_ID_ENV, 0, mgr_deinit_impl      ; +12
+__mmu_mgr_alloc:        VHOOK_OVL OVL_ID_ENV, 0, mgr_alloc_compat     ; +15
+__mmu_mgr_free:         VHOOK_OVL OVL_ID_ENV, 0, mgr_free_compat      ; +18
 __mmu_mgr_stats:        VHOOK_DIRECT mgr_stats_compat     ; +21
 __mmu_mgr_alloc_seg:    VHOOK_DIRECT mgr_alloc_seg_impl   ; +24
 __mmu_mgr_alloc_block:  VHOOK_DIRECT mgr_alloc_block_impl ; +27
@@ -120,213 +120,6 @@ mgr_detect_impl:
 ; -------------------------------------------------------------------
 ; +3 init / install (безопасно сохраняет IX для менеджера драйверов)
 ; -------------------------------------------------------------------
-mgr_init_impl:
-    push bc
-    push de
-    push hl
-    push ix
-
-    ld a, i                    ; read twice: on an NMOS Z80, LD A,I gives
-    jp pe, @iff2_ok1           ; P/V = 0 if an INT is accepted during it
-    ld a, i
-@iff2_ok1:
-    push af
-    di
-
-    ; Обнуляем bitmap, owner, refs
-    ld hl, seg_bitmap
-    ld de, seg_bitmap + 1
-    ld (hl), 0
-    ld bc, BITMAP_SIZE - 1
-    ldir
-
-    ld hl, seg_owner
-    ld de, seg_owner + 1
-    ld (hl), OWNER_FREE
-    ld bc, SEG_COUNT - 1
-    ldir
-
-    ld hl, seg_refs
-    ld de, seg_refs + 1
-    ld (hl), 0
-    ld bc, SEG_COUNT - 1
-    ldir
-
-    ld hl, SEG_COUNT
-    ld (free_count), hl
-    ld hl, 0
-    ld (alloc_count), hl
-
-    ; Помечаем системный резерв из sys_reserve_table
-    ld ix, sys_reserve_table
-@res_range:
-    ld a, (ix + 0)
-    cp 0xFF
-    jr z, @res_done
-    ld d, a                     ; D = start
-    ld e, (ix + 1)              ; E = end
-@res_loop:
-    ld a, d
-    ld c, OWNER_SYSTEM
-    call mark_seg_used
-    ld a, d
-    cp e
-    jr z, @next_range
-    inc d
-    jr @res_loop
-@next_range:
-    inc ix
-    inc ix
-    jr @res_range
-
-@res_done:
-    call rebuild_sbank_counters
-
-    pop af
-    jp po, @done
-    ei
-@done:
-    pop ix
-    pop hl
-    pop de
-    pop bc
-    xor a
-    ret
-
-; -------------------------------------------------------------------
-; +6 deinit / uninstall
-; -------------------------------------------------------------------
-mgr_deinit_impl:
-    jp mgr_init_impl
-
-; -------------------------------------------------------------------
-; +9 get_info -> HL = DriverInfo
-; -------------------------------------------------------------------
-mgr_get_info_impl:
-    ld hl, mgr_info_block
-    xor a
-    ret
-
-; -------------------------------------------------------------------
-; +12 command: A = cmd, HL = param
-;   0x20 (MMU_MGR_CMD_INFO): копирует 10 байт статистики в (HL)
-; -------------------------------------------------------------------
-mgr_command_impl:
-    cp MMU_MGR_CMD_INFO
-    jr z, @cmd_info
-    ld a, ERR_NOT_SUPPORTED
-    scf
-    ret
-@cmd_info:
-    push bc
-    push de
-    ex de, hl                   ; DE = буфер назначения
-    ld hl, (free_count)
-    ld a, l
-    ld (de), a
-    inc de
-    ld a, h
-    ld (de), a
-    inc de
-
-    ld hl, sbank_free
-    ld bc, 4
-    ldir
-    ld hl, sbank_blk_free
-    ld bc, 4
-    ldir
-
-    ex de, hl
-    pop de
-    pop bc
-    xor a
-    ret
-
-; -------------------------------------------------------------------
-; +15..+21 Legacy C-интерфейс (совместимость со старым кодом)
-; -------------------------------------------------------------------
-mgr_alloc_compat:
-    or a
-    jr z, @bad
-    dec a
-    jr nz, @multi
-    ld b, 0
-    ld c, OWNER_SYSTEM
-    call mgr_alloc_seg_impl
-    ret c
-    ret
-@multi:
-    inc a
-    ld c, a                     ; C = count
-    push bc
-    push de
-    push hl
-    ld b, 0                     ; текущий сегмент 0..255
-    ld d, 0                     ; счётчик подряд
-    ld e, 0                     ; начало серии
-@scan:
-    ld a, b
-    call is_seg_busy
-    jr nz, @reset_run
-    ld a, d
-    or a
-    jr nz, @inc_run
-    ld e, b
-@inc_run:
-    inc d
-    ld a, d
-    cp c
-    jr z, @found_run
-    jr @next_scan
-@reset_run:
-    ld d, 0
-@next_scan:
-    inc b
-    jr nz, @scan
-    pop hl
-    pop de
-    pop bc
-@bad:
-    ld a, ERR_NO_MEMORY
-    scf
-    ret
-@found_run:
-    ld d, e                     ; D = start
-@mark_loop:
-    ld a, d
-    push bc
-    ld c, OWNER_SYSTEM
-    call mark_seg_used
-    pop bc
-    inc d
-    dec c
-    jr nz, @mark_loop
-    call rebuild_sbank_counters
-    ld a, e
-    pop hl
-    pop de
-    pop bc
-    and a
-    ret
-
-mgr_free_compat:
-    ; Вход: A = start, B = count (C-обёртка mmu_free(start, count))
-    ld c, a                     ; C = start
-    ld a, b
-    or a
-    ret z                       ; count == 0
-    ld d, c                     ; D = start
-@floop:
-    push bc                     ; B = count, сохранить
-    ld a, d
-    ld c, OWNER_SYSTEM
-    call mgr_release_seg_impl
-    pop bc
-    inc d
-    djnz @floop
-    xor a
-    ret
-
 mgr_stats_compat:
     ld hl, (free_count)
     xor a
@@ -808,3 +601,211 @@ get_block_nibble:
     pop de
     pop bc
     ret
+section OVL_ENV_P1
+mgr_init_impl:
+    push bc
+    push de
+    push hl
+    push ix
+
+    ld a, i                    ; read twice: on an NMOS Z80, LD A,I gives
+    jp pe, @iff2_ok1           ; P/V = 0 if an INT is accepted during it
+    ld a, i
+@iff2_ok1:
+    push af
+    di
+
+    ; Обнуляем bitmap, owner, refs
+    ld hl, seg_bitmap
+    ld de, seg_bitmap + 1
+    ld (hl), 0
+    ld bc, BITMAP_SIZE - 1
+    ldir
+
+    ld hl, seg_owner
+    ld de, seg_owner + 1
+    ld (hl), OWNER_FREE
+    ld bc, SEG_COUNT - 1
+    ldir
+
+    ld hl, seg_refs
+    ld de, seg_refs + 1
+    ld (hl), 0
+    ld bc, SEG_COUNT - 1
+    ldir
+
+    ld hl, SEG_COUNT
+    ld (free_count), hl
+    ld hl, 0
+    ld (alloc_count), hl
+
+    ; Помечаем системный резерв из sys_reserve_table
+    ld ix, sys_reserve_table
+@res_range:
+    ld a, (ix + 0)
+    cp 0xFF
+    jr z, @res_done
+    ld d, a                     ; D = start
+    ld e, (ix + 1)              ; E = end
+@res_loop:
+    ld a, d
+    ld c, OWNER_SYSTEM
+    call mark_seg_used
+    ld a, d
+    cp e
+    jr z, @next_range
+    inc d
+    jr @res_loop
+@next_range:
+    inc ix
+    inc ix
+    jr @res_range
+
+@res_done:
+    call rebuild_sbank_counters
+
+    pop af
+    jp po, @done
+    ei
+@done:
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    xor a
+    ret
+
+; -------------------------------------------------------------------
+; +6 deinit / uninstall
+; -------------------------------------------------------------------
+mgr_deinit_impl:
+    jp mgr_init_impl
+
+; -------------------------------------------------------------------
+; +9 get_info -> HL = DriverInfo
+; -------------------------------------------------------------------
+mgr_get_info_impl:
+    ld hl, mgr_info_block
+    xor a
+    ret
+
+; -------------------------------------------------------------------
+; +12 command: A = cmd, HL = param
+;   0x20 (MMU_MGR_CMD_INFO): копирует 10 байт статистики в (HL)
+; -------------------------------------------------------------------
+mgr_command_impl:
+    cp MMU_MGR_CMD_INFO
+    jr z, @cmd_info
+    ld a, ERR_NOT_SUPPORTED
+    scf
+    ret
+@cmd_info:
+    push bc
+    push de
+    ex de, hl                   ; DE = буфер назначения
+    ld hl, (free_count)
+    ld a, l
+    ld (de), a
+    inc de
+    ld a, h
+    ld (de), a
+    inc de
+
+    ld hl, sbank_free
+    ld bc, 4
+    ldir
+    ld hl, sbank_blk_free
+    ld bc, 4
+    ldir
+
+    ex de, hl
+    pop de
+    pop bc
+    xor a
+    ret
+
+; -------------------------------------------------------------------
+; +15..+21 Legacy C-интерфейс (совместимость со старым кодом)
+; -------------------------------------------------------------------
+mgr_alloc_compat:
+    or a
+    jr z, @bad
+    dec a
+    jr nz, @multi
+    ld b, 0
+    ld c, OWNER_SYSTEM
+    call mgr_alloc_seg_impl
+    ret c
+    ret
+@multi:
+    inc a
+    ld c, a                     ; C = count
+    push bc
+    push de
+    push hl
+    ld b, 0                     ; текущий сегмент 0..255
+    ld d, 0                     ; счётчик подряд
+    ld e, 0                     ; начало серии
+@scan:
+    ld a, b
+    call is_seg_busy
+    jr nz, @reset_run
+    ld a, d
+    or a
+    jr nz, @inc_run
+    ld e, b
+@inc_run:
+    inc d
+    ld a, d
+    cp c
+    jr z, @found_run
+    jr @next_scan
+@reset_run:
+    ld d, 0
+@next_scan:
+    inc b
+    jr nz, @scan
+    pop hl
+    pop de
+    pop bc
+@bad:
+    ld a, ERR_NO_MEMORY
+    scf
+    ret
+@found_run:
+    ld d, e                     ; D = start
+@mark_loop:
+    ld a, d
+    push bc
+    ld c, OWNER_SYSTEM
+    call mark_seg_used
+    pop bc
+    inc d
+    dec c
+    jr nz, @mark_loop
+    call rebuild_sbank_counters
+    ld a, e
+    pop hl
+    pop de
+    pop bc
+    and a
+    ret
+
+mgr_free_compat:
+    ; Вход: A = start, B = count (C-обёртка mmu_free(start, count))
+    ld c, a                     ; C = start
+    ld a, b
+    or a
+    ret z                       ; count == 0
+    ld d, c                     ; D = start
+@floop:
+    push bc                     ; B = count, сохранить
+    ld a, d
+    ld c, OWNER_SYSTEM
+    call mgr_release_seg_impl
+    pop bc
+    inc d
+    djnz @floop
+    xor a
+    ret
+
