@@ -36,6 +36,8 @@ uint8_t scr_poll_events(uint8_t id) __z88dk_fastcall;
 
 /* Получить ID текущего активного экрана (0..7 или 0xFF) */
 uint8_t scr_active_id(void);
+uint8_t scr_set_auto(uint8_t id, uint8_t entry, uint8_t table_idx, uint8_t vp_idx) __sdcccall(0);
+uint8_t scr_touch(uint8_t id) __z88dk_fastcall;
 
 /* Клавиатурный API Screen Manager (Spec Section 9.3) */
 uint8_t scr_key_mode(uint8_t id, uint8_t mode) __sdcccall(0);

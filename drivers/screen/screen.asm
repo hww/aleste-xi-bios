@@ -12,7 +12,7 @@ include "inc/bios/vhook.inc"
 include "drivers/display.inc"
 
 EXTERN __gpu_call, __gpu_poll, __gpu_wait, __gpu_command, __gpu_load
-EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load
+EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load, __display_get_mode
 EXTERN __display_wait_vblank, __display_command
 EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg, __mmu_set_page
 EXTERN __env_cur_id, __env_handle_to_phys
@@ -127,7 +127,9 @@ scr_sys_mode:       db SYS_HIDDEN   ; режим системного экран
 scr_q_count:        db 0            ; записей в очереди
 scr_flip_pend:      db 0            ; 1 = ждём завершения VBlank flip
 scr_frame_closed:   db 0            ; 1 = present вызван, ждём конца очереди
+scr_auto_active:    db 0            ; 1 = есть экран в режиме SCR_RENDER_AUTO
 scr_win2_bank:      db 0x02         ; текущий банк Окна 2 (0x02=ROM, 0xC2=LX-DOS, 0xD2=TPA)
+scr_auto_args:      ds 24           ; 12 words GpuArgs для авто-рендера
 
 if ($ & 1)
     db 0
@@ -157,6 +159,7 @@ __scr_panic:
     call ovl_call
     db OVL_ID_SCR, 0
     dw scr_panic_ovl
+
 
 
 scr_map_depth:      db 0
@@ -218,7 +221,38 @@ scr_pump:
     jr nz, @pump_work
     ld a, (scr_frame_closed)
     or a
+    jr nz, @pump_work
+    ld a, (scr_auto_active)
+    or a
     ret z
+    ld a, (scr_active)
+    cp SCR_MAX
+    ret nc
+    ld a, (scr_state)
+    or a
+    ret z
+    call scr_map_buf
+    ld a, (scr_active)
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld hl, 0x8000 + OFF_SCR_TABLE + 11
+    add hl, de
+    ld a, (hl)
+    dec a
+    jr nz, @no_auto_unmap
+    inc hl
+    ld a, (hl)
+    or a
+    jr z, @no_auto_unmap
+    call scr_unmap_buf
+    jr @pump_work
+@no_auto_unmap:
+    call scr_unmap_buf
+    ret
 @pump_work:
     call __gpu_poll
     ret c
@@ -282,7 +316,103 @@ scr_pump:
 @queue_empty:
     ld a, (scr_frame_closed)
     or a
+    jp nz, @check_flip
+    ; Проверяем auto-render активного экрана по dirty-флагу
+    ld a, (scr_auto_active)
+    or a
     ret z
+    ld a, (scr_active)
+    cp SCR_MAX
+    ret nc
+    call scr_map_buf
+    ld a, (scr_active)
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld hl, 0x8000 + OFF_SCR_TABLE
+    add hl, de
+    push hl
+    ld bc, 11
+    add hl, bc
+    ld a, (hl)                  ; +11: render_mode
+    dec a
+    jr nz, @ae_abort
+    inc hl
+    ld a, (hl)                  ; +12: dirty
+    or a
+    jr z, @ae_abort
+    ld (hl), 0                  ; сбрасываем dirty = 0
+    inc hl
+    ld b, (hl)                  ; +13: auto_entry
+    inc hl
+    ld c, (hl)                  ; +14: auto_table
+    inc hl
+    ld d, (hl)                  ; +15: auto_vp
+    pop hl                      ; HL = &scr_table[active]
+    inc hl
+    ld e, (hl)                  ; +1: table_page
+    push bc
+    push de
+    call __display_get_back
+    ld a, e                     ; A = back fb_page
+    pop de
+    pop bc
+    jr c, @ae_unmap_ret
+    ; Заполняем 24 байта scr_auto_args
+    push af                     ; back fb_page
+    push bc                     ; B = entry, C = table
+    push de                     ; D = vp, E = table_page
+    ld hl, scr_auto_args
+    ld de, scr_auto_args + 1
+    ld (hl), 0
+    ld bc, 23
+    ldir
+    pop de                      ; D = vp, E = table_page
+    pop bc                      ; B = entry, C = table
+    pop af                      ; A = back fb_page
+    ld hl, scr_auto_args
+    ld (hl), c                  ; +0: table
+    inc hl
+    ld (hl), d                  ; +1: viewport
+    ld hl, scr_auto_args + 12
+    ld (hl), 0x40               ; +12..13: fb_pitch = 320 (0x0140)
+    inc hl
+    ld (hl), 0x01
+    inc hl
+    ; fb_fmt: для режима 7 (M64_640, 4bpp) = 2 (P3D_FB_FMT_4BPP), для режима 8 (8bpp) = 0
+    push af
+    call __display_get_mode
+    cp 7
+    ld a, 2
+    jr z, @fmt_ok
+    xor a
+@fmt_ok:
+    ld (hl), a                  ; +14: fb_fmt
+    pop af
+    ld hl, scr_auto_args + 16
+    ld (hl), a                  ; +16: fb_page (back)
+    inc hl
+    ld (hl), e                  ; +17: table_page
+    inc hl
+    ld a, (scr_active)
+    ld (hl), a                  ; +18: screen
+    call scr_unmap_buf
+    ld a, 1
+    ld (scr_frame_closed), a
+    ld a, b                     ; entry
+    ld hl, scr_auto_args
+    ld c, 12                    ; 12 words (24 bytes)
+    call __gpu_call
+    ret
+@ae_abort:
+    pop hl
+@ae_unmap_ret:
+    call scr_unmap_buf
+    ret
+@check_flip:
     ld a, (scr_sys_mode)
     cp SYS_OVERLAY
     jr nz, @do_flip
@@ -508,6 +638,7 @@ scr_deinit_ovl:
     ld (scr_frame_closed), a
     ld (scr_flip_pend), a
     ld (scr_state), a
+    ld (scr_auto_active), a
     ld a, 0xFF
     ld (scr_active), a
     ei
@@ -572,6 +703,11 @@ scr_open_ovl:
     ld (ix + 8), SCR_IN_BOTH
     ld (ix + 9), 0
     ld (ix + 10), 0
+    ld (ix + 11), 0
+    ld (ix + 12), 0
+    ld (ix + 13), 0
+    ld (ix + 14), 0
+    ld (ix + 15), 0
     push bc
     ld a, b
     add a, a
@@ -770,6 +906,7 @@ scr_activate_ovl:
     ld a, (ix + 6)
     or 0x01
     ld (ix + 6), a
+    ld (ix + 12), 1             ; dirty = 1 при активации экрана
     ld a, d
     ld (scr_active), a
     ld l, (ix + 4)
@@ -850,6 +987,10 @@ scr_activate_ovl:
     xor a
     ret
     scr_command_ovl:
+    cp 0x20                     ; SCR_CMD_SET_AUTO (D=id, E=entry, H=table, L=vp)
+    jp z, scr_set_auto_ovl
+    cp 0x21                     ; SCR_CMD_TOUCH (D=id)
+    jr z, @cmd_touch
     cp CMD_OWNER_EXIT
     jr nz, @ok
     ld a, (scr_active)
@@ -860,6 +1001,29 @@ scr_activate_ovl:
 @ok:
     xor a
     ret
+@cmd_touch:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @ct_bad
+    call scr_map_buf
+    ld a, d
+    add a, a
+    add a, a
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld hl, 0x8000 + OFF_SCR_TABLE + 12
+    add hl, de
+    ld (hl), 1
+    call scr_unmap_buf
+    xor a
+    ret
+@ct_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
+    ret
+
     scr_sys_mode_ovl:
     scr_sys_clear_ovl:
     scr_sys_puts_ovl:
@@ -1255,4 +1419,38 @@ scr_key_released_ovl:
     ret
 @kr_zero:
     xor a
+    ret
+
+; ---- Сисколл scr_set_auto(D = id, E = entry, H = table_idx, L = vp_idx) ----
+scr_set_auto_ovl:
+    ld a, d
+    cp SCR_MAX
+    jr nc, @sa_bad
+    call scr_map_buf
+    push ix
+    ld a, d
+    call scr_calc_desc_ix
+    ld a, (ix + 0)
+    cp SCR_ST_CLOSED
+    jr z, @sa_closed
+    ld (ix + 11), 1             ; render_mode = SCR_RENDER_AUTO
+    ld a, 1
+    ld (scr_auto_active), a
+    ld (ix + 12), 1             ; dirty = 1
+    ld (ix + 13), e             ; auto_entry
+    ld (ix + 14), h             ; auto_table
+    ld (ix + 15), l             ; auto_vp
+    pop ix
+    call scr_unmap_buf
+    xor a
+    ret
+@sa_closed:
+    pop ix
+    call scr_unmap_buf
+    ld a, ERR_WRONG_STATE
+    scf
+    ret
+@sa_bad:
+    ld a, ERR_INVALID_PARAM
+    scf
     ret

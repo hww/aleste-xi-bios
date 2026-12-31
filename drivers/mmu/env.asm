@@ -146,6 +146,7 @@ env_rst_slot:       dw 0
 env_rst_b0:         db 0        ; the caller's 0020h-0022h (MMU v4b: RST 20h hook)
 env_sv_bank:        db 0        ; the kernel's page 1 during a syscall (PORT_WIN)
 env_isr_sp:         dw 0
+env_k_isr_sp:       dw 0
 env_vec_armed:      db 0        ; SP when env_isr came in
 env_isr_usp:        dw 0        ; the user's SP during an interrupt from user mode
 
@@ -546,21 +547,21 @@ env_return_to_parent:
 ; off (OUT (E9h),A) once on our stack, before the system's handler.
 ; -------------------------------------------------------------------
 env_isr:
-    ld (env_isr_sp), sp
+    ld (env_k_isr_sp), sp
     ld sp, env_isr_tmp_top
     push af
     ld a, (env_ctx)
     or a
     jr nz, @isr_u
     pop af                      ; kernel: back to its stack, to the system's handler
-    ld sp, (env_isr_sp)
+    ld sp, (env_k_isr_sp)
     jr env_isr_sys
 @isr_u:
     xor a
     ld (env_ctx), a
     pop af
     push hl
-    ld hl, (env_isr_sp)
+    ld hl, (env_k_isr_sp)
     ld (env_isr_usp), hl
     pop hl
     push af
@@ -583,6 +584,7 @@ env_isr:
     ld (__env_uirq), hl
     pop hl
     call env_isr_sys            ; EI + RETI back here
+    push af
     ld a, (ovl_depth)
     or a
     jr nz, @skip_preempt
@@ -590,7 +592,6 @@ env_isr:
     or a
     call nz, sched_isr_preempt
 @skip_preempt:
-    push af
     out (PORT_INT_OFF), a       ; masked until the RET
     xor a
     out (PORT_EXIT), a          ; arm the exit (bit 3 = 0)

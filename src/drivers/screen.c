@@ -227,3 +227,36 @@ uint8_t scr_key_locks(void) __naked {
         ret
     __endasm;
 }
+
+uint8_t scr_set_auto(uint8_t id, uint8_t entry, uint8_t table_idx, uint8_t vp_idx) __sdcccall(0) __naked {
+    (void)id; (void)entry; (void)table_idx; (void)vp_idx;
+    __asm
+        EXTERN __scr_command
+        ld hl, 2
+        add hl, sp
+        ld d, (hl)
+        inc hl
+        ld e, (hl)
+        inc hl
+        ld b, (hl)
+        inc hl
+        ld l, (hl)
+        ld h, b
+        ld a, 0x20
+        call __scr_command
+        ld l, a
+        ret
+    __endasm;
+}
+
+uint8_t scr_touch(uint8_t id) __z88dk_fastcall __naked {
+    (void)id;
+    __asm
+        EXTERN __scr_command
+        ld d, l
+        ld a, 0x21
+        call __scr_command
+        ld l, a
+        ret
+    __endasm;
+}

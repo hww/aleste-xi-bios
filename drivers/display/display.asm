@@ -267,9 +267,9 @@ disp_modes_tab:
     ; 6: DISPLAY_MODE_M32_160 (160x200, 8 bpp, pitch 160, CRTC mode 8, 0xFA)
     dw 160, 200, 160
     db 8, 1, SURF_DMA, 8, MM_GFX8_PAGE0, MM_GFX8_PAGE0
-    ; 7: DISPLAY_MODE_M64_640 (640x200, 4 bpp, pitch 320, CRTC mode 9, 0xFA)
+    ; 7: DISPLAY_MODE_M64_640 (640x200, 4 bpp, pitch 320, CRTC mode 9, 0xFA/0xFB)
     dw 640, 200, 320
-    db 4, 1, SURF_DMA, 9, MM_GFX8_PAGE0, MM_GFX8_PAGE0
+    db 4, 2, SURF_DMA | SURF_GPU, 9, MM_GFX8_PAGE0, MM_GFX8_PAGE1
     ; 8: DISPLAY_MODE_M64_320 (320x200, 8 bpp, pitch 320, CRTC mode 10, 0xFA/0xFB)
     dw 320, 200, 320
     db 8, 2, SURF_DMA | SURF_GPU, 10, MM_GFX8_PAGE0, MM_GFX8_PAGE1

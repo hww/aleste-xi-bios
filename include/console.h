@@ -1,10 +1,6 @@
 /**
  * @file console.h
- * @brief Consola de texto de 80x25 sobre el video 16k1b (640x200)
- * Shaeon (Carlos Palmero), para el modo LX del core aleste520ex.
- *
- * Dibuja con vbuf_draw_char y hace el scroll y el borrado con la DMA.
- * Necesita los drivers vbuf (16k1b), dma y, para leer, kbd.
+ * @brief Consola de texto de 80x25 con soporte P3DE GPU + 1-bit fallback (640x200)
  */
 #ifndef __CONSOLE_H__
 #define __CONSOLE_H__
@@ -29,5 +25,10 @@ void    con_set_window(uint8_t top, uint8_t bottom); /* filas que hacen scroll *
 char    con_getc(void);                         /* espera una tecla con cursor */
 void    con_set_idle(void (*idle)(void));       /* se llama mientras con_getc espera */
 uint8_t con_gets(char* buf, uint8_t max);       /* lee una linea; devuelve su longitud */
+
+/* Режим аппаратной P3DE-консоли (640x200, 16 цветов, dirty-tracking) и 1-bit fallback */
+uint8_t con_enable_p3de(void);
+void    con_fallback(void);
+void    con_set_color(uint8_t fg, uint8_t bg);
 
 #endif
