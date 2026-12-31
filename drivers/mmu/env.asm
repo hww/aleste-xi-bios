@@ -34,7 +34,7 @@ defc PORT_GATE_LO           = 0xE2   ; MMU v4a (v3: E8h-E9h)
 defc PORT_GATE_HI           = 0xE3
 defc ENV_GATE               = 0xFFFB
 defc ENV_USER_ENTRY_TRAMP   = 0xFF40 ; dw 0xFF42; ld sp,hl; ex de,hl; jp (hl)
-defc ENV_USER_STACK_TOP     = 0xFA80 ; below 1KB user trampoline (0xFAC0) + 64B guard in Page 3
+defc ENV_USER_STACK_TOP     = 0xFA50 ; below 1KB user trampoline (0xFAC0) + 64B guard in Page 3
                                      ; in the kernel's page 3: FFFDh JP env_syscall_impl
 
 defc MAX_ENVS               = 8
@@ -103,7 +103,7 @@ PUBLIC __env_vtable
 PUBLIC __env_detect, __env_install, __env_get_info, __env_command, __env_uninstall
 PUBLIC __env_syscall, __env_enter_user, __env_create_sys
 PUBLIC __env_handle_to_phys, __env_cur_id, __env_seg_copy, __env_uirq, __env_user_call
-PUBLIC env_table, env_ctx, env_current_id, env_usp, env_isr_usp, get_env_ptr_by_id
+PUBLIC env_table, env_ctx, env_current_id, env_fn, env_usp, env_isr_usp, get_env_ptr_by_id
 PUBLIC env_arm_vectors, env_disarm_vectors
 
 SECTION DRV_VTABLE

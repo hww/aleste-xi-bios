@@ -327,7 +327,8 @@ static LRESULT CALLBACK custom_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
 
 int main(int argc, char** argv) {
-    std::string rom, dska, dskb, shot, pcm, save_a, cmos, tapef, rom520;
+    std::string rom, dska, dskb, shot, pcm, save_a, cmos, tapef, rom520, dbg_log;
+    bool dbg_stderr = false, break_ldbb = false;
     bool cpc_mouse = false, amx_mouse = false;
     int gdb_port = 0;
     bool headless = false, es = false, debug = false, boot_amstrad = false;
@@ -347,6 +348,9 @@ int main(int argc, char** argv) {
         else if (a == "--es") es = true;
         else if (a == "--keyboard") { std::string k = next(); es = (k == "es" || k == "ES"); }
         else if (a == "--debug") debug = true;
+        else if (a == "--dbg-log") dbg_log = next();
+        else if (a == "--dbg-stderr") dbg_stderr = true;
+        else if (a == "--break-ldbb") break_ldbb = true;
         else if (a == "--cmos") cmos = next();
         else if (a == "--tape") tapef = next();
         else if (a == "--rom520") rom520 = next();
@@ -409,6 +413,9 @@ int main(int argc, char** argv) {
     m.cpc_mouse = cpc_mouse;
     m.amx_mouse = amx_mouse;
     if (!tapef.empty() && !m.tape.load(tapef)) fprintf(stderr, "Cannot load tape %s\n", tapef.c_str());
+    m.dbg_stderr = dbg_stderr;
+    m.break_ldbb = break_ldbb;
+    if (!dbg_log.empty()) m.dbg_fp = fopen(dbg_log.c_str(), "wb");
     m.reset();
     lx::Debugger dbg(m);
     for (auto& f : syms) dbg.load_symbols(f);

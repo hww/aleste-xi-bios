@@ -51,7 +51,7 @@ CRT      = rom/crt0.asm
 FONTS    = fonts/font_win1252.asm
 
 DRIVERS = \
-	rom/errors.asm rom/undefined_method.asm \
+	rom/errors.asm rom/undefined_method.asm drivers/log/nmi.asm drivers/log/log.asm \
 	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \

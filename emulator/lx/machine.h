@@ -56,6 +56,11 @@ public:
     // ejecucion se para ahi (run_frame vuelve con break_hit = true)
     std::function<bool(uint16_t pc)> break_check;
     bool break_hit = false;
+    bool break_ldbb = false;
+    bool dbg_stderr = false;
+    FILE* dbg_fp = nullptr;
+    std::string dbg_ring;
+    void dbg_putc(uint8_t ch);
 
     // Pantalla en ARGB8888: SCREEN_W x SCREEN_H en modo nativo; en modo
     // legacy (520EX/CPC), la ventana visible del monitor (LEG_W x LEG_H)
@@ -131,7 +136,8 @@ private:
     // (RET, o RETN = ED 45h) resta 1. RST 20h desde el usuario entra al
     // supervisor; RST_SRC (E0h-E1h) = la direccion de vuelta.
     int     sup_depth = 0, usr_depth = 0;
-    bool    depth_error = false, mmu_nmi = false;
+    bool    depth_error = false, mmu_nmi = false, nmi_masked = false;
+    uint8_t nmi_cause = 0;
     uint16_t rst_src = 0;
     bool    ed_prev = false, cb_prev = false, ix_prev = false;   // prefijos del ultimo M1
     bool    int_masked() const { return sup_depth != 0 || usr_depth != 0; }

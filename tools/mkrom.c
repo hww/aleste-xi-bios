@@ -120,7 +120,7 @@ static int write_if_changed(const char *path, const void *data, size_t len) {
     return 1;
 }
 
-unsigned int vtable_used_end = 0xFAC0;
+unsigned int vtable_used_end = 0xFA90;
 int main(int argc, char **argv) {
     if (argc != 5) {
         fprintf(stderr, "Usage: %s <build_prefix> <out.rom> <out_abi.asm> <out_abi_id.inc>\n", argv[0]);
@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
                 }
                 if (strcmp(tok[8], "DRV_VTABLE") == 0) {
                     unsigned int a16 = (addr & 0xFFFF);
-                    unsigned int off = a16 - 0xFAC0;
+                    unsigned int off = a16 - 0xFA90;
                     if (strstr(sym, "undefined_method") == NULL && a16 > vtable_used_end) {
                         vtable_used_end = a16;
                     }
@@ -374,11 +374,11 @@ int main(int argc, char **argv) {
     int id_changed = write_if_changed(abiid_path, id_buf, (size_t)id_len);
     if (id_changed < 0) return 1;
 
-    // Генерация 1 КБ пользовательского трамплина (0xFAC0..0xFFFF -> 1120 байт)
+    // Генерация 1 КБ пользовательского трамплина (0xFA90..0xFFFF -> 1120 байт)
     {
-        uint8_t utr[0x10000 - 0xFAC0];
+        uint8_t utr[0x10000 - 0xFA90];
         memset(utr, 0x00, sizeof(utr));
-        for (size_t off = 0; off < (0xFF40 - 0xFAC0); off += 5) {
+        for (size_t off = 0; off < (0xFF40 - 0xFA90); off += 5) {
             utr[off] = 0xE7; utr[off + 1] = 0xC9; // RST 20h + RET (VHOOK_USER)
         }
         char utr_path[512];

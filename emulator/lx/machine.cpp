@@ -33,7 +33,14 @@ Machine::Machine() : mem(MEM_SIZE, 0), fb(SCREEN_W * SCREEN_H, 0xFF000000) {
     reset();
 }
 
-Machine::~Machine() { if (cpu) z80ex_destroy(cpu); }
+void Machine::dbg_putc(uint8_t ch) {
+    if (dbg_ring.size() >= 16384) dbg_ring.erase(0, 4096);
+    dbg_ring.push_back((char)ch);
+    if (dbg_fp) { fputc(ch, dbg_fp); fflush(dbg_fp); }
+    else if (dbg_stderr) { fputc(ch, stderr); fflush(stderr); }
+}
+
+Machine::~Machine() { if (dbg_fp) fclose(dbg_fp); if (cpu) z80ex_destroy(cpu); }
 
 bool Machine::load_raw(const std::string& path, uint32_t phys) {
     FILE* f = fopen(path.c_str(), "rb");
@@ -78,7 +85,7 @@ void Machine::reset() {
     for (int i = 0; i < 4; i++) bank[i] = bank[4 + i] = (uint8_t)i;   // C00000h
     mmu_gate = 0; last_m1 = 0; int_ack = false;
     supervisor = true; exit_pending = false;
-    sup_depth = usr_depth = 0; depth_error = mmu_nmi = false; rst_src = 0;
+    sup_depth = usr_depth = 0; depth_error = mmu_nmi = nmi_masked = false; nmi_cause = 0; rst_src = 0;
     ed_prev = cb_prev = ix_prev = false;
     pic_pending = pic_enable = pic_repeat = pic_insvc = 0; pic_vector = 0xFF; irq_lines = irq_prev = 0;
     for (auto& q : pic_prio) q = 0;
@@ -149,6 +156,7 @@ uint8_t Machine::mread(uint16_t addr, int m1) {
             ((v == 0xC9 && !ed_prev && !cb_prev) || (v == 0x45 && ed_prev))) {
             supervisor = false; exit_pending = false; depth_add(sup_depth, -1);
         }
+        if (break_ldbb && v == 0x40 && !ed_prev && !cb_prev && !ix_prev) break_hit = true;
         ed_prev = v == 0xED;
         cb_prev = v == 0xCB && !ix_prev;
         ix_prev = v == 0xDD || v == 0xFD;
@@ -178,6 +186,8 @@ uint8_t Machine::mmu_read(uint8_t r, uint16_t) {
     case 0xF3: return mmu_clock;
     case 0xE2: return mmu_gate & 0xFF;
     case 0xE3: return mmu_gate >> 8;
+    case 0xE4: return 0x01;                             // DBG_PORT_DATA status (ready)
+    case 0xE5: return nmi_cause;                        // NMI_PORT_CTRL (cause)
     case 0xE7: return 0x04;                             // MMU_VERSION (v4a)
     case 0xEA: return mmu_page_s;
     case 0xFA: return mmu_page_u;
@@ -208,6 +218,8 @@ void Machine::mmu_write(uint8_t r, uint8_t v) {
     case 0xE9: depth_add(sup_depth, -1); break;
     case 0xF8: depth_add(usr_depth, 1); break;
     case 0xF9: depth_add(usr_depth, -1); break;
+    case 0xE4: dbg_putc(v); break;                      // DBG_PORT_DATA write
+    case 0xE5: nmi_cause = 0; nmi_masked = false; break; // NMI_PORT_CTRL clear/unmask
     case 0xF3: mmu_clock = v; break;
     case 0xE2: mmu_gate = (mmu_gate & 0xFF00) | v; break;
     case 0xE3: mmu_gate = (mmu_gate & 0x00FF) | (v << 8); break;
@@ -749,8 +761,16 @@ int Machine::step() {
         leg_since += t;
     } else {
         pic_update();
-        if (mmu_nmi && !z80ex_last_op_type(cpu) && z80ex_nmi_possible(cpu)) {   // v4b: depth_error
+        if ((mmu_nmi || ms.nmi) && !nmi_masked && !z80ex_last_op_type(cpu) && z80ex_nmi_possible(cpu)) {
+            nmi_cause = mmu_nmi ? 2 : 1;
             mmu_nmi = false;
+            ms.nmi = false;
+            nmi_masked = true;
+            prev_super = supervisor;
+            supervisor = true;
+            exit_pending = false;
+            slot_super = (slot_super & 0xFC) | 0x03;
+            bank[0] = 0x00;
             t = z80ex_nmi(cpu);
         }
         else if (pic_eligible() && !int_masked() && !tmr_window && z80ex_int_possible(cpu)) {

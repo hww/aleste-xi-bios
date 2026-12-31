@@ -2,6 +2,7 @@ EXTERN _main
 EXTERN __int_isr      ; despachador del driver de interrupciones (drivers/int)
 EXTERN ovl_call       ; диспетчер оверлеев супервизора (RST 28h)
 EXTERN __env_user_call ; вызов пользовательского окружения (RST 30h)
+EXTERN nmi_entry       ; автономный обработчик NMI (0066h)
 SECTION code_crt_start
 ; aleste.asm
 ; z80asm синтаксис
@@ -33,8 +34,7 @@ SECTION code_crt_start
     defs 0x0066 - $
 
 ; NMI (0x0066)
-    di
-    halt
+    jp nmi_entry
 
 ; Заполняем до 0x0100
     defs 0x100 - $
