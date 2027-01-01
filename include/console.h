@@ -10,6 +10,7 @@
 #define CON_COLS 80
 #define CON_ROWS 25
 
+void    con_restore(void);                      /* после программы: экран 0 и окно */
 void    con_init(void);                         /* borra y pone el cursor arriba */
 void    con_clear(void);
 void    con_gotoxy(uint8_t x, uint8_t y);

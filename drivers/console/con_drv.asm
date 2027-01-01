@@ -181,8 +181,9 @@ con_init_ovl:
 @ci_inner:
     ; Запрашиваем 16 КБ сегмент у MMU под 8 контекстов экранов (8 * 32 = 256 Б)
     ; и 8 текстовых буферов экранов (каждый экран = 4096 Б по смещению (scr_id+1)*0x0800)
-    ; Используем фиксированный системный сегмент 0xEE (сразу за MM_TEXT_SEG 0xF4 в FD4000h)
-    ld a, 0xEE
+    ; Сегмент 0xC3: четвёртый банк блока LX-DOS (сама LX-DOS занимает C0..C2).
+    ; Он в системном резерве MMU и вне видеопамяти, куда пишут программы.
+    ld a, 0xC3
     ld (con_ctx_seg), a
     xor a
     ld (con_cur_scr), a
@@ -1161,6 +1162,27 @@ buf_put_cell:
     buf_scroll_up:
     push de
     push bc
+    call mono_full_width        ; окно во всю ширину: сдвиг буфера через LDIR
+    jr nz, @bsu_slow
+    ld a, (ix + CTX_WIN_Y2)
+    sub (ix + CTX_WIN_Y1)
+    jr z, @bsu_last
+    ld b, a
+    ld d, 0
+    ld e, (ix + CTX_WIN_Y1)
+    call buf_cell_addr          ; HL = начало строки (и сегмент в окне 2)
+    push hl
+    ld de, 160
+    add hl, de
+    pop de
+@bsu_copy:
+    push bc
+    ld bc, 160
+    ldir
+    pop bc
+    djnz @bsu_copy
+    jr @bsu_last
+@bsu_slow:
     ld e, (ix + CTX_WIN_Y1)
 @bsu_y:
     ld a, e

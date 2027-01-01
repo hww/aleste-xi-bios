@@ -30,7 +30,7 @@ DOS    = $(DOS_DIR)/LXDOS.SYS
 SHARED_C = \
 src/drivers/int.c src/drivers/timer.c src/drivers/dma.c \
 src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
-src/drivers/font.c src/gfx2d.c src/console.c src/fat.c src/mod.c \
+src/drivers/font.c src/gfx2d.c src/console_rom.c src/fat.c src/mod.c \
 src/drivers/screen.c src/drivers/display.c
 
 DOS_C    = gfx8.c bdos.c edit.c main.c

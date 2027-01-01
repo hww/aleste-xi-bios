@@ -1,8 +1,9 @@
-/* Консоль BIOS (только ROM) поверх drivers/console/con_drv.asm, mono 640x200.
- * LX-DOS по-прежнему собирается с src/console.c.
+/* Консоль BIOS и LX-DOS поверх drivers/console/con_drv.asm, mono 640x200.
  *
- * Вызовы драйвера идут с запрещёнными прерываниями, на стеке LX-DOS
- * (MM_STACK_TOP, окно 3; пока работает BIOS, он свободен) (стек ядра лежит в окне 2, которое драйвер переключает) и с сохранением IX/IY (IX у компилятора - указатель кадра).
+ * Вызовы драйвера идут с запрещёнными прерываниями и с сохранением IX/IY
+ * (IX у компилятора - указатель кадра). Если стек вызывающего ниже окна 3
+ * (так у BIOS: окно 2, которое драйвер переключает), на время вызова
+ * берётся стек LX-DOS (MM_STACK_TOP).
  */
 #include <stdint.h>
 #include "console.h"
@@ -13,6 +14,7 @@
 #define CMD_CLEAR   0x24
 #define CMD_WINDOW  0x25
 #define CMD_CURSOR  0x26
+#define CMD_BIND    0x27
 
 uint8_t  cd_cmd, cd_char;
 uint16_t cd_de, cd_hl, cd_sp;
@@ -29,7 +31,13 @@ static void drv_init(void) __naked {
         push af
         di
         ld (_cd_sp), sp
+        ld hl, 0
+        add hl, sp
+        ld a, h
+        cp 0xC0
+        jr nc, drv_sp_1
         ld sp, 0xCA40
+    drv_sp_1:
         call __con_init
         ld sp, (_cd_sp)
         pop af
@@ -51,7 +59,13 @@ static void drv_command(void) __naked {
         push af
         di
         ld (_cd_sp), sp
+        ld hl, 0
+        add hl, sp
+        ld a, h
+        cp 0xC0
+        jr nc, drv_sp_2
         ld sp, 0xCA40
+    drv_sp_2:
         ld a, (_cd_cmd)
         ld b, a
         ld de, (_cd_de)
@@ -78,7 +92,13 @@ static void drv_putc(void) __naked {
         push af
         di
         ld (_cd_sp), sp
+        ld hl, 0
+        add hl, sp
+        ld a, h
+        cp 0xC0
+        jr nc, drv_sp_3
         ld sp, 0xCA40
+    drv_sp_3:
         ld a, (_cd_char)
         ld c, a
         call __con_putc
@@ -179,6 +199,14 @@ void con_puthex(uint8_t v) __z88dk_fastcall {
     static const char hx[] = "0123456789ABCDEF";
     con_putc(hx[v >> 4]);
     con_putc(hx[v & 15]);
+}
+
+/* После программы: она могла переключить экран или переинициализировать
+ * драйвер (con_drv_*). Вернуть экран 0, окно и выключить курсор. */
+void con_restore(void) {
+    command(CMD_BIND, 0);
+    command(CMD_CURSOR, 0);
+    con_set_window(win_top, win_bot);
 }
 
 void con_set_idle(void (*idle)(void)) { idle_fn = idle; }

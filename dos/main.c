@@ -269,6 +269,7 @@ static void run_line(char* line) {
         uint8_t r;
         word(name, line, sizeof(name), 0);
         r = dos_run(name, arg);
+        con_restore();
         if (con_scr != 0xFF) scr_activate(con_scr);
         if (r == DOS_RUN_NOTFOUND) con_puts("Bad command or file name\n");
         else if (r == DOS_RUN_TOOBIG) con_puts("Program too big\n");
