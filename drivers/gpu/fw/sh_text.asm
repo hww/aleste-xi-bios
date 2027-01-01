@@ -112,6 +112,8 @@ text_col_loop:
         MOV     BANK, #3
         MOV     B1, R3
         LDI     ALU_CTL1, #0x0410       ; PASS B1, запись при A == KEY1 (0)
+        LDI     R16, #txt_bg_x
+        MOV     LOOP_TGT, R16           ; цикл фона
         LDI     R17, #0xFFFF            ; сброс кэша fg
         MOV     BANK, #0
         MOV     R24, R27
@@ -141,6 +143,9 @@ txt_fg_prep:
         LDI     ALU_CTL1, #0x0810       ; PASS B1, запись при A != KEY1 (0)
 
 txt_draw_fg:
+        MOV     BANK, #3
+        LDI     R16, #glyph_x_loop
+        MOV     LOOP_TGT, R16           ; цикл глифа
         MOV     BANK, #0
         MOV     R24, R27
         MOV     R25, R29

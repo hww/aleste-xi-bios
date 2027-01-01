@@ -14,7 +14,7 @@ include "drivers/display.inc"
 EXTERN __gpu_call, __gpu_poll, __gpu_wait, __gpu_command, __gpu_load
 EXTERN __display_flip, __display_get_back, __display_pal_set, __display_pal_load, __display_get_mode
 EXTERN __display_wait_vblank, __display_command
-EXTERN __mmu_mgr_alloc_seg, __mmu_mgr_release_seg, __mmu_set_page
+EXTERN __mmu_mgr_install, __mmu_mgr_alloc_seg, __mmu_mgr_release_seg, __mmu_set_page
 EXTERN __env_cur_id, __env_handle_to_phys
 EXTERN __kbd_get_event, __kbd_locks
 EXTERN ovl_call, ovl_depth, OVL_ID_SCR, drv_to_caller
@@ -377,20 +377,29 @@ scr_pump:
     ld (hl), c                  ; +0: table
     inc hl
     ld (hl), d                  ; +1: viewport
-    ld hl, scr_auto_args + 12
-    ld (hl), 0x40               ; +12..13: fb_pitch = 320 (0x0140)
-    inc hl
-    ld (hl), 0x01
-    inc hl
-    ; fb_fmt: для режима 7 (M64_640, 4bpp) = 2 (P3D_FB_FMT_4BPP), для режима 8 (8bpp) = 0
+    ; Для SH_TEXT (B == 0x23) выставляем count = 2000 (80x25)
+    ld a, b
+    cp 0x23
+    jr nz, @no_txt_cnt
+    ld hl, 1000
+    ld (scr_auto_args + 4), hl
+@no_txt_cnt:
     push af
     call __display_get_mode
     cp 7
-    ld a, 2
-    jr z, @fmt_ok
-    xor a
-@fmt_ok:
-    ld (hl), a                  ; +14: fb_fmt
+    jr nz, @mode_8bpp
+    ld hl, 640                  ; 640 пикселей для 640x200x4bpp
+    ld (scr_auto_args + 12), hl
+    ld a, 2                     ; P3D_FB_FMT_4BPP
+    ld (scr_auto_args + 14), a
+    jr @fmt_done
+@mode_8bpp:
+    ld hl, 320                  ; 320 пикселей для 320x200x8bpp
+    ld (scr_auto_args + 12), hl
+    xor a                       ; P3D_FB_FMT_8BPP
+    ld (scr_auto_args + 14), a
+@fmt_done:
+    pop af
     pop af
     ld hl, scr_auto_args + 16
     ld (hl), a                  ; +16: fb_page (back)
@@ -603,6 +612,7 @@ scr_init_ovl:
     ld a, (scr_state)
     or a
     jr nz, @rehook
+    call __mmu_mgr_install
     ld b, 0x41
     ld c, OWNER_SYSTEM
     call __mmu_mgr_alloc_seg

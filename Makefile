@@ -48,10 +48,10 @@ GPU_ASM_BIN  = $(GPU_DEPS_DIR)/build/asm
 # ------------------------------------------------------------------------------
 SECTIONS = rom/sections.asm
 CRT      = rom/crt0.asm
-FONTS    = fonts/font_win1252.asm
+FONTS    = drivers/fonts/font_win1252.asm
 
 DRIVERS = \
-	rom/errors.asm rom/undefined_method.asm drivers/log/nmi.asm drivers/log/log.asm \
+	rom/errors.asm rom/undefined_method.asm drivers/log/nmi.asm drivers/log/log.asm drivers/console/con_drv.asm \
 	drivers/mmu/mmu.asm drivers/mmu/mmu_mem.asm drivers/mmu/mmu_copy.asm drivers/mmu/env.asm \
 	drivers/ovl/ovl.asm \
 	drivers/crtc/crtc.asm \

@@ -43,7 +43,7 @@ GPU_ASM  = $(ROOT_DIR)/deps/lx-gpu-rtl/build/asm
 SYS_COMS = \
 $(SYS_DIR)/ENVTEST.COM $(SYS_DIR)/MMUTEST.COM $(SYS_DIR)/MEMTEST.COM \
 $(SYS_DIR)/SEGCOPY.COM $(SYS_DIR)/ENVSYS.COM $(SYS_DIR)/DMAQTEST.COM \
-$(SYS_DIR)/MAPTEST.COM $(SYS_DIR)/MAPTEST2.COM $(SYS_DIR)/SCRTEST.COM $(SYS_DIR)/SCHDTST.COM $(SYS_DIR)/MULTITSK.COM $(SYS_DIR)/NMITEST.COM
+$(SYS_DIR)/MAPTEST.COM $(SYS_DIR)/MAPTEST2.COM $(SYS_DIR)/SCRTEST.COM $(SYS_DIR)/SCHDTST.COM $(SYS_DIR)/MULTITSK.COM $(SYS_DIR)/NMITEST.COM $(SYS_DIR)/CONTEST.COM $(SYS_DIR)/P3TXTTST.COM
 
 PREBUILT_COMS = \
 test/FILETEST.COM test/HELLO.COM test/MODPLAY.COM test/MSXTEST.COM \
@@ -222,4 +222,10 @@ clean:
 	$(MAKE) -C p3de clean OUT_DIR=../../build/dos/p3de
 
 $(SYS_DIR)/NMITEST.COM: test/sys/nmitest.c $(ROOT_DIR)/src/drivers/log.c $(ROOT_DIR)/src/drivers/display.c $(ABI) $(MKDBG)
-	$(call BUILD_SYS_COM,nmitest.c ../../../src/drivers/log.c ../../../src/drivers/display.c,NMITEST.COM)
+	$(call BUILD_SYS_COM,nmitest.c ../../../src/drivers/log.c ../../../src/drivers/display.c ../../../src/drivers/gpu.c ../../../src/drivers/dma.c,NMITEST.COM)
+
+$(SYS_DIR)/CONTEST.COM: test/sys/contest.c $(ROOT_DIR)/src/drivers/console.c $(ROOT_DIR)/src/drivers/display.c $(ROOT_DIR)/src/drivers/gpu.c $(ROOT_DIR)/src/drivers/dma.c $(ROOT_DIR)/src/drivers/font.c $(ROOT_DIR)/src/drivers/log.c $(ABI) $(MKDBG)
+	$(call BUILD_SYS_COM,contest.c ../../../src/drivers/console.c ../../../src/drivers/display.c ../../../src/drivers/gpu.c ../../../src/drivers/dma.c ../../../src/drivers/font.c ../../../src/drivers/log.c,CONTEST.COM)
+
+$(SYS_DIR)/P3TXTTST.COM: test/sys/p3txttst.c $(ROOT_DIR)/src/drivers/log.c $(ROOT_DIR)/src/drivers/screen.c $(ROOT_DIR)/src/drivers/kbd.c $(ROOT_DIR)/src/drivers/display.c $(ROOT_DIR)/src/drivers/dma.c $(ROOT_DIR)/src/drivers/gpu.c $(ROOT_DIR)/src/drivers/mmu.c $(ROOT_DIR)/src/drivers/mmu_mem.c $(ABI) $(MKDBG)
+	$(call BUILD_SYS_COM,p3txttst.c ../../../src/drivers/font.c ../../../src/drivers/log.c ../../../src/drivers/screen.c ../../../src/drivers/kbd.c ../../../src/drivers/display.c ../../../src/drivers/dma.c ../../../src/drivers/gpu.c ../../../src/drivers/mmu.c ../../../src/drivers/mmu_mem.c,P3TXTTST.COM)

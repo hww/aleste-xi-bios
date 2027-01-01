@@ -486,8 +486,6 @@ disp_detect_ovl:
 
 disp_init_ovl:
     ld a, (disp_state)
-    cp DISP_STATE_READY
-    jr z, @init_done
     call disp_detect_ovl
     ld hl, 0
     ld (disp_frame_cnt), hl

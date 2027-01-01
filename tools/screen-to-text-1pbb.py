@@ -2,7 +2,7 @@
 
 import re
 
-with open("fonts/font_win1252.asm") as f: txt = f.read()
+with open("drivers/fonts/font_win1252.asm") as f: txt = f.read()
 
 bytes_list = []
 for line in txt.splitlines():

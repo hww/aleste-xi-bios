@@ -431,7 +431,15 @@ gpu_detect_ovl:
 gpu_init_ovl:
     ld a, (gpu_state)
     cp GPU_STATE_READY
-    jr z, @already_ready
+    jr nz, @do_full_init
+    ld a, IRQ_LINE_GPU
+    ld hl, gpu_isr
+    call __int_set_handler
+    ld a, IRQ_LINE_GPU
+    call __int_enable
+    xor a
+    ret
+@do_full_init:
     call gpu_detect_ovl
     or a
     jr z, @no_dev

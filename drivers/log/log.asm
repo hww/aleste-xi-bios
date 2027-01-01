@@ -52,7 +52,6 @@ SECTION DRV_DATA
 log_min_level:      db LOG_LEVEL_DEBUG
 log_inited:         db 0
 log_msg_count:      dw 0
-log_xfer_buf:       ds 80
 
 ; =============================================================================
 ; РЕЗИДЕНТНЫЙ КОД (DRV_CODE — только detect, 4 байта)
@@ -158,72 +157,55 @@ log_write_ovl:
     xor a                       ; отфильтровано по уровню
     ret
 @lw_go:
-    push bc                     ; B = level
-    ; Безопасное копирование строки из пространства вызывающего (не трогая Окно 1 оверлея!)
-    ld de, log_xfer_buf
-    ld c, 79
-    ld a, h
-    cp 0x40
-    jr c, @copy_direct          ; < 0x4000: Окно 0 вызывающего всё ещё замаплено
-    cp 0x80
-    jr nc, @copy_direct         ; >= 0x8000: Окно 2/3 вызывающего замаплено
-    ; 0x4000..0x7FFF: временно мапим банк 1 вызывающего в Окно 2 (0x8000..0xBFFF)
-    in a, (MMU_PORT_BANK_2)
-    push af
-    ld a, (ovl_p1_caller)
-    out (MMU_PORT_BANK_2), a
-    set 7, h
-    res 6, h                    ; 0x4000..0x7FFF -> 0x8000..0xBFFF
-@cp_w2:
-    ld a, (hl)
-    ld (de), a
-    or a
-    jr z, @cp_w2_done
-    inc hl
-    inc de
-    dec c
-    jr nz, @cp_w2
-@cp_w2_done:
-    pop af
-    out (MMU_PORT_BANK_2), a
-    jr @copy_end
-@copy_direct:
-    ld a, (hl)
-    ld (de), a
-    or a
-    jr z, @copy_end
-    inc hl
-    inc de
-    dec c
-    jr nz, @copy_direct
-@copy_end:
-    xor a
-    ld (log_xfer_buf + 79), a
-    pop bc
-
     ; Вывод префикса "[L] " в порт 0xE4
     ld a, '['
     call dbg_putc
     ld e, b
     ld d, 0
+    push hl
     ld hl, log_level_chars
     add hl, de
     ld a, (hl)
+    pop hl
     call dbg_putc
     ld a, ']'
     call dbg_putc
     ld a, ' '
     call dbg_putc
 
-    ; Вывод текста сообщения до 0
-    ld hl, log_xfer_buf
-@lw_loop:
+    ; Потоковый вывод текста сообщения из caller-пространства прямо в 0xE4
+    ld c, 120
+    ld a, h
+    cp 0x40
+    jr c, @lw_direct
+    cp 0x80
+    jr nc, @lw_direct
+    in a, (MMU_PORT_BANK_2)
+    push af
+    ld a, (ovl_p1_caller)
+    out (MMU_PORT_BANK_2), a
+    set 7, h
+    res 6, h
+@lw_w2:
+    ld a, (hl)
+    or a
+    jr z, @lw_w2_done
+    call dbg_putc
+    inc hl
+    dec c
+    jr nz, @lw_w2
+@lw_w2_done:
+    pop af
+    out (MMU_PORT_BANK_2), a
+    jr @lw_eol
+@lw_direct:
     ld a, (hl)
     or a
     jr z, @lw_eol
     call dbg_putc
     inc hl
-    jr @lw_loop
+    dec c
+    jr nz, @lw_direct
 @lw_eol:
     ld a, 13
     call dbg_putc
