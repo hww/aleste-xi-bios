@@ -1,4 +1,4 @@
-Z88DK_PATH ?= /home/valery/z88dk
+Z88DK_PATH ?= /usr/local
 export PATH   := $(Z88DK_PATH)/bin:$(PATH)
 
 HOST_CC   = cc
