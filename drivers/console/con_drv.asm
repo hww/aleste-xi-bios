@@ -304,8 +304,10 @@ con_command_ovl:
     ret
 @cc_inner:
     push bc
+    push hl
     ld a, (con_cur_scr)
     call map_ctx_ix
+    pop hl
     pop bc
     ld a, b
 
@@ -397,28 +399,31 @@ con_command_ovl:
     xor a
     ret
 @cc_set_win:
-    ld a, b
+    ; H = x1, L = y1, D = x2, E = y2 (B занят номером команды)
+    ld a, h
     cp CON_COLS
     jr nc, @cc_bad
     ld a, d
     cp CON_COLS
     jr nc, @cc_bad
-    ld a, c
+    ld a, l
     cp CON_ROWS
     jr nc, @cc_bad
     ld a, e
     cp CON_ROWS
     jr nc, @cc_bad
-    ld (ix + CTX_WIN_X1), b
-    ld (ix + CTX_WIN_Y1), c
+    ld (ix + CTX_WIN_X1), h
+    ld (ix + CTX_WIN_Y1), l
     ld (ix + CTX_WIN_X2), d
     ld (ix + CTX_WIN_Y2), e
-    ld (ix + CTX_CUR_X), b
-    ld (ix + CTX_CUR_Y), c
+    ld (ix + CTX_CUR_X), h
+    ld (ix + CTX_CUR_Y), l
     xor a
     ret
 @cc_cursor:
+    push de                     ; core_hide_cursor портит E
     call core_hide_cursor
+    pop de
     ld a, e
     or a
     jr z, @cur_off
@@ -445,12 +450,20 @@ con_command_ovl:
     ; ВЫВОД СИМВОЛОВ И СТРОК (__con_putc, __con_puts, __con_getc)
 ; =============================================================================
     con_putc_ovl:
+    in a, (0xEB)
+    push af
+    in a, (MMU_PORT_BANK_2)
+    push af
     push bc
     ld a, (con_cur_scr)
     call map_ctx_ix
     pop bc
     ld a, c
     call core_process_char
+    pop af
+    out (MMU_PORT_BANK_2), a
+    pop af
+    out (0xEB), a
     xor a
     ret
     dbg_hex8:
@@ -1188,33 +1201,7 @@ buf_put_cell:
 ; БЭКЕНД 1: MONO 1-BIT (640x200x1, MM_TEXT_PHYS 0xFD0000, bank 0xF4)
 ; =============================================================================
 mono_init:
-    ld a, MMIO_PAGE_PALETTE
-    out (MMU_PORT_MMIO_PAGE), a
-    xor a
-    out (PALETTE_REG_CTRL), a
-    out (PALETTE_REG_INDEX), a
-    out (PALETTE_REG_DATA_LO), a
-    out (PALETTE_REG_DATA_HI), a
-    ld a, 1
-    out (PALETTE_REG_INDEX), a
-    ld a, 0xFF
-    out (PALETTE_REG_DATA_LO), a
-    ld a, 0x0F
-    out (PALETTE_REG_DATA_HI), a
-    ld hl, mono_crtc_regs
-    ld b, 16
-    ld c, CRTC_PORT_ADDR
-@mc_lp:
-    ld a, (hl)
-    out (c), a
-    inc hl
-    inc c
-    ld a, (hl)
-    out (c), a
-    dec c
-    inc hl
-    djnz @mc_lp
-    ret
+    ret                         ; режим и палитру задаёт BIOS / display
     mono_deinit:
     ret
     mono_draw_cell:
@@ -1278,6 +1265,46 @@ mono_init:
     mono_draw_cell_clean:
     ret
     mono_clear_win:
+    call mono_full_width
+    jr nz, @mcw_slow
+    ld a, c                     ; C = attr: байт заливки 00h или FFh
+    and 0x0F
+    ld b, a                     ; fg
+    ld a, c
+    rrca
+    rrca
+    rrca
+    rrca
+    and 0x0F                    ; bg
+    cp b
+    ld c, 0
+    jr c, @mcw_fill
+    jr z, @mcw_fill
+    ld c, 0xFF
+@mcw_fill:
+    ld a, (ix + CTX_WIN_Y2)
+    sub (ix + CTX_WIN_Y1)
+    inc a
+    ld b, a                     ; B = строк
+    ld e, (ix + CTX_WIN_Y1)
+    call mono_row_addr          ; HL = начало строки E
+    ld a, MM_TEXT_SEG
+    out (MMU_PORT_BANK_2), a
+@mcw_row:
+    push bc
+    ld (hl), c
+    ld d, h
+    ld e, l
+    inc de
+    ld bc, 639
+    ldir
+    inc hl
+    pop bc
+    djnz @mcw_row
+    ld a, (con_ctx_seg)
+    out (MMU_PORT_BANK_2), a
+    ret
+@mcw_slow:
     ; Очищаем окно через перерисовку из буфера (буфер уже очищен core_clear_window)
     ld e, (ix + CTX_WIN_Y1)
 @mcw_y:
@@ -1299,6 +1326,32 @@ mono_init:
 @mcw_done:
     ret
     mono_scroll_up:
+    call mono_full_width
+    jr nz, @msu_slow
+    ld a, (ix + CTX_WIN_Y2)
+    sub (ix + CTX_WIN_Y1)
+    jr z, @msu_last_row
+    ld b, a                     ; B = сколько строк сдвинуть
+    ld e, (ix + CTX_WIN_Y1)
+    call mono_row_addr
+    push hl
+    ld de, 640
+    add hl, de                  ; HL = источник (строка ниже)
+    pop de                      ; DE = приёмник
+    ld a, MM_TEXT_SEG
+    out (MMU_PORT_BANK_2), a
+@msu_copy:
+    push bc
+    ld bc, 640
+    ldir
+    pop bc
+    djnz @msu_copy
+    ld a, (con_ctx_seg)
+    out (MMU_PORT_BANK_2), a
+@msu_last_row:
+    ld e, (ix + CTX_WIN_Y2)     ; перерисовать только нижнюю строку
+    jr @msu_y
+@msu_slow:
     ; Перерисовываем окно из обновлённого текстового буфера
     ld e, (ix + CTX_WIN_Y1)
 @msu_y:
@@ -1318,6 +1371,29 @@ mono_init:
     inc e
     jr @msu_y
 @msu_done:
+    ret
+    mono_full_width:              ; Z, если окно шириной во весь экран
+    ld a, (ix + CTX_WIN_X1)
+    or a
+    ret nz
+    ld a, (ix + CTX_WIN_X2)
+    cp CON_COLS - 1
+    ret
+    mono_row_addr:                ; E = строка -> HL = 0x8000 + E * 640
+    ld h, e
+    ld l, 0
+    srl h
+    rr l                        ; E * 128
+    ld d, h
+    ld a, l
+    add hl, hl
+    add hl, hl                  ; E * 512
+    add a, l
+    ld l, a
+    ld a, d
+    adc a, h
+    add a, 0x80
+    ld h, a
     ret
     mono_draw_cursor:
     ; D = x, E = y -> инвертируем нижние 2 линии знакоместа в VRAM (0xFD0000)

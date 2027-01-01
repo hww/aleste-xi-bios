@@ -117,7 +117,9 @@ uint8_t con_drv_set_window(uint8_t x1, uint8_t y1, uint8_t x2, uint8_t y2) __sdc
         ld d, (hl)
         inc hl
         ld e, (hl)
-        ld a, 0x25
+        ld h, b
+        ld l, c
+        ld b, 0x25
         call __con_command
         ld l, a
         ret

@@ -71,7 +71,7 @@ DRIVERS = \
 	src/drivers/dma_queue.c src/drivers/kbd.c src/drivers/snd.c src/drivers/fdc.c \
 	src/drivers/gpu.c src/drivers/display.c src/drivers/screen.c src/drivers/font.c
 
-SOURCES = src/gfx2d.c src/console.c src/tune.c src/mod.c src/fat.c rom/main.c
+SOURCES = src/gfx2d.c src/console_rom.c src/tune.c src/mod.c src/fat.c rom/main.c
 HEADERS = $(wildcard include/*.h include/drivers/*.h include/bios/*.h)
 
 # ------------------------------------------------------------------------------
